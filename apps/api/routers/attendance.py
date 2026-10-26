@@ -159,4 +159,6 @@ def update_attendance_status(
         )
         return _enrich_attendance_response(db, record)
     except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
+        err_msg = str(ve)
+        status_code = status.HTTP_404_NOT_FOUND if "查無" in err_msg else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=status_code, detail=err_msg)

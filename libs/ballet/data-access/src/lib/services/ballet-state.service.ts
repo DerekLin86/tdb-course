@@ -585,6 +585,9 @@ export class BalletStateService {
         next: (res) => {
           if (res.record) {
             this.upsertAttendance(res.record);
+            if (res.record.activePack) {
+              this.upsertTicketPack(res.record.activePack);
+            }
           }
         },
         error: (err) => {
@@ -643,6 +646,9 @@ export class BalletStateService {
           next: (res) => {
             if (res.record) {
               this.upsertAttendance(res.record);
+              if (res.record.activePack) {
+                this.upsertTicketPack(res.record.activePack);
+              }
             }
           },
           error: (err) => {
@@ -694,6 +700,9 @@ export class BalletStateService {
           next: (res) => {
             if (res.record) {
               this.upsertAttendance(res.record);
+              if (res.record.activePack) {
+                this.upsertTicketPack(res.record.activePack);
+              }
             }
           },
           error: (err) => {
@@ -757,13 +766,60 @@ export class BalletStateService {
     const student = this.students().find(s => s.id === studentId);
     if (!student) return;
 
+    const existingRec = this.attendance().find(a => a.sessionId === session.id && a.studentId === studentId);
+    const oldDeducted = existingRec ? existingRec.deductedCount : 0;
+    const newDeducted = (status === 'attended' || status === 'leave_late' || status === 'absent') ? 1 : 0;
+    const diff = newDeducted - oldDeducted;
+
+    // 樂觀更新票卡堂數
+    if (diff > 0) {
+      const pack = this.ticketPacks().find(p => p.studentId === studentId && p.status === 'active');
+      if (pack) {
+        const remaining = pack.remainingCount - diff;
+        const updatedPacks = this.ticketPacks().map(p => {
+          if (p.id === pack.id) {
+            return {
+              ...p,
+              remainingCount: remaining,
+              status: remaining <= 0 ? ('depleted' as const) : ('active' as const)
+            };
+          }
+          return p;
+        });
+        this.ticketPacks.set(updatedPacks);
+      }
+    } else if (diff < 0) {
+      const pack = this.ticketPacks().find(p => p.studentId === studentId && p.status === 'active')
+        || this.ticketPacks().find(p => p.studentId === studentId && p.status === 'depleted');
+      if (pack) {
+        const updatedPacks = this.ticketPacks().map(p => {
+          if (p.id === pack.id) {
+            const remaining = Math.min(pack.totalCount, p.remainingCount + Math.abs(diff));
+            return {
+              ...p,
+              remainingCount: remaining,
+              status: 'active' as const
+            };
+          }
+          return p;
+        });
+        this.ticketPacks.set(updatedPacks);
+      }
+    }
+
+    const now = new Date();
+    const timeString = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
     const newRecord: AttendanceRecord = {
-      id: `att-${session.id}-${studentId}`,
+      ...(existingRec ?? {}),
+      id: existingRec ? existingRec.id : `att-${session.id}-${studentId}`,
       sessionId: session.id,
       studentId,
       studentName: student.name,
       status,
-      deductedCount: (status === 'attended' || status === 'leave_late' || status === 'absent') ? 1 : 0,
+      signatureDataUrl: existingRec?.signatureDataUrl,
+      signedAt: status === 'attended' ? (existingRec?.signedAt || timeString) : existingRec?.signedAt,
+      deductedCount: newDeducted,
       remark: '老師後台手動變更'
     };
     this.upsertAttendance(newRecord);
@@ -774,6 +830,9 @@ export class BalletStateService {
         next: (record) => {
           if (record) {
             this.upsertAttendance(record);
+            if (record.activePack) {
+              this.upsertTicketPack(record.activePack);
+            }
           }
         },
         error: (err) => {
@@ -1827,6 +1886,17 @@ export class BalletStateService {
       this.attendance.set(updated);
     } else {
       this.attendance.set([...this.attendance(), newRecord]);
+    }
+  }
+
+  private upsertTicketPack(newPack: TicketPack) {
+    const idx = this.ticketPacks().findIndex(p => p.id === newPack.id);
+    if (idx >= 0) {
+      const updated = [...this.ticketPacks()];
+      updated[idx] = newPack;
+      this.ticketPacks.set(updated);
+    } else {
+      this.ticketPacks.set([...this.ticketPacks(), newPack]);
     }
   }
 

@@ -1,3 +1,5 @@
+import { TicketPack } from './student.type';
+
 export type AttendanceStatus =
   | 'registered'      // 預約應到
   | 'attended'        // 已簽名出席 (扣 1 堂)
@@ -87,6 +89,7 @@ export interface AttendanceRecord {
   leaveRequestedAt?: string;  // 請假提出時間
   leaveReason?: string;
   remark?: string;
+  activePack?: TicketPack;
 }
 
 export interface StudentAttendanceHistoryItem {

@@ -647,6 +647,104 @@ def backfill_course_enrollments(engine: Engine) -> int:
         return inserted_rows
 
 
+def reconcile_student_ticket_packs(engine: Engine) -> Dict[str, Any]:
+    """Idempotently reconciles remaining ticket pack counts against historical attendance records.
+    Ensures PROD zero-data-loss, safe status recalculation, and accurate balance.
+    """
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    with engine._lock:
+        conn = engine.get_connection()
+        cur = conn.cursor()
+
+        # 1. Align attendance_records.deducted_count
+        cur.execute("""
+            UPDATE attendance_records
+            SET deducted_count = 1
+            WHERE status IN ('attended', 'leave_late', 'absent')
+              AND NOT EXISTS (
+                  SELECT 1 FROM class_sessions s
+                  WHERE s.id = attendance_records.session_id AND s.status = 'cancelled'
+              );
+        """)
+        cur.execute("""
+            UPDATE attendance_records
+            SET deducted_count = 0
+            WHERE status IN ('registered', 'leave_advance')
+               OR EXISTS (
+                  SELECT 1 FROM class_sessions s
+                  WHERE s.id = attendance_records.session_id AND s.status = 'cancelled'
+              );
+        """)
+
+        # 2. Get all distinct students with ticket packs
+        cur.execute("SELECT DISTINCT student_id FROM ticket_packs;")
+        student_rows = cur.fetchall()
+        student_ids = [row[0] if isinstance(row, tuple) else row["student_id"] for row in student_rows]
+
+        reconciled_students = 0
+        reconciled_packs = 0
+
+        for student_id in student_ids:
+            cur.execute("""
+                SELECT COUNT(*)
+                FROM attendance_records a
+                WHERE a.student_id = ?
+                  AND a.status IN ('attended', 'leave_late', 'absent')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM class_sessions s
+                      WHERE s.id = a.session_id AND s.status = 'cancelled'
+                  );
+            """, (student_id,))
+            cnt_row = cur.fetchone()
+            total_consumed = cnt_row[0] if cnt_row else 0
+
+            cur.execute("""
+                SELECT id, total_count, remaining_count, expiry_date, status
+                FROM ticket_packs
+                WHERE student_id = ?
+                ORDER BY purchase_date ASC, expiry_date ASC, id ASC;
+            """, (student_id,))
+            packs = cur.fetchall()
+
+            remaining_to_deduct = total_consumed
+            for p in packs:
+                pack_id = p[0] if isinstance(p, tuple) else p["id"]
+                total_cnt = p[1] if isinstance(p, tuple) else p["total_count"]
+                old_rem = p[2] if isinstance(p, tuple) else p["remaining_count"]
+                expiry_dt = p[3] if isinstance(p, tuple) else p["expiry_date"]
+                old_stat = p[4] if isinstance(p, tuple) else p["status"]
+
+                if remaining_to_deduct >= total_cnt:
+                    new_rem = 0
+                    new_stat = "depleted"
+                    remaining_to_deduct -= total_cnt
+                else:
+                    new_rem = total_cnt - remaining_to_deduct
+                    remaining_to_deduct = 0
+                    if new_rem <= 0:
+                        new_stat = "depleted"
+                    elif expiry_dt and expiry_dt < today_str:
+                        new_stat = "expired"
+                    else:
+                        new_stat = "active"
+
+                if new_rem != old_rem or new_stat != old_stat:
+                    cur.execute("""
+                        UPDATE ticket_packs
+                        SET remaining_count = ?, status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%f', 'now')
+                        WHERE id = ?;
+                    """, (new_rem, new_stat, pack_id))
+                    reconciled_packs += 1
+
+            reconciled_students += 1
+
+        conn.commit()
+        return {
+            "reconciled_students": reconciled_students,
+            "reconciled_packs": reconciled_packs,
+        }
+
+
 def init_db(seed: bool = True, force_seed: bool = False) -> None:
     """Initialize database tables and optionally seed mock data."""
     from models.student import Student, TicketPack
@@ -661,6 +759,11 @@ def init_db(seed: bool = True, force_seed: bool = False) -> None:
         backfill_course_enrollments(engine)
     except Exception as e:
         print(f"Warning: backfill_course_enrollments skipped or failed: {e}")
+
+    try:
+        reconcile_student_ticket_packs(engine)
+    except Exception as e:
+        print(f"Warning: reconcile_student_ticket_packs skipped or failed: {e}")
 
     if is_production() and not force_seed:
         return

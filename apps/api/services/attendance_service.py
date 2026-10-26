@@ -271,10 +271,13 @@ class AttendanceService:
     def override_status(
         db: Session, session_id: str, student_id: str, status: str, remark: Optional[str] = None
     ) -> AttendanceRecord:
-        """Manual admin override of attendance status."""
+        """Manual admin override of attendance status with atomic ticket deduction/refund."""
         session = db.get(ClassSession, session_id)
         if not session:
             raise ValueError("查無該課堂")
+        if session.status == "cancelled":
+            raise ValueError("該課堂已取消順延，無法手動變更出勤狀態")
+
         student = db.get(Student, student_id)
         if not student:
             raise ValueError("查無該學員")
@@ -284,25 +287,41 @@ class AttendanceService:
             AttendanceRecord.student_id == student_id,
         )
         record = db.scalars(stmt).first()
-        deducted_count = 1 if status in ["attended", "leave_late", "absent"] else 0
 
-        if record:
-            record.status = status
-            record.deducted_count = deducted_count
-            record.remark = remark or "老師後台手動變更"
-        else:
-            record_id = f"att-{session_id}-{student_id}"
-            record = AttendanceRecord(
-                id=record_id,
-                session_id=session_id,
-                student_id=student_id,
-                student_name=student.name,
-                status=status,
-                deducted_count=deducted_count,
-                remark=remark or "老師後台手動變更",
-            )
-            db.add(record)
+        old_deducted = record.deducted_count if record else 0
+        new_deducted = 1 if status in ["attended", "leave_late", "absent"] else 0
+        delta = new_deducted - old_deducted
 
-        db.commit()
-        db.refresh(record)
-        return record
+        try:
+            if delta > 0:
+                TicketService.deduct_ticket(db, student_id, count=delta, commit=False)
+            elif delta < 0:
+                TicketService.refund_ticket(db, student_id, count=abs(delta), commit=False)
+
+            now_time = datetime.now().strftime("%H:%M:%S")
+            if record:
+                record.status = status
+                record.deducted_count = new_deducted
+                record.remark = remark or "老師後台手動變更"
+                if status == "attended" and not record.signed_at:
+                    record.signed_at = now_time
+            else:
+                record_id = f"att-{session_id}-{student_id}"
+                record = AttendanceRecord(
+                    id=record_id,
+                    session_id=session_id,
+                    student_id=student_id,
+                    student_name=student.name,
+                    status=status,
+                    deducted_count=new_deducted,
+                    remark=remark or "老師後台手動變更",
+                    signed_at=now_time if status == "attended" else None,
+                )
+                db.add(record)
+
+            db.commit()
+            db.refresh(record)
+            return record
+        except Exception:
+            db.rollback()
+            raise

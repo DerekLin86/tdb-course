@@ -136,6 +136,84 @@ describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機�
     expect(lateResult.isAdvance).toBeFalse();
   });
 
+  describe('setStudentAttendanceStatus() 老師後台手動變更出勤狀態與票卡樂觀扣抵/退還', () => {
+    it('transitioning from registered to attended deducts 1 ticket pack count', () => {
+      const studentId = 'stu-3';
+      const initialPack = service.ticketPacks().find(p => p.studentId === studentId && p.status === 'active')!;
+      const initialRemaining = initialPack.remainingCount;
+
+      const initialRec = service.attendance().find(
+        a => a.sessionId === service.currentSession()?.id && a.studentId === studentId
+      );
+      expect(initialRec?.status).toBe('registered');
+      expect(initialRec?.deductedCount).toBe(0);
+
+      service.setStudentAttendanceStatus(studentId, 'attended');
+
+      const updatedPack = service.ticketPacks().find(p => p.studentId === studentId && p.status === 'active')!;
+      expect(updatedPack.remainingCount).toBe(initialRemaining - 1);
+
+      const updatedRec = service.attendance().find(
+        a => a.sessionId === service.currentSession()?.id && a.studentId === studentId
+      );
+      expect(updatedRec?.status).toBe('attended');
+      expect(updatedRec?.deductedCount).toBe(1);
+      expect(updatedRec?.signedAt).toBeTruthy();
+    });
+
+    it('transitioning from attended to leave_advance refunds 1 ticket pack count', () => {
+      const studentId = 'stu-3';
+      service.setStudentAttendanceStatus(studentId, 'attended');
+      const attendedPack = service.ticketPacks().find(p => p.studentId === studentId && p.status === 'active')!;
+      const attendedRemaining = attendedPack.remainingCount;
+
+      service.setStudentAttendanceStatus(studentId, 'leave_advance');
+
+      const refundedPack = service.ticketPacks().find(p => p.studentId === studentId && p.status === 'active')!;
+      expect(refundedPack.remainingCount).toBe(attendedRemaining + 1);
+
+      const refundedRec = service.attendance().find(
+        a => a.sessionId === service.currentSession()?.id && a.studentId === studentId
+      );
+      expect(refundedRec?.status).toBe('leave_advance');
+      expect(refundedRec?.deductedCount).toBe(0);
+    });
+
+    it('transitioning from attended to absent does not change ticket pack count', () => {
+      const studentId = 'stu-3';
+      service.setStudentAttendanceStatus(studentId, 'attended');
+      const attendedPack = service.ticketPacks().find(p => p.studentId === studentId && p.status === 'active')!;
+      const attendedRemaining = attendedPack.remainingCount;
+
+      service.setStudentAttendanceStatus(studentId, 'absent');
+
+      const absentPack = service.ticketPacks().find(p => p.studentId === studentId && p.status === 'active')!;
+      expect(absentPack.remainingCount).toBe(attendedRemaining);
+
+      const absentRec = service.attendance().find(
+        a => a.sessionId === service.currentSession()?.id && a.studentId === studentId
+      );
+      expect(absentRec?.status).toBe('absent');
+      expect(absentRec?.deductedCount).toBe(1);
+    });
+
+    it('transitioning from attended to leave_advance when pack was depleted restores it to active', () => {
+      const studentId = 'stu-3';
+      const pack = service.ticketPacks().find(p => p.studentId === studentId && p.status === 'active')!;
+      service.ticketPacks.set(service.ticketPacks().map(p => p.id === pack.id ? { ...p, remainingCount: 1 } : p));
+
+      service.setStudentAttendanceStatus(studentId, 'attended');
+      const depletedPack = service.ticketPacks().find(p => p.id === pack.id)!;
+      expect(depletedPack.remainingCount).toBe(0);
+      expect(depletedPack.status).toBe('depleted');
+
+      service.setStudentAttendanceStatus(studentId, 'leave_advance');
+      const restoredPack = service.ticketPacks().find(p => p.id === pack.id)!;
+      expect(restoredPack.remainingCount).toBe(1);
+      expect(restoredPack.status).toBe('active');
+    });
+  });
+
   it('【票卡儲值與展延】：應正確新增票卡堂數與展延效期', () => {
     const studentId = 'stu-1';
     service.addTicketPack(studentId, '5_class', 5, 60);
@@ -662,6 +740,37 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
       'absent',
       '老師後台手動變更'
     );
+  });
+
+  it('setStudentAttendanceStatus() 應非同步呼叫後端 API updateAttendanceStatus 並同步 activePack', () => {
+    service.refreshFromBackend();
+    const mockReturnedPack: TicketPack = {
+      id: 'pack-remote-1',
+      studentId: 'stu-remote-1',
+      type: '10_class',
+      totalCount: 10,
+      remainingCount: 7,
+      purchaseDate: '2026-03-01',
+      expiryDate: '2026-09-01',
+      status: 'active'
+    };
+    mockApi.updateAttendanceStatus.and.returnValue(of({
+      ...mockAttendance[0],
+      status: 'attended',
+      deductedCount: 1,
+      activePack: mockReturnedPack
+    }));
+
+    service.setStudentAttendanceStatus('stu-remote-1', 'attended');
+
+    expect(mockApi.updateAttendanceStatus).toHaveBeenCalledWith(
+      'session-remote-1',
+      'stu-remote-1',
+      'attended',
+      '老師後台手動變更'
+    );
+    const updatedPack = service.ticketPacks().find(p => p.id === 'pack-remote-1');
+    expect(updatedPack?.remainingCount).toBe(7);
   });
 
   it('addTicketPack() 應非同步呼叫後端 API purchaseTicketPack', () => {

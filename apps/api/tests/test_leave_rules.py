@@ -119,7 +119,7 @@ def test_cancel_advance_leave_no_double_refund(
     assert stu_data["activePack"]["remainingCount"] == initial_remaining
 
 
-def test_manual_status_override(client: TestClient, seed_session: ClassSession, seed_student: Student):
+def test_manual_status_override(client: TestClient, seed_session: ClassSession, seed_student: Student, seed_pack: TicketPack):
     payload = {"status": "absent", "remark": "無故缺席"}
     resp = client.put(
         f"/api/v1/sessions/{seed_session.id}/attendance/{seed_student.id}", json=payload

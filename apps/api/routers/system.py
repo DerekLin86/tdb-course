@@ -2,7 +2,7 @@
 System reset and administrative utilities.
 """
 from fastapi import APIRouter, Depends, HTTPException, status
-from database import Session, get_db, is_production, reset_db
+from database import Session, engine, get_db, is_production, reconcile_student_ticket_packs, reset_db
 from schemas.system import SystemResetResponse
 
 router = APIRouter(prefix="/system", tags=["System Utilities"])
@@ -24,3 +24,20 @@ def reset_system_data(db: Session = Depends(get_db)):
         sessions_count=2,
         attendance_count=2,
     )
+
+
+@router.post("/reconcile-tickets", status_code=status.HTTP_200_OK)
+def trigger_ticket_reconciliation(db: Session = Depends(get_db)):
+    """Trigger idempotent ticket reconciliation routine for audit and administrative maintenance."""
+    try:
+        result = reconcile_student_ticket_packs(db.engine)
+        return {
+            "success": True,
+            "message": "票卡堂數與出勤記錄對賬完成",
+            "details": result,
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"對賬作業執行失敗: {str(e)}",
+        )
