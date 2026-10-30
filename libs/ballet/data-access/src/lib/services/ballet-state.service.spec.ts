@@ -812,16 +812,38 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
     }));
   });
 
-  it('addStudent() 應非同步呼叫後端 API createStudent', () => {
+  it('addStudent() 應非同步呼叫後端 API createStudent，並在配置方案時依序呼叫 purchaseTicketPack 並帶入明確 id', () => {
     service.refreshFromBackend();
-    const newStu = service.addStudent({
-      name: '遠端新學員',
-      phone: '0988-777-666',
-      notes: '首次體驗'
+    const callOrder: string[] = [];
+    mockApi.createStudent.and.callFake((student) => {
+      callOrder.push('createStudent');
+      return of({ ...student, id: (student as any).id || 'stu-test' } as any);
     });
-    expect(mockApi.createStudent).toHaveBeenCalledWith(jasmine.objectContaining({
-      name: '遠端新學員',
-      phone: '0988-777-666'
+    mockApi.purchaseTicketPack.and.callFake((params) => {
+      callOrder.push('purchaseTicketPack');
+      return of({
+        id: params.id || 'pack-test',
+        studentId: params.studentId,
+        type: params.type,
+        totalCount: params.totalCount || 5,
+        remainingCount: params.totalCount || 5,
+        purchaseDate: '2026-10-27',
+        expiryDate: '2026-12-27',
+        status: 'active'
+      });
+    });
+
+    const newStu = service.addStudent({
+      name: '開卡新學員',
+      phone: '0911-222-333',
+      initialPackType: '5_class'
+    });
+
+    expect(callOrder).toEqual(['createStudent', 'purchaseTicketPack']);
+    expect(mockApi.purchaseTicketPack).toHaveBeenCalledWith(jasmine.objectContaining({
+      id: jasmine.stringMatching(/^pack-/),
+      studentId: newStu.id,
+      type: '5_class'
     }));
   });
 
@@ -938,6 +960,109 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
     expect(service.hasPurchasedTrial('stu-1')).toBeFalse();
     service.addTicketPack('stu-1', 'trial', 1, 14, 400);
     expect(service.hasPurchasedTrial('stu-1')).toBeTrue();
+  });
+
+  it('多張票卡儲值時應正確累加 totalRemainingCount 跨有效票卡堂數', () => {
+    const studentId = 'stu-multi-pack';
+    service.students.set([
+      { id: studentId, name: '多票卡學員', phone: '0911-000-111', registeredAt: '2026-10-01' }
+    ]);
+    service.ticketPacks.set([
+      {
+        id: 'pack-1',
+        studentId,
+        type: '5_class',
+        totalCount: 5,
+        remainingCount: 3,
+        purchaseDate: '2026-10-01',
+        expiryDate: '2026-12-01',
+        status: 'active'
+      },
+      {
+        id: 'pack-2',
+        studentId,
+        type: '10_class',
+        totalCount: 10,
+        remainingCount: 10,
+        purchaseDate: '2026-10-15',
+        expiryDate: '2027-01-15',
+        status: 'active'
+      },
+      {
+        id: 'pack-expired',
+        studentId,
+        type: '5_class',
+        totalCount: 5,
+        remainingCount: 2,
+        purchaseDate: '2025-01-01',
+        expiryDate: '2025-03-01',
+        status: 'expired'
+      }
+    ]);
+
+    const stuWithPack = service.studentsWithPacks().find(s => s.id === studentId);
+    expect(stuWithPack).toBeTruthy();
+    expect(stuWithPack?.totalRemainingCount).toBe(13);
+    expect(service.getTotalRemainingCount(studentId)).toBe(13);
+  });
+
+  it('getActiveTicketPack 應遵循到期日最早者 (FIFO) 優先扣抵規則', () => {
+    const studentId = 'stu-fifo';
+    service.ticketPacks.set([
+      {
+        id: 'pack-later',
+        studentId,
+        type: '10_class',
+        totalCount: 10,
+        remainingCount: 10,
+        purchaseDate: '2026-10-01',
+        expiryDate: '2026-12-31',
+        status: 'active'
+      },
+      {
+        id: 'pack-earlier',
+        studentId,
+        type: '5_class',
+        totalCount: 5,
+        remainingCount: 4,
+        purchaseDate: '2026-10-05',
+        expiryDate: '2026-11-15',
+        status: 'active'
+      }
+    ]);
+
+    const activePack = service.getActiveTicketPack(studentId);
+    expect(activePack).toBeTruthy();
+    expect(activePack?.id).toBe('pack-earlier');
+    expect(activePack?.remainingCount).toBe(4);
+  });
+
+  it('refreshFromBackend() 應無條件替換 ticketPacks (即使遠端學員無票卡亦清空原本地票卡)', () => {
+    service.ticketPacks.set([
+      {
+        id: 'pack-local-old',
+        studentId: 'stu-local',
+        type: '5_class',
+        totalCount: 5,
+        remainingCount: 5,
+        purchaseDate: '2026-10-01',
+        expiryDate: '2026-11-01',
+        status: 'active'
+      }
+    ]);
+
+    mockApi.getStudents.and.returnValue(of([
+      {
+        id: 'stu-remote-no-pack',
+        name: '無票學員',
+        phone: '0900-000-000',
+        registeredAt: '2026-10-01',
+        ticketPacks: []
+      }
+    ]));
+
+    service.refreshFromBackend();
+    expect(service.ticketPacks()).toEqual([]);
   });
 });
 

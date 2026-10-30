@@ -106,6 +106,9 @@ def _enrich_student_response(db: Session, student: Student) -> StudentResponse:
         if enriched["active_pack"]
         else None
     )
+    ticket_packs_resp = [
+        TicketPackResponse.model_validate(p) for p in enriched.get("ticket_packs", [])
+    ]
     return StudentResponse(
         id=student.id,
         name=student.name,
@@ -117,6 +120,8 @@ def _enrich_student_response(db: Session, student: Student) -> StudentResponse:
         active_pack=pack_resp,
         days_until_expiry=enriched["days_until_expiry"],
         is_near_expiry=enriched["is_near_expiry"],
+        ticket_packs=ticket_packs_resp,
+        total_remaining_count=enriched.get("total_remaining_count", 0),
     )
 
 

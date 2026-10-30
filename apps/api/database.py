@@ -161,6 +161,11 @@ class Relationship:
     def __set_name__(self, owner, name):
         self.name = name
 
+    def __get__(self, instance, owner):
+        if instance is None:
+            return self
+        return []
+
 def relationship(target_model: str, back_populates: Optional[str] = None, cascade: Optional[str] = None, order_by: Optional[str] = None) -> Relationship:
     return Relationship(target_model, back_populates=back_populates, cascade=cascade, order_by=order_by)
 
@@ -702,7 +707,7 @@ def reconcile_student_ticket_packs(engine: Engine) -> Dict[str, Any]:
                 SELECT id, total_count, remaining_count, expiry_date, status
                 FROM ticket_packs
                 WHERE student_id = ?
-                ORDER BY purchase_date ASC, expiry_date ASC, id ASC;
+                ORDER BY expiry_date ASC, purchase_date ASC, id ASC;
             """, (student_id,))
             packs = cur.fetchall()
 

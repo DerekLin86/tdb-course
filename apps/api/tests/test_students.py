@@ -179,3 +179,97 @@ def test_purchase_trial_pack_and_limit(client: TestClient, seed_student: Student
     resp_repeat = client.post("/api/v1/ticket-packs", json=payload)
     assert resp_repeat.status_code == 400
     assert "每位學員終身限購 1 次體驗課，無法重複購買！" in resp_repeat.json()["detail"]
+
+
+def test_purchase_ticket_pack_with_explicit_id(client: TestClient, seed_student: Student):
+    payload = {
+        "id": "pack-custom-id-999",
+        "studentId": seed_student.id,
+        "type": "5_class",
+        "totalCount": 5,
+        "validityDays": 60,
+        "pricePaid": 2500,
+    }
+    resp = client.post("/api/v1/ticket-packs", json=payload)
+    assert resp.status_code in [200, 201]
+    data = resp.json()
+    assert data["id"] == "pack-custom-id-999"
+    assert data["type"] == "5_class"
+    assert data["remainingCount"] == 5
+    assert data["status"] == "active"
+
+
+def test_student_response_multi_pack_enrichment(client: TestClient, db_session: Session, seed_student: Student):
+    today = date.today()
+    future_date_1 = (today + timedelta(days=20)).strftime("%Y-%m-%d")
+    future_date_2 = (today + timedelta(days=50)).strftime("%Y-%m-%d")
+    expired_date = (today - timedelta(days=10)).strftime("%Y-%m-%d")
+
+    pack1 = TicketPack(
+        id="pack-multi-1",
+        student_id=seed_student.id,
+        type="5_class",
+        total_count=5,
+        remaining_count=4,
+        purchase_date="2026-08-01",
+        expiry_date=future_date_1,
+        status="active",
+        price_paid=2500,
+    )
+    pack2 = TicketPack(
+        id="pack-multi-2",
+        student_id=seed_student.id,
+        type="10_class",
+        total_count=10,
+        remaining_count=8,
+        purchase_date="2026-08-15",
+        expiry_date=future_date_2,
+        status="active",
+        price_paid=5000,
+    )
+    pack3 = TicketPack(
+        id="pack-multi-3",
+        student_id=seed_student.id,
+        type="5_class",
+        total_count=5,
+        remaining_count=2,
+        purchase_date="2026-07-01",
+        expiry_date=expired_date,
+        status="expired",
+        price_paid=2500,
+    )
+    pack4 = TicketPack(
+        id="pack-multi-4",
+        student_id=seed_student.id,
+        type="5_class",
+        total_count=5,
+        remaining_count=0,
+        purchase_date="2026-06-01",
+        expiry_date=future_date_1,
+        status="depleted",
+        price_paid=2500,
+    )
+    db_session.add(pack1)
+    db_session.add(pack2)
+    db_session.add(pack3)
+    db_session.add(pack4)
+    db_session.commit()
+
+    resp = client.get(f"/api/v1/students/{seed_student.id}")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["totalRemainingCount"] == 12
+    assert "ticketPacks" in data
+    assert len(data["ticketPacks"]) == 4
+    pack_ids = [p["id"] for p in data["ticketPacks"]]
+    assert "pack-multi-1" in pack_ids
+    assert "pack-multi-2" in pack_ids
+    assert "pack-multi-3" in pack_ids
+    assert "pack-multi-4" in pack_ids
+
+    list_resp = client.get("/api/v1/students")
+    assert list_resp.status_code == 200
+    target = next((s for s in list_resp.json() if s["id"] == seed_student.id), None)
+    assert target is not None
+    assert target["totalRemainingCount"] == 12
+    assert len(target["ticketPacks"]) == 4

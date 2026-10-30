@@ -109,7 +109,7 @@ export class StudentManagementComponent {
       totalLateLeave: lateLeave,
       totalAbsent: absent,
       totalSessionsEnrolled: history.length,
-      remainingCount: stu?.activePack?.remainingCount ?? 0,
+      remainingCount: stu?.totalRemainingCount ?? stu?.activePack?.remainingCount ?? 0,
       activePackType: stu?.activePack?.type,
       activePackExpiry: stu?.activePack?.expiryDate
     };

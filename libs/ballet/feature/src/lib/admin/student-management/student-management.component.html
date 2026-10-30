@@ -63,18 +63,18 @@
               <div class="student-item-info">
                 <div class="item-name-row">
                   <span class="student-item-name">{{ stu.name }}</span>
-                  @if (stu.activePack) {
+                  @if (stu.totalRemainingCount || stu.activePack) {
                     <span
                       class="student-item-pack-badge"
-                      [class.badge-low]="stu.activePack.remainingCount <= 2"
+                      [class.badge-low]="(stu.totalRemainingCount ?? stu.activePack?.remainingCount ?? 0) <= 2"
                       [class.badge-danger]="stu.isNearExpiry || (stu.daysUntilExpiry !== undefined && stu.daysUntilExpiry <= 0)"
                     >
                       @if (stu.daysUntilExpiry !== undefined && stu.daysUntilExpiry <= 0) {
                         已過期
                       } @else if (stu.isNearExpiry) {
-                        剩 {{ stu.activePack.remainingCount }} 堂 ({{ stu.daysUntilExpiry }}天)
+                        剩 {{ stu.totalRemainingCount ?? stu.activePack?.remainingCount }} 堂 ({{ stu.daysUntilExpiry }}天)
                       } @else {
-                        剩 {{ stu.activePack.remainingCount }} 堂
+                        剩 {{ stu.totalRemainingCount ?? stu.activePack?.remainingCount }} 堂
                       }
                     </span>
                   } @else {

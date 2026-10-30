@@ -29,6 +29,9 @@ def get_students(db: Session = Depends(get_db)):
         enriched = TicketService.enrich_student_data(db, stu)
         active_pack = enriched["active_pack"]
         pack_resp = TicketPackResponse.model_validate(active_pack) if active_pack else None
+        ticket_packs_resp = [
+            TicketPackResponse.model_validate(p) for p in enriched.get("ticket_packs", [])
+        ]
         stu_dict = {
             "id": stu.id,
             "name": stu.name,
@@ -40,6 +43,8 @@ def get_students(db: Session = Depends(get_db)):
             "active_pack": pack_resp,
             "days_until_expiry": enriched["days_until_expiry"],
             "is_near_expiry": enriched["is_near_expiry"],
+            "ticket_packs": ticket_packs_resp,
+            "total_remaining_count": enriched.get("total_remaining_count", 0),
         }
         result.append(StudentResponse.model_validate(stu_dict))
     return result
@@ -77,7 +82,20 @@ def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
             detail=f"學員建立衝突（電話號碼或 ID 已存在）: {str(err)}",
         )
     db.refresh(student)
-    return StudentResponse.model_validate(student)
+    return StudentResponse(
+        id=student.id,
+        name=student.name,
+        phone=student.phone,
+        line_user_id=student.line_user_id,
+        avatar_url=student.avatar_url,
+        notes=student.notes,
+        registered_at=student.registered_at,
+        active_pack=None,
+        days_until_expiry=None,
+        is_near_expiry=False,
+        ticket_packs=[],
+        total_remaining_count=0,
+    )
 
 
 @router.get("/students/{student_id}", response_model=StudentResponse)
@@ -90,6 +108,9 @@ def get_student_by_id(student_id: str, db: Session = Depends(get_db)):
     enriched = TicketService.enrich_student_data(db, student)
     active_pack = enriched["active_pack"]
     pack_resp = TicketPackResponse.model_validate(active_pack) if active_pack else None
+    ticket_packs_resp = [
+        TicketPackResponse.model_validate(p) for p in enriched.get("ticket_packs", [])
+    ]
 
     return StudentResponse(
         id=student.id,
@@ -102,6 +123,8 @@ def get_student_by_id(student_id: str, db: Session = Depends(get_db)):
         active_pack=pack_resp,
         days_until_expiry=enriched["days_until_expiry"],
         is_near_expiry=enriched["is_near_expiry"],
+        ticket_packs=ticket_packs_resp,
+        total_remaining_count=enriched.get("total_remaining_count", 0),
     )
 
 
@@ -137,6 +160,9 @@ def update_student(student_id: str, payload: StudentUpdate, db: Session = Depend
     enriched = TicketService.enrich_student_data(db, student)
     active_pack = enriched["active_pack"]
     pack_resp = TicketPackResponse.model_validate(active_pack) if active_pack else None
+    ticket_packs_resp = [
+        TicketPackResponse.model_validate(p) for p in enriched.get("ticket_packs", [])
+    ]
 
     return StudentResponse(
         id=student.id,
@@ -149,6 +175,8 @@ def update_student(student_id: str, payload: StudentUpdate, db: Session = Depend
         active_pack=pack_resp,
         days_until_expiry=enriched["days_until_expiry"],
         is_near_expiry=enriched["is_near_expiry"],
+        ticket_packs=ticket_packs_resp,
+        total_remaining_count=enriched.get("total_remaining_count", 0),
     )
 
 
@@ -180,6 +208,7 @@ def purchase_ticket_pack(payload: TicketPackCreate, db: Session = Depends(get_db
             total_count=payload.total_count,
             validity_days=payload.validity_days,
             price_paid=payload.price_paid,
+            pack_id=payload.id,
         )
         return TicketPackResponse.model_validate(pack)
     except HTTPException:

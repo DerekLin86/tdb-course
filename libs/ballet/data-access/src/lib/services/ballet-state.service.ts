@@ -51,10 +51,9 @@ export class BalletStateService {
   readonly currentCourseEnrolledStudents = computed(() => {
     const enrs = this.currentCourseEnrollments();
     const students = this.students();
-    const packs = this.ticketPacks();
     return enrs.map(e => {
       const stu = students.find(s => s.id === e.studentId);
-      const activePack = packs.find(p => p.studentId === e.studentId && p.status === 'active');
+      const activePack = this.getActiveTicketPack(e.studentId);
       return {
         enrollment: e,
         student: stu,
@@ -283,7 +282,7 @@ export class BalletStateService {
 
     return Array.from(recordMap.values()).map(rec => {
       const stu = stuList.find(s => s.id === rec.studentId) || { id: rec.studentId, name: rec.studentName || '未知名稱', phone: '', registeredAt: '' };
-      const activePack = packList.find(p => p.studentId === rec.studentId && p.status === 'active');
+      const activePack = this.getActiveTicketPack(rec.studentId);
 
       return {
         ...rec,
@@ -380,9 +379,23 @@ export class BalletStateService {
     return this.students().find(s => s.id === id);
   });
 
+  getActiveTicketPack(studentId: string): TicketPack | undefined {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    return this.ticketPacks()
+      .filter(p => p.studentId === studentId && p.status === 'active' && p.remainingCount > 0 && p.expiryDate >= todayStr)
+      .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate) || a.purchaseDate.localeCompare(b.purchaseDate))[0];
+  }
+
+  getTotalRemainingCount(studentId: string): number {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    return this.ticketPacks()
+      .filter(p => p.studentId === studentId && p.status === 'active' && p.remainingCount > 0 && p.expiryDate >= todayStr)
+      .reduce((acc, p) => acc + p.remainingCount, 0);
+  }
+
   readonly currentStudentPack = computed(() => {
     const id = this.selectedStudentId();
-    return this.ticketPacks().find(p => p.studentId === id && p.status === 'active');
+    return this.getActiveTicketPack(id);
   });
 
   readonly currentStudentAttendanceRecord = computed(() => {
@@ -395,11 +408,12 @@ export class BalletStateService {
   // 5. 所有學生及其票卡總覽 Computed
   readonly studentsWithPacks = computed<StudentWithActivePack[]>(() => {
     const stus = this.students();
-    const packs = this.ticketPacks();
     const today = new Date();
 
     return stus.map(stu => {
-      const activePack = packs.find(p => p.studentId === stu.id && p.status === 'active');
+      const activePack = this.getActiveTicketPack(stu.id);
+      const totalRemainingCount = this.getTotalRemainingCount(stu.id);
+      const stuPacks = this.ticketPacks().filter(p => p.studentId === stu.id);
       let daysUntilExpiry = 0;
       let isNearExpiry = false;
 
@@ -413,6 +427,8 @@ export class BalletStateService {
       return {
         ...stu,
         activePack,
+        ticketPacks: stuPacks,
+        totalRemainingCount,
         daysUntilExpiry,
         isNearExpiry
       };
@@ -426,6 +442,7 @@ export class BalletStateService {
     effect(() => {
       const stateToSave = {
         courses: this.courses(),
+        courseEnrollments: this.courseEnrollments(),
         selectedCourseId: this.selectedCourseId(),
         students: this.students(),
         ticketPacks: this.ticketPacks(),
@@ -489,16 +506,16 @@ export class BalletStateService {
             this.selectedSessionId.set('');
           }
 
-          // 從學員中提取 active 票卡
+          // 從學員中提取票卡
           const packs: TicketPack[] = [];
           for (const s of students) {
-            if (s.activePack) {
+            if (Array.isArray(s.ticketPacks) && s.ticketPacks.length > 0) {
+              packs.push(...s.ticketPacks);
+            } else if (s.activePack) {
               packs.push(s.activePack);
             }
           }
-          if (packs.length > 0) {
-            this.ticketPacks.set(packs);
-          }
+          this.ticketPacks.set(packs);
 
           // 抓取當前選取課堂的出勤資料
           const curr = this.currentSession();
@@ -532,7 +549,7 @@ export class BalletStateService {
     const student = this.students().find(s => s.id === studentId);
     if (!student) return { success: false, message: '查無該學員' };
 
-    const pack = this.ticketPacks().find(p => p.studentId === studentId && p.status === 'active');
+    const pack = this.getActiveTicketPack(studentId);
     if (!pack || pack.remainingCount <= 0) {
       return { success: false, message: `${student.name} 的票卡堂數已用罄，請先儲值！` };
     }
@@ -608,7 +625,7 @@ export class BalletStateService {
     const student = this.students().find(s => s.id === studentId);
     if (!student) return { success: false, isAdvance: false, message: '查無該學員' };
 
-    const pack = this.ticketPacks().find(p => p.studentId === studentId && p.status === 'active');
+    const pack = this.getActiveTicketPack(studentId);
 
     let advance = isAdvance;
     if (advance === undefined) {
@@ -731,7 +748,7 @@ export class BalletStateService {
 
     // 若先前是逾時請假被扣堂，取消請假時歸還堂數
     if (existingRec && existingRec.status === 'leave_late' && existingRec.deductedCount > 0) {
-      const pack = this.ticketPacks().find(p => p.studentId === studentId && p.status === 'active');
+      const pack = this.getActiveTicketPack(studentId);
       if (pack) {
         const updatedPacks = this.ticketPacks().map(p => {
           if (p.id === pack.id) {
@@ -773,7 +790,7 @@ export class BalletStateService {
 
     // 樂觀更新票卡堂數
     if (diff > 0) {
-      const pack = this.ticketPacks().find(p => p.studentId === studentId && p.status === 'active');
+      const pack = this.getActiveTicketPack(studentId);
       if (pack) {
         const remaining = pack.remainingCount - diff;
         const updatedPacks = this.ticketPacks().map(p => {
@@ -789,7 +806,7 @@ export class BalletStateService {
         this.ticketPacks.set(updatedPacks);
       }
     } else if (diff < 0) {
-      const pack = this.ticketPacks().find(p => p.studentId === studentId && p.status === 'active')
+      const pack = this.getActiveTicketPack(studentId)
         || this.ticketPacks().find(p => p.studentId === studentId && p.status === 'depleted');
       if (pack) {
         const updatedPacks = this.ticketPacks().map(p => {
@@ -1164,20 +1181,45 @@ export class BalletStateService {
 
     this.students.set([...this.students(), newStudent]);
 
-    // 若有選配初始票卡方案
+    // 1. 本地立即開卡 (樂觀開卡，syncToApi = false 避免 API race condition)
+    let initialPackResult: { success: boolean; message: string; pack?: TicketPack } | undefined;
     if (params.initialPackType && params.initialPackType !== 'none') {
       if (params.initialPackType === 'trial') {
-        this.addTicketPack(newId, 'trial', 1, 14, 400, syncToApi);
+        initialPackResult = this.addTicketPack(newId, 'trial', 1, 14, 400, false);
       } else {
         const count = params.initialPackType === '5_class' ? 5 : 10;
         const validityDays = params.initialPackType === '5_class' ? 60 : 100;
-        this.addTicketPack(newId, params.initialPackType, count, validityDays, undefined, syncToApi);
+        initialPackResult = this.addTicketPack(newId, params.initialPackType, count, validityDays, undefined, false);
       }
     }
 
-    // 背景非同步同步至後端 API
+    // 2. 背景非同步同步至後端 API (先 createStudent 成功後再 purchaseTicketPack，徹底消除 404 Race Condition)
     if (this.api?.isAvailable && syncToApi) {
       this.api.createStudent(newStudent).subscribe({
+        next: () => {
+          if (initialPackResult?.pack) {
+            const p = initialPackResult.pack;
+            const validityDays = p.type === 'trial' ? 14 : (p.type === '5_class' ? 60 : 100);
+            this.api!.purchaseTicketPack({
+              id: p.id,
+              studentId: newId,
+              type: p.type,
+              totalCount: p.totalCount,
+              validityDays,
+              pricePaid: p.pricePaid
+            }).subscribe({
+              next: (serverPack) => {
+                if (serverPack) {
+                  this.upsertTicketPack(serverPack);
+                }
+              },
+              error: (packErr) => {
+                console.warn('Initial ticket pack sync failed', packErr);
+                this.lastSyncError.set(packErr.message || '初始票卡同步失敗');
+              }
+            });
+          }
+        },
         error: (err) => {
           console.warn('Background create student sync failed', err);
           this.lastSyncError.set(err.message || '新增學員同步失敗');
@@ -1332,12 +1374,18 @@ export class BalletStateService {
     // 背景非同步同步至後端 API
     if (this.api?.isAvailable && syncToApi) {
       this.api.purchaseTicketPack({
+        id: newPack.id,
         studentId,
         type,
         totalCount: count,
         validityDays,
         pricePaid: calculatedPrice
       }).subscribe({
+        next: (serverPack) => {
+          if (serverPack) {
+            this.upsertTicketPack(serverPack);
+          }
+        },
         error: (err) => {
           console.warn('Background purchase ticket pack sync failed', err);
           this.lastSyncError.set(err.message || '購票同步失敗');
@@ -1958,6 +2006,9 @@ export class BalletStateService {
             this.courses.set(parsed.courses);
           } else {
             this.courses.set(initialCourses);
+          }
+          if (parsed.courseEnrollments && Array.isArray(parsed.courseEnrollments)) {
+            this.courseEnrollments.set(parsed.courseEnrollments);
           }
           this.selectedCourseId.set(parsed.selectedCourseId || 'course-1');
           this.students.set(parsed.students);

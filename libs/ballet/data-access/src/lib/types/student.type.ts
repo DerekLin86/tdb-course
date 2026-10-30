@@ -24,6 +24,8 @@ export interface Student {
 
 export interface StudentWithActivePack extends Student {
   activePack?: TicketPack;
+  ticketPacks?: TicketPack[];
+  totalRemainingCount?: number;
   daysUntilExpiry?: number;
   isNearExpiry?: boolean; // <= 14 days
 }
@@ -42,6 +44,7 @@ export interface UpdateStudentParams {
 }
 
 export interface PurchaseTicketPackParams {
+  id?: string;
   studentId: string;
   type: TicketPackType;
   totalCount?: number;

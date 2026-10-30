@@ -28,6 +28,7 @@ class TicketService:
         total_count: Optional[int] = None,
         validity_days: Optional[int] = None,
         price_paid: Optional[int] = None,
+        pack_id: Optional[str] = None,
     ) -> TicketPack:
         """Purchases and activates a new ticket pack for a student."""
         if pack_type == "trial":
@@ -54,9 +55,9 @@ class TicketService:
         today = date.today()
         expiry = today + timedelta(days=days)
 
-        pack_id = f"pack-{int(time.time() * 1000)}-{random.randint(100, 999)}"
+        actual_pack_id = pack_id or f"pack-{int(time.time() * 1000)}-{random.randint(100, 999)}"
         pack = TicketPack(
-            id=pack_id,
+            id=actual_pack_id,
             student_id=student_id,
             type=pack_type,
             total_count=count,
@@ -177,15 +178,28 @@ class TicketService:
         active_pack = TicketService.get_active_pack(db, student.id)
         days_until_expiry = None
         is_near_expiry = False
+        today = date.today()
+        today_str = today.strftime("%Y-%m-%d")
 
         if active_pack:
-            today = date.today()
             try:
                 expiry = datetime.strptime(active_pack.expiry_date, "%Y-%m-%d").date()
                 days_until_expiry = (expiry - today).days
                 is_near_expiry = 0 <= days_until_expiry <= 14
             except ValueError:
                 pass
+
+        stmt = (
+            select(TicketPack)
+            .where(TicketPack.student_id == student.id)
+            .order_by(desc(TicketPack.purchase_date), desc(TicketPack.id))
+        )
+        all_packs = db.scalars(stmt).all()
+        total_remaining_count = sum(
+            p.remaining_count
+            for p in all_packs
+            if p.remaining_count > 0 and p.expiry_date >= today_str
+        )
 
         return {
             "id": student.id,
@@ -198,4 +212,6 @@ class TicketService:
             "active_pack": active_pack,
             "days_until_expiry": days_until_expiry,
             "is_near_expiry": is_near_expiry,
+            "ticket_packs": all_packs,
+            "total_remaining_count": total_remaining_count,
         }

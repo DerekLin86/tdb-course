@@ -21,6 +21,7 @@ class TicketPackBase(CamelModel):
 
 
 class TicketPackCreate(CamelModel):
+    id: Optional[str] = None
     student_id: str
     type: TicketPackType
     total_count: int
@@ -62,3 +63,5 @@ class StudentResponse(StudentBase):
     active_pack: Optional[TicketPackResponse] = None
     days_until_expiry: Optional[int] = None
     is_near_expiry: Optional[bool] = None
+    ticket_packs: List[TicketPackResponse] = Field(default_factory=list)
+    total_remaining_count: Optional[int] = None
