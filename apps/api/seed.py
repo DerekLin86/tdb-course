@@ -7,6 +7,7 @@ from models.session import ClassSession
 from models.attendance import AttendanceRecord
 from models.course import Course
 from models.course_enrollment import CourseEnrollment
+from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse
 
 
 def seed_mock_data(db: Session) -> None:
@@ -60,16 +61,16 @@ def seed_mock_data(db: Session) -> None:
 
     # 2. 10 Ticket Packs (5-class and 10-class schemes)
     packs = [
-        TicketPack(id='pack-1', student_id='stu-1', type='10_class', total_count=10, remaining_count=7, purchase_date='2026-08-01', expiry_date='2026-11-15', status='active', price_paid=5000),
-        TicketPack(id='pack-2', student_id='stu-2', type='5_class', total_count=5, remaining_count=1, purchase_date='2026-07-20', expiry_date='2026-09-28', status='active', price_paid=2500),
-        TicketPack(id='pack-3', student_id='stu-3', type='10_class', total_count=10, remaining_count=4, purchase_date='2026-08-10', expiry_date='2026-11-20', status='active', price_paid=5000),
+        TicketPack(id='pack-1', student_id='stu-1', type='10_class', total_count=10, remaining_count=7, purchase_date='2026-08-01', expiry_date='2026-12-15', status='active', price_paid=5000),
+        TicketPack(id='pack-2', student_id='stu-2', type='5_class', total_count=5, remaining_count=1, purchase_date='2026-07-20', expiry_date='2026-11-28', status='active', price_paid=2500),
+        TicketPack(id='pack-3', student_id='stu-3', type='10_class', total_count=10, remaining_count=4, purchase_date='2026-08-10', expiry_date='2026-12-20', status='active', price_paid=5000),
         TicketPack(id='pack-4', student_id='stu-4', type='10_class', total_count=10, remaining_count=9, purchase_date='2026-09-01', expiry_date='2026-12-15', status='active', price_paid=5000),
-        TicketPack(id='pack-5', student_id='stu-5', type='5_class', total_count=5, remaining_count=3, purchase_date='2026-08-15', expiry_date='2026-10-30', status='active', price_paid=2500),
-        TicketPack(id='pack-6', student_id='stu-6', type='10_class', total_count=10, remaining_count=5, purchase_date='2026-08-05', expiry_date='2026-11-25', status='active', price_paid=5000),
-        TicketPack(id='pack-7', student_id='stu-7', type='10_class', total_count=10, remaining_count=6, purchase_date='2026-08-20', expiry_date='2026-11-30', status='active', price_paid=5000),
-        TicketPack(id='pack-8', student_id='stu-8', type='5_class', total_count=5, remaining_count=2, purchase_date='2026-08-18', expiry_date='2026-10-25', status='active', price_paid=2500),
+        TicketPack(id='pack-5', student_id='stu-5', type='5_class', total_count=5, remaining_count=3, purchase_date='2026-08-15', expiry_date='2026-12-30', status='active', price_paid=2500),
+        TicketPack(id='pack-6', student_id='stu-6', type='10_class', total_count=10, remaining_count=5, purchase_date='2026-08-05', expiry_date='2026-12-25', status='active', price_paid=5000),
+        TicketPack(id='pack-7', student_id='stu-7', type='10_class', total_count=10, remaining_count=6, purchase_date='2026-08-20', expiry_date='2026-12-30', status='active', price_paid=5000),
+        TicketPack(id='pack-8', student_id='stu-8', type='5_class', total_count=5, remaining_count=2, purchase_date='2026-08-18', expiry_date='2026-12-25', status='active', price_paid=2500),
         TicketPack(id='pack-9', student_id='stu-9', type='10_class', total_count=10, remaining_count=8, purchase_date='2026-09-05', expiry_date='2026-12-20', status='active', price_paid=5000),
-        TicketPack(id='pack-10', student_id='stu-10', type='5_class', total_count=5, remaining_count=4, purchase_date='2026-08-25', expiry_date='2026-11-05', status='active', price_paid=2500),
+        TicketPack(id='pack-10', student_id='stu-10', type='5_class', total_count=5, remaining_count=4, purchase_date='2026-08-25', expiry_date='2026-12-05', status='active', price_paid=2500),
     ]
     for p in packs:
         db.merge(p)
@@ -156,5 +157,42 @@ def seed_mock_data(db: Session) -> None:
     ]
     for att in attendances:
         db.merge(att)
+
+    # 6. Schedule Poll for REQ-002
+    poll = SchedulePoll(
+        id='poll-winter-2026',
+        title='冬季成人優雅芭蕾新班開課時段意願調查',
+        description='針對 2026 冬季欲加入芭蕾基礎班之學員，進行常態開課時段意願調查。滿 4 人即確定開班並公布課表。',
+        start_date='2026-12-01',
+        end_date='2026-12-31',
+        min_threshold=4,
+        status='open',
+        selected_slot_id=None,
+        created_at='2026-11-01T10:00:00',
+        updated_at='2026-11-01T10:00:00',
+    )
+    db.merge(poll)
+
+    poll_slots = [
+        PollTimeSlot(id='slot-w1', poll_id='poll-winter-2026', date='2026-12-05', day_of_week='週六', start_time='14:00', end_time='15:30', venue_name='敦南日光舞蹈排練室 A 廳'),
+        PollTimeSlot(id='slot-w2', poll_id='poll-winter-2026', date='2026-12-06', day_of_week='週日', start_time='10:30', end_time='12:00', venue_name='敦南日光舞蹈排練室 A 廳'),
+        PollTimeSlot(id='slot-w3', poll_id='poll-winter-2026', date='2026-12-09', day_of_week='週三', start_time='19:30', end_time='21:00', venue_name='敦南日光舞蹈排練室 A 廳'),
+    ]
+    for ps in poll_slots:
+        db.merge(ps)
+
+    poll_responses = [
+        PollResponse(id='resp-01', poll_id='poll-winter-2026', slot_id='slot-w1', student_id='stu-1', student_name='陳秀琴', comment='週六下午最方便', voted_at='2026-11-02T08:30:00'),
+        PollResponse(id='resp-02', poll_id='poll-winter-2026', slot_id='slot-w1', student_id='stu-2', student_name='王美玲', comment='週六時間彈性', voted_at='2026-11-02T08:35:00'),
+        PollResponse(id='resp-03', poll_id='poll-winter-2026', slot_id='slot-w1', student_id='stu-3', student_name='林秋月', comment='可出席', voted_at='2026-11-02T08:40:00'),
+        PollResponse(id='resp-04', poll_id='poll-winter-2026', slot_id='slot-w1', student_id='stu-4', student_name='張月霞', comment='期待開班', voted_at='2026-11-02T08:45:00'),
+        PollResponse(id='resp-05', poll_id='poll-winter-2026', slot_id='slot-w2', student_id='stu-1', student_name='陳秀琴', comment='週日早上也可以', voted_at='2026-11-02T08:30:00'),
+        PollResponse(id='resp-06', poll_id='poll-winter-2026', slot_id='slot-w2', student_id='stu-5', student_name='許素貞', comment='週日早上舒服', voted_at='2026-11-02T09:00:00'),
+        PollResponse(id='resp-07', poll_id='poll-winter-2026', slot_id='slot-w3', student_id='stu-2', student_name='王美玲', comment='平日晚上可配合', voted_at='2026-11-02T08:35:00'),
+        PollResponse(id='resp-08', poll_id='poll-winter-2026', slot_id='slot-w3', student_id='stu-3', student_name='林秋月', comment='平日晚上可以', voted_at='2026-11-02T08:40:00'),
+        PollResponse(id='resp-09', poll_id='poll-winter-2026', slot_id='slot-w3', student_id='stu-5', student_name='許素貞', comment='可出席', voted_at='2026-11-02T09:00:00'),
+    ]
+    for pr in poll_responses:
+        db.merge(pr)
 
     db.commit()

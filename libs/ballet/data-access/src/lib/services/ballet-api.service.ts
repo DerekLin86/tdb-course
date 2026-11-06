@@ -34,7 +34,12 @@ import {
   CheckInResponse,
   LeaveResponse,
   CancelLeaveResponse,
-  SystemResetResponse
+  SystemResetResponse,
+  SchedulePoll,
+  CreateSchedulePollParams,
+  SubmitPollVoteParams,
+  CloseSchedulePollParams,
+  SchedulePollSummary
 } from '../types';
 
 @Injectable({
@@ -228,7 +233,38 @@ export class BalletApiService {
     return this.http.delete<DeleteCourseEnrollmentResponse>(`${this.baseUrl}/courses/${courseId}/students/${studentId}`);
   }
 
-  // 4. System Utility
+  // 4. Schedule Polls API
+  getSchedulePolls(): Observable<SchedulePoll[]> {
+    if (!this.http) return of([]);
+    return this.http.get<SchedulePoll[]>(`${this.baseUrl}/schedule-polls`);
+  }
+
+  getSchedulePollById(pollId: string): Observable<SchedulePoll> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.get<SchedulePoll>(`${this.baseUrl}/schedule-polls/${pollId}`);
+  }
+
+  createSchedulePoll(payload: CreateSchedulePollParams): Observable<SchedulePoll> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.post<SchedulePoll>(`${this.baseUrl}/schedule-polls`, payload);
+  }
+
+  submitPollVote(pollId: string, payload: SubmitPollVoteParams): Observable<SchedulePoll> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.post<SchedulePoll>(`${this.baseUrl}/schedule-polls/${pollId}/vote`, payload);
+  }
+
+  getSchedulePollSummary(pollId: string): Observable<SchedulePollSummary> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.get<SchedulePollSummary>(`${this.baseUrl}/schedule-polls/${pollId}/summary`);
+  }
+
+  closeSchedulePoll(pollId: string, payload: CloseSchedulePollParams): Observable<SchedulePoll> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.patch<SchedulePoll>(`${this.baseUrl}/schedule-polls/${pollId}/close`, payload);
+  }
+
+  // 5. System Utility
   resetSystem(): Observable<SystemResetResponse> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
     return this.http.post<SystemResetResponse>(`${this.baseUrl}/system/reset`, {});

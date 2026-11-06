@@ -50,7 +50,7 @@ def test_checkin_depletes_ticket_pack(
         total_count=5,
         remaining_count=1,
         purchase_date="2026-08-01",
-        expiry_date="2026-11-01",
+        expiry_date="2026-12-01",
         status="active",
         price_paid=2500,
     )

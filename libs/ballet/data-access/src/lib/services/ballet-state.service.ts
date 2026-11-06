@@ -1,6 +1,14 @@
 import { Injectable, signal, computed, effect, inject } from '@angular/core';
 import { forkJoin, of, catchError } from 'rxjs';
 import { Student, TicketPack, StudentWithActivePack, TicketPackType, CreateStudentParams, UpdateStudentParams } from '../types/student.type';
+import { TeacherProfile } from '../types/teacher.type';
+import {
+  SchedulePoll,
+  CreateSchedulePollParams,
+  SubmitPollVoteParams,
+  SchedulePollSummary,
+  PollTimeSlot
+} from '../types/schedule-poll.type';
 import {
   AttendanceRecord,
   AttendanceStatus,
@@ -40,6 +48,46 @@ export class BalletStateService {
   readonly sessions = signal<ClassSession[]>([]);
   readonly attendance = signal<AttendanceRecord[]>([]);
   readonly courseEnrollments = signal<CourseEnrollment[]>([]);
+  private readonly _teacherProfile = signal<TeacherProfile>(this.getDefaultTeacherProfile());
+  readonly teacherProfile = this._teacherProfile.asReadonly();
+  readonly schedulePolls = signal<SchedulePoll[]>(this.getDefaultSchedulePolls());
+  readonly selectedPollId = signal<string>('poll-winter-2026');
+
+  readonly currentPoll = computed<SchedulePoll | null>(() => {
+    const polls = this.schedulePolls();
+    return polls.find(p => p.id === this.selectedPollId()) || polls[0] || null;
+  });
+
+  readonly currentPollSummary = computed<SchedulePollSummary | null>(() => {
+    const poll = this.currentPoll();
+    if (!poll) return null;
+
+    const allVoters = new Set<string>();
+    poll.slots.forEach(slot => {
+      slot.voterStudentIds.forEach(id => allVoters.add(id));
+      slot.voterNames.forEach(name => allVoters.add(name));
+    });
+
+    const rankedSlots = [...poll.slots].sort((a, b) => {
+      if (b.voteCount !== a.voteCount) {
+        return b.voteCount - a.voteCount;
+      }
+      return a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime);
+    });
+
+    const recommended = rankedSlots.find(s => s.voteCount > 0) || null;
+
+    return {
+      pollId: poll.id,
+      title: poll.title,
+      status: poll.status,
+      minThreshold: poll.minThreshold,
+      selectedSlotId: poll.selectedSlotId || null,
+      totalVoters: poll.totalVoters || allVoters.size,
+      recommendedSlotId: recommended ? recommended.id : null,
+      rankedSlots
+    };
+  });
 
   // 當前課程學員名冊 Computed
   readonly currentCourseEnrollments = computed(() => {
@@ -449,7 +497,9 @@ export class BalletStateService {
         sessions: this.sessions(),
         attendance: this.attendance(),
         selectedSessionId: this.selectedSessionId(),
-        selectedStudentId: this.selectedStudentId()
+        selectedStudentId: this.selectedStudentId(),
+        teacherProfile: this._teacherProfile(),
+        schedulePolls: this.schedulePolls()
       };
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
@@ -2017,6 +2067,11 @@ export class BalletStateService {
           this.attendance.set(parsed.attendance);
           this.selectedSessionId.set(parsed.selectedSessionId || 'session-upcoming');
           this.selectedStudentId.set(parsed.selectedStudentId || 'stu-1');
+          if (parsed.teacherProfile) {
+            this._teacherProfile.set(parsed.teacherProfile);
+          } else {
+            this._teacherProfile.set(this.getDefaultTeacherProfile());
+          }
           return;
         }
       } catch (e) {
@@ -2040,16 +2095,16 @@ export class BalletStateService {
 
     // 票卡資料 (5堂與10堂方案，設定具體到期日)
     const initialPacks: TicketPack[] = [
-      { id: 'pack-1', studentId: 'stu-1', type: '10_class', totalCount: 10, remainingCount: 7, purchaseDate: '2026-08-01', expiryDate: '2026-11-15', status: 'active', pricePaid: 5000 },
-      { id: 'pack-2', studentId: 'stu-2', type: '5_class', totalCount: 5, remainingCount: 1, purchaseDate: '2026-07-20', expiryDate: '2026-09-28', status: 'active', pricePaid: 2500 },
-      { id: 'pack-3', studentId: 'stu-3', type: '10_class', totalCount: 10, remainingCount: 4, purchaseDate: '2026-08-10', expiryDate: '2026-11-20', status: 'active', pricePaid: 5000 },
+      { id: 'pack-1', studentId: 'stu-1', type: '10_class', totalCount: 10, remainingCount: 7, purchaseDate: '2026-08-01', expiryDate: '2026-12-15', status: 'active', pricePaid: 5000 },
+      { id: 'pack-2', studentId: 'stu-2', type: '5_class', totalCount: 5, remainingCount: 1, purchaseDate: '2026-07-20', expiryDate: '2026-11-28', status: 'active', pricePaid: 2500 },
+      { id: 'pack-3', studentId: 'stu-3', type: '10_class', totalCount: 10, remainingCount: 4, purchaseDate: '2026-08-10', expiryDate: '2026-12-20', status: 'active', pricePaid: 5000 },
       { id: 'pack-4', studentId: 'stu-4', type: '10_class', totalCount: 10, remainingCount: 9, purchaseDate: '2026-09-01', expiryDate: '2026-12-15', status: 'active', pricePaid: 5000 },
-      { id: 'pack-5', studentId: 'stu-5', type: '5_class', totalCount: 5, remainingCount: 3, purchaseDate: '2026-08-15', expiryDate: '2026-10-30', status: 'active', pricePaid: 2500 },
-      { id: 'pack-6', studentId: 'stu-6', type: '10_class', totalCount: 10, remainingCount: 5, purchaseDate: '2026-08-05', expiryDate: '2026-11-25', status: 'active', pricePaid: 5000 },
-      { id: 'pack-7', studentId: 'stu-7', type: '10_class', totalCount: 10, remainingCount: 6, purchaseDate: '2026-08-20', expiryDate: '2026-11-30', status: 'active', pricePaid: 5000 },
-      { id: 'pack-8', studentId: 'stu-8', type: '5_class', totalCount: 5, remainingCount: 2, purchaseDate: '2026-08-18', expiryDate: '2026-10-25', status: 'active', pricePaid: 2500 },
+      { id: 'pack-5', studentId: 'stu-5', type: '5_class', totalCount: 5, remainingCount: 3, purchaseDate: '2026-08-15', expiryDate: '2026-12-30', status: 'active', pricePaid: 2500 },
+      { id: 'pack-6', studentId: 'stu-6', type: '10_class', totalCount: 10, remainingCount: 5, purchaseDate: '2026-08-05', expiryDate: '2026-12-25', status: 'active', pricePaid: 5000 },
+      { id: 'pack-7', studentId: 'stu-7', type: '10_class', totalCount: 10, remainingCount: 6, purchaseDate: '2026-08-20', expiryDate: '2026-12-30', status: 'active', pricePaid: 5000 },
+      { id: 'pack-8', studentId: 'stu-8', type: '5_class', totalCount: 5, remainingCount: 2, purchaseDate: '2026-08-18', expiryDate: '2026-12-25', status: 'active', pricePaid: 2500 },
       { id: 'pack-9', studentId: 'stu-9', type: '10_class', totalCount: 10, remainingCount: 8, purchaseDate: '2026-09-05', expiryDate: '2026-12-20', status: 'active', pricePaid: 5000 },
-      { id: 'pack-10', studentId: 'stu-10', type: '5_class', totalCount: 5, remainingCount: 4, purchaseDate: '2026-08-25', expiryDate: '2026-11-05', status: 'active', pricePaid: 2500 }
+      { id: 'pack-10', studentId: 'stu-10', type: '5_class', totalCount: 5, remainingCount: 4, purchaseDate: '2026-08-25', expiryDate: '2026-12-05', status: 'active', pricePaid: 2500 }
     ];
 
     // 多堂課班次 (涵蓋 course-1 與 course-2)
@@ -2216,5 +2271,288 @@ export class BalletStateService {
     this.attendance.set(initialAttendance);
     this.selectedSessionId.set('session-upcoming');
     this.selectedStudentId.set('stu-1');
+    this._teacherProfile.set(this.getDefaultTeacherProfile());
+    this.schedulePolls.set(this.getDefaultSchedulePolls());
+  }
+
+  // 更新師資檔案資料
+  updateTeacherProfile(partial: Partial<TeacherProfile>): void {
+    this._teacherProfile.update(current => ({
+      ...current,
+      ...partial
+    }));
+  }
+
+  // 取得預設師資簡介資料
+  getDefaultTeacherProfile(): TeacherProfile {
+    return {
+      id: 'teacher-1',
+      name: '林映璇',
+      englishName: 'Cynthia Lin',
+      title: 'Triple-D 芭蕾藝術總監 / 首席導師',
+      quote: '芭蕾不是少數人的特權，而是每個人傾聽身體、重塑優雅的溫柔途徑。',
+      bio: '畢業於英國皇家舞蹈學院 (RAD)，曾任職於歐洲知名芭蕾舞團。擁有超過 15 年的專業演出與成人芭蕾教學經驗。深信成人學習芭蕾重在肌肉控制、脊椎延伸與身心平衡，致力於打造溫暖、嚴謹且無壓力的成人芭蕾學習空間。',
+      avatarInitials: 'CL',
+      yearsOfExperience: 15,
+      totalStudentsTaught: 380,
+      credentials: [
+        '英國皇家舞蹈學院 RAD 註冊教師 (RTS)',
+        '美國芭蕾舞劇院 ABT® 認證國家培訓導師',
+        'Pilates 核心皮拉提斯國際墊上與器械認證'
+      ],
+      specialties: [
+        '成人初階芭蕾體態塑造',
+        '足尖技巧 (Pointe Work) 安全引導',
+        '古典芭蕾經典變奏詮釋',
+        '筋膜伸展與傷後修復訓練'
+      ],
+      philosophyPoints: [
+        {
+          title: '精準肌群認知與安全第一',
+          description: '強調關節中立位與深層核心發力，讓每位學員在無傷的前提下穩健進步。'
+        },
+        {
+          title: '動作背後的音樂呼吸',
+          description: '引導學員感受節拍與旋律中的留白，將芭蕾技巧轉化為身體自然的抒情流動。'
+        },
+        {
+          title: '個人節奏的優雅累積',
+          description: '不盲目追求開度與軟度，而是專注於自身極限內的延伸、控制與專注之美。'
+        }
+      ],
+      timeline: [
+        {
+          year: '2022 - 迄今',
+          title: '創辦人兼藝術總監',
+          organization: 'Triple-D 芭蕾 (TDB)',
+          description: '深耕台北成人芭蕾精緻小班教學，創立美姿體雕與足尖技巧體系。'
+        },
+        {
+          year: '2016 - 2021',
+          title: '資深客席芭蕾導師',
+          organization: '當代舞蹈藝術中心',
+          description: '主持 RAD 檢定輔導班與成人芭蕾推廣工作坊，累積數百位學員教學口碑。'
+        },
+        {
+          year: '2012 - 2015',
+          title: '獨舞者 / 群舞團員',
+          organization: '歐洲市立芭蕾舞團',
+          description: '參與《天鵝湖》、《胡桃鉗》、《吉賽兒》等多齣古典全本舞劇巡演。'
+        },
+        {
+          year: '2011',
+          title: '芭蕾教育學士榮譽畢業',
+          organization: '英國皇家舞蹈學院 (RAD)',
+          description: '主修古典芭蕾教學法與解剖力學，獲頒 Distinction 榮譽認證。'
+        }
+      ],
+      showcaseClasses: [
+        {
+          id: 'showcase-1',
+          title: '成人優雅芭蕾美姿體雕班',
+          level: '初階 / 基礎',
+          schedule: '每週六 14:00 - 15:30',
+          focusPoints: ['把桿基本動作 (Plié & Tendu)', '核心背肌收緊與肩頸延伸', '柔和音樂律動組合']
+        },
+        {
+          id: 'showcase-2',
+          title: '成人芭蕾足尖技巧進階班',
+          level: '中階 / 進階',
+          schedule: '每週四 19:30 - 21:00',
+          focusPoints: ['踝關節力量與足弓推力', '中間小跳與旋轉重心轉換', '經典變奏劇目實作']
+        }
+      ],
+      studioLocation: '敦南日光舞蹈排練室（台北市大安區敦化南路一段）',
+      contactNote: '專屬一對一評估或課程諮詢，請洽課堂現場助教或於官方 LINE@ 留言預約。'
+    };
+  }
+
+  selectPoll(pollId: string): void {
+    this.selectedPollId.set(pollId);
+  }
+
+  createSchedulePoll(params: CreateSchedulePollParams): SchedulePoll {
+    const newId = params.id || `poll-${Date.now()}`;
+    const minThreshold = params.minThreshold || 4;
+    const slots: PollTimeSlot[] = (params.slots || []).map((slotInput, idx) => ({
+      id: slotInput.id || `slot-${newId}-${idx + 1}`,
+      pollId: newId,
+      date: slotInput.date,
+      dayOfWeek: slotInput.dayOfWeek || '週六',
+      startTime: slotInput.startTime,
+      endTime: slotInput.endTime,
+      venueName: slotInput.venueName || '敦南日光舞蹈排練室 A 廳',
+      voteCount: 0,
+      voterNames: [],
+      voterStudentIds: [],
+      meetsThreshold: false
+    }));
+
+    const newPoll: SchedulePoll = {
+      id: newId,
+      title: params.title,
+      description: params.description || '',
+      startDate: params.startDate,
+      endDate: params.endDate,
+      targetCourseType: params.targetCourseType || '成人優雅芭蕾專班',
+      minThreshold,
+      status: 'open',
+      selectedSlotId: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      slots,
+      totalVoters: 0
+    };
+
+    this.schedulePolls.update(list => [newPoll, ...list]);
+    this.selectedPollId.set(newId);
+    return newPoll;
+  }
+
+  submitPollVote(pollId: string, params: SubmitPollVoteParams): { success: boolean; message: string } {
+    const polls = this.schedulePolls();
+    const pollIndex = polls.findIndex(p => p.id === pollId);
+    if (pollIndex === -1) {
+      return { success: false, message: '找不到對應意願調查' };
+    }
+
+    const poll = polls[pollIndex];
+    if (poll.status === 'closed') {
+      return { success: false, message: '此調查已截止，無法再進行投票' };
+    }
+
+    if (!params.slotIds || params.slotIds.length === 0) {
+      return { success: false, message: '請至少勾選一個可出席時段' };
+    }
+
+    const studentKey = params.studentId || params.studentName;
+    const studentName = params.studentName;
+
+    const updatedSlots = poll.slots.map(slot => {
+      const isSelected = params.slotIds.includes(slot.id);
+      const voters = [...slot.voterNames];
+      const voterIds = [...slot.voterStudentIds];
+
+      const existingIdx = voterIds.indexOf(studentKey);
+      if (isSelected) {
+        if (existingIdx === -1) {
+          voters.push(studentName);
+          voterIds.push(studentKey);
+        } else {
+          voters[existingIdx] = studentName;
+        }
+      } else if (existingIdx !== -1) {
+        voters.splice(existingIdx, 1);
+        voterIds.splice(existingIdx, 1);
+      }
+
+      const voteCount = voters.length;
+      return {
+        ...slot,
+        voteCount,
+        voterNames: voters,
+        voterStudentIds: voterIds,
+        meetsThreshold: voteCount >= poll.minThreshold
+      };
+    });
+
+    const distinctVoters = new Set<string>();
+    updatedSlots.forEach(s => s.voterStudentIds.forEach(id => distinctVoters.add(id)));
+
+    const updatedPoll: SchedulePoll = {
+      ...poll,
+      slots: updatedSlots,
+      totalVoters: distinctVoters.size,
+      updatedAt: new Date().toISOString()
+    };
+
+    const nextPolls = [...polls];
+    nextPolls[pollIndex] = updatedPoll;
+    this.schedulePolls.set(nextPolls);
+
+    return { success: true, message: '感謝填寫！您的時段意願已成功登記。' };
+  }
+
+  closeSchedulePoll(pollId: string, selectedSlotId?: string): { success: boolean; message: string } {
+    const polls = this.schedulePolls();
+    const pollIndex = polls.findIndex(p => p.id === pollId);
+    if (pollIndex === -1) {
+      return { success: false, message: '找不到對應意願調查' };
+    }
+
+    const poll = polls[pollIndex];
+    const updatedPoll: SchedulePoll = {
+      ...poll,
+      status: 'closed',
+      selectedSlotId: selectedSlotId || poll.selectedSlotId || null,
+      closedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    const nextPolls = [...polls];
+    nextPolls[pollIndex] = updatedPoll;
+    this.schedulePolls.set(nextPolls);
+
+    return { success: true, message: '調查已正式結案，已確認最終開課時段！' };
+  }
+
+  getDefaultSchedulePolls(): SchedulePoll[] {
+    return [
+      {
+        id: 'poll-winter-2026',
+        title: '冬季成人優雅芭蕾新班開課時段意願調查',
+        description: '針對 2026 冬季欲加入芭蕾基礎班之學員，進行常態開課時段意願調查。滿 4 人即確定開班並公布課表。',
+        startDate: '2026-12-01',
+        endDate: '2026-12-31',
+        targetCourseType: '成人優雅芭蕾美姿體雕班',
+        minThreshold: 4,
+        status: 'open',
+        selectedSlotId: null,
+        createdAt: '2026-11-01T10:00:00',
+        updatedAt: '2026-11-01T10:00:00',
+        totalVoters: 5,
+        slots: [
+          {
+            id: 'slot-w1',
+            pollId: 'poll-winter-2026',
+            date: '2026-12-05',
+            dayOfWeek: '週六',
+            startTime: '14:00',
+            endTime: '15:30',
+            venueName: '敦南日光舞蹈排練室 A 廳',
+            voteCount: 4,
+            voterNames: ['陳秀琴', '王美玲', '林秋月', '張月霞'],
+            voterStudentIds: ['stu-1', 'stu-2', 'stu-3', 'stu-4'],
+            meetsThreshold: true
+          },
+          {
+            id: 'slot-w2',
+            pollId: 'poll-winter-2026',
+            date: '2026-12-06',
+            dayOfWeek: '週日',
+            startTime: '10:30',
+            endTime: '12:00',
+            venueName: '敦南日光舞蹈排練室 A 廳',
+            voteCount: 2,
+            voterNames: ['陳秀琴', '許素貞'],
+            voterStudentIds: ['stu-1', 'stu-5'],
+            meetsThreshold: false
+          },
+          {
+            id: 'slot-w3',
+            pollId: 'poll-winter-2026',
+            date: '2026-12-09',
+            dayOfWeek: '週三',
+            startTime: '19:30',
+            endTime: '21:00',
+            venueName: '敦南日光舞蹈排練室 A 廳',
+            voteCount: 3,
+            voterNames: ['王美玲', '林秋月', '許素貞'],
+            voterStudentIds: ['stu-2', 'stu-3', 'stu-5'],
+            meetsThreshold: false
+          }
+        ]
+      }
+    ];
   }
 }

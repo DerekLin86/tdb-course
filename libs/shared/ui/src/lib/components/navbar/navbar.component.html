@@ -32,6 +32,22 @@
         >
           學生管理
         </a>
+
+        <a
+          routerLink="/teacher"
+          routerLinkActive="active"
+          class="nav-link"
+        >
+          師資簡介
+        </a>
+
+        <a
+          routerLink="/schedule-poll"
+          routerLinkActive="active"
+          class="nav-link"
+        >
+          時段意願調查
+        </a>
       </div>
     </div>
   </div>
@@ -63,5 +79,35 @@
   >
     <span class="tab-icon">👥</span>
     <span class="tab-label">學生管理</span>
+  </a>
+
+  <a
+    routerLink="/teacher"
+    routerLinkActive="active"
+    class="tab-item"
+  >
+    <span class="tab-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+        <circle cx="12" cy="7" r="4"></circle>
+      </svg>
+    </span>
+    <span class="tab-label">師資簡介</span>
+  </a>
+
+  <a
+    routerLink="/schedule-poll"
+    routerLinkActive="active"
+    class="tab-item"
+  >
+    <span class="tab-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+        <line x1="16" y1="2" x2="16" y2="6"></line>
+        <line x1="8" y1="2" x2="8" y2="6"></line>
+        <line x1="3" y1="10" x2="21" y2="10"></line>
+      </svg>
+    </span>
+    <span class="tab-label">時段意願調查</span>
   </a>
 </nav>

@@ -30,6 +30,18 @@ export const routes: Routes = [
     title: '學員票卡與歷程管理 | Triple-D 芭蕾'
   },
   {
+    path: 'teacher',
+    loadComponent: () =>
+      import('@libs/ballet/feature').then(m => m.TeacherProfileComponent),
+    title: '師資介紹 | Triple-D 芭蕾'
+  },
+  {
+    path: 'schedule-poll',
+    loadComponent: () =>
+      import('@libs/ballet/feature').then(m => m.SchedulePollComponent),
+    title: '時段意願調查 | Triple-D 芭蕾'
+  },
+  {
     path: '**',
     redirectTo: 'kiosk'
   }

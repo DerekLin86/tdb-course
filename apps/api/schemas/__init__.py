@@ -42,6 +42,16 @@ from .attendance import (
     AttendanceUpdateRequest,
 )
 from .system import SystemResetResponse
+from .schedule_poll import (
+    PollTimeSlotInput,
+    PollTimeSlotResponse,
+    PollResponseItem,
+    SchedulePollCreate,
+    SchedulePollVoteRequest,
+    SchedulePollCloseRequest,
+    SchedulePollResponse,
+    SchedulePollSummaryResponse,
+)
 
 __all__ = [
     "CamelModel",

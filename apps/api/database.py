@@ -757,6 +757,7 @@ def init_db(seed: bool = True, force_seed: bool = False) -> None:
     from models.attendance import AttendanceRecord
     from models.course import Course
     from models.course_enrollment import CourseEnrollment
+    from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse
     from seed import seed_mock_data
 
     Base.metadata.create_all(bind=engine)
