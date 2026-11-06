@@ -42,6 +42,23 @@
       </div>
     </div>
 
+    <!-- 畫布輔助操作列：防誤觸隔離清除按鈕於畫布下方次要工具列 -->
+    <div class="canvas-tools">
+      <button
+        type="button"
+        class="btn-clear"
+        (click)="clearSignature()"
+        aria-label="清除並重新簽名"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+          <path d="M3 3v5h5"/>
+        </svg>
+        <span>清除重簽</span>
+      </button>
+      <span class="stroke-hint">筆畫已記錄：{{ strokeCount() }} 筆</span>
+    </div>
+
     <!-- 錯誤提示 -->
     @if (errorMessage()) {
       <div class="error-banner">
@@ -49,16 +66,8 @@
       </div>
     }
 
-    <!-- 操作按鈕 -->
+    <!-- 主要操作區：確認簽到按鈕獨立放大高對比全寬顯示，防止熟齡誤觸 -->
     <footer class="modal-actions">
-      <button
-        type="button"
-        class="btn-clear"
-        (click)="clearSignature()"
-      >
-        清除重簽
-      </button>
-
       <button
         type="button"
         class="btn-confirm"

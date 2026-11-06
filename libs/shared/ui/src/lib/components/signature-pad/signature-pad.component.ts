@@ -7,9 +7,9 @@ import {
   signal,
   AfterViewInit,
   OnDestroy,
-  HostListener
+  HostListener,
+  ChangeDetectionStrategy
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { SignaturePadConfig } from '@libs/ballet/data-access';
 
 interface Point {
@@ -20,9 +20,10 @@ interface Point {
 @Component({
   selector: 'app-signature-pad',
   standalone: true,
-  imports: [CommonModule],
+  imports: [],
   templateUrl: './signature-pad.component.html',
-  styleUrls: ['./signature-pad.component.scss']
+  styleUrl: './signature-pad.component.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class SignaturePadComponent implements AfterViewInit, OnDestroy {
   // Signal Inputs
@@ -57,7 +58,6 @@ export class SignaturePadComponent implements AfterViewInit, OnDestroy {
 
   @HostListener('window:resize')
   onResize(): void {
-    // 當視窗縮放時保留現有簽名或重新適應
     this.resizeCanvas();
   }
 
@@ -101,7 +101,7 @@ export class SignaturePadComponent implements AfterViewInit, OnDestroy {
     if (!this.ctx) return;
     const cfg = this.config();
     this.ctx.strokeStyle = cfg?.strokeColor || '#1e293b';
-    this.ctx.lineWidth = cfg?.strokeWidth || 3.5;
+    this.ctx.lineWidth = cfg?.strokeWidth || 5.0; // 預設 5.0px 提供熟齡學員高可見度筆觸
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
   }
@@ -183,7 +183,7 @@ export class SignaturePadComponent implements AfterViewInit, OnDestroy {
   }
 
   confirmSignature(): void {
-    if (!this.hasSignature() || this.strokeCount() < 5) {
+    if (!this.hasSignature() || this.strokeCount() < 2) {
       this.errorMessage.set('請先在框內完成手寫簽名喔！');
       return;
     }

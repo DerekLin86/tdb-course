@@ -23,6 +23,15 @@ describe('SignaturePadComponent', () => {
     expect(el.querySelector('.highlight-name')?.textContent).toContain('陳秀琴');
   });
 
+  it('預設筆觸粗細應為 5.0px 以配合熟齡學員高對比防顫筆觸', () => {
+    const canvas = component.canvasRef()?.nativeElement;
+    expect(canvas).toBeTruthy();
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      expect(ctx?.lineWidth).toBe(5.0);
+    }
+  });
+
   it('未在畫布簽名時點擊完成簽到，應提示錯誤訊息', () => {
     component.confirmSignature();
     fixture.detectChanges();
@@ -31,13 +40,42 @@ describe('SignaturePadComponent', () => {
     expect(component.errorMessage()).toContain('請先在框內完成手寫簽名');
   });
 
+  it('筆劃小於 2 筆時點擊完成簽到，應提示錯誤訊息', () => {
+    component.hasSignature.set(true);
+    component.strokeCount.set(1);
+
+    component.confirmSignature();
+    fixture.detectChanges();
+
+    expect(component.errorMessage()).toContain('請先在框內完成手寫簽名');
+  });
+
+  it('筆劃達 2 筆以上且有簽名時點擊完成簽到，應正確發出 signed 事件', () => {
+    let emittedDataUrl: string | null = null;
+    component.signed.subscribe((dataUrl) => {
+      emittedDataUrl = dataUrl;
+    });
+
+    component.hasSignature.set(true);
+    component.strokeCount.set(2);
+
+    component.confirmSignature();
+    fixture.detectChanges();
+
+    expect(component.errorMessage()).toBe('');
+    expect(emittedDataUrl).toBeTruthy();
+    expect(emittedDataUrl).toContain('data:image/png');
+  });
+
   it('清除簽名應重設狀態與清除錯誤訊息', () => {
     component.errorMessage.set('錯誤測試');
     component.hasSignature.set(true);
+    component.strokeCount.set(3);
 
     component.clearSignature();
 
     expect(component.hasSignature()).toBeFalse();
+    expect(component.strokeCount()).toBe(0);
     expect(component.errorMessage()).toBe('');
   });
 });
