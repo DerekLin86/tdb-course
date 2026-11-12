@@ -9,12 +9,14 @@
         <span>時段協調意願調查</span>
       </div>
       <h1 class="main-title">學員便利時段意願調查與決策開課</h1>
-      <p class="description">透明登記便利時段，達標開課門檻立即由導師鎖定課表。</p>
+      <p class="description">透明登記便利時段，依學員登記熱度自由決策確認開課課表。</p>
     </div>
 
-    <div class="mode-tabs">
+    <div class="mode-tabs" role="tablist" aria-label="檢視模式切換">
       <button
         type="button"
+        role="tab"
+        [attr.aria-selected]="viewMode() === 'student'"
         class="mode-tab-btn"
         [class.active]="viewMode() === 'student'"
         (click)="switchViewMode('student')"
@@ -26,22 +28,26 @@
         學員意願填寫
       </button>
 
-      <button
-        type="button"
-        class="mode-tab-btn"
-        [class.active]="viewMode() === 'teacher'"
-        (click)="switchViewMode('teacher')"
-      >
-        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
-        </svg>
-        決策彙總
-      </button>
+      @if (!isStudentRole()) {
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="viewMode() === 'teacher'"
+          class="mode-tab-btn"
+          [class.active]="viewMode() === 'teacher'"
+          (click)="switchViewMode('teacher')"
+        >
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+          </svg>
+          決策彙總
+        </button>
+      }
     </div>
   </header>
 
   @if (actionFeedback(); as feedback) {
-    <div class="feedback-banner" [class.error]="feedback.type === 'error'" role="status">
+    <div class="feedback-banner" [class.error]="feedback.type === 'error'" role="status" aria-live="polite">
       <svg class="feedback-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         @if (feedback.type === 'success') {
           <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
@@ -56,7 +62,20 @@
     </div>
   }
 
-  @if (currentPoll(); as poll) {
+  @if (isUnlinkedStudent()) {
+    <div class="line-binding-notice" role="note">
+      <svg class="notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+      </svg>
+      <div class="notice-body">
+        <h3 class="notice-title">尚未完成 LINE 帳號綁定</h3>
+        <p class="notice-text">需以 LINE 帳號登入並完成學員綁定後，才能勾選可出席時段。</p>
+      </div>
+      <a routerLink="/member" class="notice-action-btn">前往會員專區</a>
+    </div>
+  }
+
+  @if (activePoll(); as poll) {
     <section class="poll-meta-card">
       <div class="meta-main">
         <div class="poll-selector-row">
@@ -66,16 +85,17 @@
             class="poll-select-input"
             [ngModel]="selectedPollId()"
             (ngModelChange)="onPollChange($event)"
+            aria-label="選擇調查專案"
           >
-            @for (p of schedulePolls(); track p.id) {
+            @for (p of visiblePolls(); track p.id) {
               <option [value]="p.id">
-                {{ p.title }} ({{ p.status === 'open' ? '進行中' : '已結案' }})
+                {{ p.courseTitle || '未指定課程' }}｜{{ p.title }} ({{ p.status === 'open' ? '進行中' : '已截止' }})
               </option>
             }
           </select>
 
           @if (viewMode() === 'teacher') {
-            <button type="button" class="create-poll-btn" (click)="openCreateModal()">
+            <button type="button" class="create-poll-btn" (click)="openCreateModal()" aria-label="發起新時段調查">
               <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
@@ -96,178 +116,342 @@
 
       <div class="meta-stats-grid">
         <div class="stat-box">
-          <span class="stat-num">{{ poll.minThreshold }}</span>
-          <span class="stat-label">人成班門檻</span>
-        </div>
-        <div class="stat-box">
-          <span class="stat-num">{{ currentPollSummary()?.totalVoters ?? 0 }}</span>
+          <span class="stat-num">{{ poll.totalVoters }}</span>
           <span class="stat-label">位學員已登記</span>
         </div>
         <div class="stat-box">
           <span class="stat-num">{{ poll.slots.length }}</span>
           <span class="stat-label">組候選時段</span>
         </div>
+        <div class="stat-box">
+          <span class="stat-num">{{ poll.status === 'open' ? '開放中' : '已結案' }}</span>
+          <span class="stat-label">目前調查狀態</span>
+        </div>
       </div>
     </section>
 
     @if (viewMode() === 'student') {
       <section class="student-flow-section">
-        <div class="identity-card">
-          <div class="identity-header">
-            <svg class="identity-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-              <circle cx="8.5" cy="7" r="4"></circle>
-              <line x1="20" y1="8" x2="20" y2="14"></line>
-              <line x1="23" y1="11" x2="17" y2="11"></line>
-            </svg>
-            <div>
-              <h3 class="identity-title">填寫學員身分</h3>
-              <p class="identity-hint">請選擇登記學員身分，系統將為您自動紀錄已勾選之方便時段。</p>
+        @if (!isStudentRole()) {
+          <div class="identity-card">
+            <div class="identity-header">
+              <svg class="identity-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                <circle cx="8.5" cy="7" r="4"></circle>
+                <line x1="20" y1="8" x2="20" y2="14"></line>
+                <line x1="23" y1="11" x2="17" y2="11"></line>
+              </svg>
+              <div>
+                <h3 class="identity-title">填寫學員身分</h3>
+                <p class="identity-hint">請選擇登記學員身分，系統將為您自動紀錄已勾選之方便時段。</p>
+              </div>
+            </div>
+
+            <div class="identity-form-row">
+              <div class="form-group">
+                <label class="form-label" for="studentSelect">選擇既有學員：</label>
+                <select
+                  id="studentSelect"
+                  class="form-control"
+                  [ngModel]="selectedStudentId()"
+                  (ngModelChange)="onStudentChange($event)"
+                >
+                  @for (student of students(); track student.id) {
+                    <option [value]="student.id">{{ student.name }}</option>
+                  }
+                  <option value="custom">-- 自訂其他學員/新生姓名 --</option>
+                </select>
+              </div>
+
+              @if (selectedStudentId() === 'custom') {
+                <div class="form-group">
+                  <label class="form-label" for="customNameInput">請輸入您的全名：</label>
+                  <input
+                    id="customNameInput"
+                    type="text"
+                    class="form-control"
+                    placeholder="例：林品彤"
+                    [ngModel]="customStudentName()"
+                    (ngModelChange)="customStudentName.set($event)"
+                  />
+                </div>
+              }
             </div>
           </div>
+        }
 
-          <div class="identity-form-row">
-            <div class="form-group">
-              <label class="form-label" for="studentSelect">選擇既有學員：</label>
-              <select
-                id="studentSelect"
-                class="form-control"
-                [ngModel]="selectedStudentId()"
-                (ngModelChange)="onStudentChange($event)"
-              >
-                @for (student of students(); track student.id) {
-                  <option [value]="student.id">{{ student.name }}</option>
-                }
-                <option value="custom">-- 自訂其他學員/新生姓名 --</option>
-              </select>
+        @if (!isUnlinkedStudent()) {
+          <div class="slot-selection-panel">
+            <div class="panel-header">
+              <h3 class="panel-title">勾選您可以出席的時段（可複選）</h3>
+              <span class="selection-count">已選擇 {{ selectedSlotIds().length }} 個時段</span>
             </div>
 
-            @if (selectedStudentId() === 'custom') {
-              <div class="form-group">
-                <label class="form-label" for="customNameInput">請輸入您的全名：</label>
-                <input
-                  id="customNameInput"
-                  type="text"
-                  class="form-control"
-                  placeholder="例：林品彤"
-                  [ngModel]="customStudentName()"
-                  (ngModelChange)="customStudentName.set($event)"
-                />
+            @if (isTeacherOrAdmin()) {
+              <div class="teacher-preview-notice" role="note">
+                <svg class="notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="16" x2="12" y2="12"></line>
+                  <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                </svg>
+                <span>您目前以教師/管理員身分檢視，此處僅供預覽學員意願填寫介面，不支援代學員投票。</span>
               </div>
             }
-          </div>
-        </div>
 
-        <div class="slot-selection-panel">
-          <div class="panel-header">
-            <h3 class="panel-title">勾選您可以出席的時段（可複選）</h3>
-            <span class="selection-count">已選擇 {{ selectedSlotIds().length }} 個時段</span>
-          </div>
+            @if (poll.status === 'closed') {
+              <div class="closed-notice" role="status">
+                <svg class="closed-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+                <span><strong class="closed-state-label">已截止</strong>此調查已結案並公告開課時段，目前不接受新填寫或修改。</span>
+              </div>
 
-          @if (poll.status === 'closed') {
-            <div class="closed-notice">
-              <svg class="closed-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-              </svg>
-              <span>此調查已結案並公告開課時段，目前不接受新填寫。</span>
-            </div>
-          }
+              @if (isStudentRole()) {
+                <div class="my-answer-box">
+                  <span class="my-answer-label">您的作答</span>
+                  @if (myAnsweredSlots().length > 0) {
+                    <div class="my-answer-chips">
+                      @for (slot of myAnsweredSlots(); track slot.id) {
+                        <span class="my-answer-chip">{{ slot.date }}（{{ slot.dayOfWeek || '候選' }}）{{ slot.startTime }} - {{ slot.endTime }}</span>
+                      }
+                    </div>
+                  } @else {
+                    <span class="my-answer-empty">未作答</span>
+                  }
+                </div>
+              }
+            }
 
-          <div class="slot-cards-grid">
-            @for (slot of poll.slots; track slot.id) {
-              <div
-                class="slot-card"
-                [class.selected]="isSlotSelected(slot.id)"
-                [class.disabled]="poll.status === 'closed'"
-                [class.confirmed]="poll.selectedSlotId === slot.id"
-                (click)="toggleSlotSelection(slot.id)"
-              >
-                <div class="slot-card-header">
-                  <div class="date-chip">
-                    <span class="chip-date">{{ slot.date }}</span>
-                    <span class="chip-day">{{ slot.dayOfWeek || '候選' }}</span>
+            <div class="slot-cards-grid" role="group" aria-label="候選時段清單">
+              @for (slot of poll.slots; track slot.id) {
+                <div
+                  class="slot-card"
+                  role="button"
+                  [attr.tabindex]="poll.status === 'closed' ? -1 : 0"
+                  [attr.aria-pressed]="isSlotSelected(slot.id)"
+                  [attr.aria-disabled]="poll.status === 'closed'"
+                  [class.selected]="isSlotSelected(slot.id)"
+                  [class.disabled]="poll.status === 'closed'"
+                  [class.confirmed]="isConfirmedSlot(poll, slot.id)"
+                  (click)="toggleSlotSelection(slot.id)"
+                  (keydown.enter)="toggleSlotSelection(slot.id)"
+                  (keydown.space)="$event.preventDefault(); toggleSlotSelection(slot.id)"
+                >
+                  <div class="slot-card-header">
+                    <div class="date-chip">
+                      <span class="chip-date">{{ slot.date }}</span>
+                      <span class="chip-day">{{ slot.dayOfWeek || '候選' }}</span>
+                    </div>
+
+                    <div
+                      class="custom-checkbox"
+                      aria-hidden="true"
+                      [class.checked]="isSlotSelected(slot.id)"
+                    >
+                      @if (isSlotSelected(slot.id)) {
+                        <svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                      }
+                    </div>
                   </div>
 
-                  <div class="custom-checkbox" [class.checked]="isSlotSelected(slot.id)">
-                    @if (isSlotSelected(slot.id)) {
-                      <svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-                        <polyline points="20 6 9 17 4 12"></polyline>
+                  <div class="slot-card-body">
+                    <div class="time-row">
+                      <svg class="slot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <polyline points="12 6 12 12 16 14"></polyline>
                       </svg>
+                      <span class="time-range">{{ slot.startTime }} - {{ slot.endTime }}</span>
+                    </div>
+
+                    <div class="venue-row">
+                      <svg class="slot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                        <circle cx="12" cy="10" r="3"></circle>
+                      </svg>
+                      <span class="venue-text">{{ slot.venueName || '本校教室' }}</span>
+                    </div>
+                  </div>
+
+                  <div class="slot-card-footer">
+                    <span class="vote-count-chip" [class.threshold-met]="slot.meetsThreshold">
+                      目前 {{ slot.voteCount }} 人便利出席
+                    </span>
+
+                    @if (isConfirmedSlot(poll, slot.id)) {
+                      <span class="official-slot-tag">正式開課時段</span>
                     }
                   </div>
                 </div>
+              }
+            </div>
 
-                <div class="slot-card-body">
-                  <div class="time-row">
-                    <svg class="slot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                      <circle cx="12" cy="12" r="10"></circle>
-                      <polyline points="12 6 12 12 16 14"></polyline>
-                    </svg>
-                    <span class="time-range">{{ slot.startTime }} - {{ slot.endTime }}</span>
-                  </div>
-
-                  <div class="venue-row">
-                    <svg class="slot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                      <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
-                      <circle cx="12" cy="10" r="3"></circle>
-                    </svg>
-                    <span class="venue-text">{{ slot.venueName || '本校教室' }}</span>
-                  </div>
-                </div>
-
-                <div class="slot-card-footer">
-                  <span class="vote-count-chip" [class.threshold-met]="slot.meetsThreshold">
-                    目前 {{ slot.voteCount }} 人便利出席
-                  </span>
-
-                  @if (poll.selectedSlotId === slot.id) {
-                    <span class="official-slot-tag">正式開課時段</span>
-                  }
-                </div>
-              </div>
+            @if (poll.status !== 'closed') {
+            <div class="submit-action-bar">
+              <button
+                type="button"
+                class="primary-submit-btn"
+                [disabled]="isTeacherOrAdmin()"
+                (click)="submitVote()"
+                aria-label="確認送出時段登記"
+              >
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                  <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                </svg>
+                @if (isTeacherOrAdmin()) {
+                  教師/管理員帳號不可代填意願
+                } @else {
+                  確認送出時段登記
+                }
+              </button>
+            </div>
             }
           </div>
-
-          <div class="submit-action-bar">
-            <button
-              type="button"
-              class="primary-submit-btn"
-              [disabled]="poll.status === 'closed'"
-              (click)="submitVote()"
-            >
-              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-                <polyline points="22 4 12 14.01 9 11.01"></polyline>
-              </svg>
-              確認送出時段登記
-            </button>
-          </div>
-        </div>
+        }
       </section>
     }
 
     @if (viewMode() === 'teacher') {
       <section class="teacher-flow-section">
+        <div class="summary-overview-card">
+          <div class="overview-header">
+            <div class="overview-title-group">
+              <div class="overview-icon-box">
+                <svg class="overview-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M18 20V10"></path>
+                  <path d="M12 20V4"></path>
+                  <path d="M6 20v-6"></path>
+                </svg>
+              </div>
+              <div>
+                <h3 class="overview-title">意願填寫與開班進度總覽</h3>
+                <p class="overview-desc">即時追蹤全體學員意願回覆狀況，掌握熱門開課時段推薦與未回覆名單。</p>
+              </div>
+            </div>
+            <div class="turnout-badge-wrap">
+              <span class="turnout-label">回覆率</span>
+              <span class="turnout-value">{{ responseTurnoutRate() }}%</span>
+            </div>
+          </div>
+
+          <div class="overview-kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-header">
+                <span class="kpi-label">學員回覆進度</span>
+                <span class="kpi-sub">{{ respondedCount() }} / {{ totalActiveStudentsCount() }} 位</span>
+              </div>
+              <div class="progress-bar-wrap" role="progressbar" [attr.aria-valuenow]="responseTurnoutRate()" aria-valuemin="0" aria-valuemax="100">
+                <div class="progress-bar" [style.width.%]="responseTurnoutRate()"></div>
+              </div>
+              <div class="kpi-hint">尚有 {{ unrespondedStudents().length }} 位學員待回覆</div>
+            </div>
+
+            <div class="kpi-card">
+              <div class="kpi-header">
+                <span class="kpi-label">達標門檻時段數</span>
+                <span class="kpi-tag" [class.has-qualified]="qualifyingSlotsCount() > 0">
+                  {{ qualifyingSlotsCount() > 0 ? '成班達標' : '尚未達標' }}
+                </span>
+              </div>
+              <div class="kpi-highlight-num">
+                <span class="num">{{ qualifyingSlotsCount() }}</span>
+                <span class="unit">組時段達門檻</span>
+              </div>
+              <div class="kpi-hint">開班門檻標準：{{ poll.minThreshold ? poll.minThreshold + ' 人' : '自由開班' }}</div>
+            </div>
+
+            <div class="kpi-card recommendation-card">
+              <div class="kpi-header">
+                <span class="kpi-label">最優推薦開課時段</span>
+                @if (popularQualifyingSlot(); as popSlot) {
+                  @if (popSlot.meetsThreshold) {
+                    <span class="kpi-tag qualified">達標首選</span>
+                  } @else {
+                    <span class="kpi-tag pending">熱門順位</span>
+                  }
+                }
+              </div>
+              @if (popularQualifyingSlot(); as slot) {
+                <div class="recommendation-content">
+                  <div class="rec-slot-time">
+                    <span class="rec-date">{{ slot.date }} ({{ slot.dayOfWeek || '候選' }})</span>
+                    <span class="rec-time">{{ slot.startTime }} - {{ slot.endTime }}</span>
+                  </div>
+                  <div class="rec-slot-meta">
+                    <span class="rec-venue">{{ slot.venueName || '本校教室' }}</span>
+                    <span class="rec-votes">{{ slot.voteCount }} 人便利出席</span>
+                  </div>
+                </div>
+              } @else {
+                <div class="no-recommendation-hint">尚無學員登記時段</div>
+              }
+            </div>
+          </div>
+
+          <div class="unresponded-roster-box">
+            <div class="roster-header">
+              <div class="roster-title-wrap">
+                <svg class="roster-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="9" cy="7" r="4"></circle>
+                  <line x1="23" y1="11" x2="17" y2="11"></line>
+                </svg>
+                <span class="roster-title">尚未填寫意願學員名單</span>
+                <span class="roster-count-chip">{{ unrespondedStudents().length }} 位</span>
+              </div>
+            </div>
+
+            @if (unrespondedStudents().length > 0) {
+              <div class="unresponded-tags">
+                @for (student of unrespondedStudents(); track student.id) {
+                  <span class="unresponded-student-tag">
+                    <span class="student-name">{{ student.name }}</span>
+                    @if (student.phone) {
+                      <span class="student-phone">{{ student.phone }}</span>
+                    }
+                  </span>
+                }
+              </div>
+            } @else {
+              <div class="all-responded-hint">
+                <svg class="success-check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+                <span>全體在籍學員皆已完成意願填寫！</span>
+              </div>
+            }
+          </div>
+        </div>
+
         <div class="decision-header-card">
           <div class="matrix-title-group">
             <h3 class="decision-title">時段登記統計排序矩陣</h3>
             <p class="decision-sub">
-              門檻設定為 {{ poll.minThreshold }} 人成班。系統自動依據意願人數與出席熱度排序候選時段。
+              @if (poll.minThreshold && poll.minThreshold > 0) {
+                門檻設定為 {{ poll.minThreshold }} 人成班。系統自動依據意願人數與出席熱度排序候選時段。
+              } @else {
+                系統依據學員意願登記熱度排序候選時段，教師可依排練需求自由決策開課。
+              }
             </p>
           </div>
         </div>
 
-        <div class="ranking-matrix-list">
+        <div class="ranking-matrix-list" role="list" aria-label="時段排序矩陣清單">
           @for (slot of currentPollSummary()?.rankedSlots; track slot.id; let idx = $index) {
             <div
               class="matrix-slot-card"
-              [class.top-choice]="idx === 0 && slot.meetsThreshold"
-              [class.selected-final]="poll.selectedSlotId === slot.id"
+              role="listitem"
+              [class.top-choice]="idx === 0 && (slot.meetsThreshold || slot.voteCount > 0)"
+              [class.selected-final]="poll.status === 'closed' && isConfirmedSlot(poll, slot.id)"
+              [class.selected-pending]="poll.status === 'open' && isConfirmSlotSelected(slot.id)"
+              [class.slot-conflict]="poll.status === 'open' && !!getMatrixSlotConflictReason(slot)"
             >
               <div class="rank-badge-col">
                 <div class="rank-number" [class.top-one]="idx === 0">#{{ idx + 1 }}</div>
-                @if (idx === 0 && slot.meetsThreshold) {
+                @if (idx === 0 && (slot.meetsThreshold || slot.voteCount > 0)) {
                   <span class="rank-recommend-label">最優推薦</span>
                 }
               </div>
@@ -281,11 +465,15 @@
 
                 <div class="voters-breakdown">
                   <div class="threshold-pill-row">
-                    <span class="threshold-indicator" [class.met]="slot.meetsThreshold">
+                    <span class="threshold-indicator" [class.met]="slot.meetsThreshold || slot.voteCount > 0">
                       <svg class="status-dot" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                         <circle cx="12" cy="12" r="8"></circle>
                       </svg>
-                      {{ slot.voteCount }} 人意願登記（{{ slot.meetsThreshold ? '達標開課門檻' : '未滿 ' + poll.minThreshold + ' 人' }}）
+                      @if (poll.minThreshold && poll.minThreshold > 0) {
+                        {{ slot.voteCount }} 人意願登記（{{ slot.meetsThreshold ? '達標開課門檻' : '未滿 ' + poll.minThreshold + ' 人' }}）
+                      } @else {
+                        {{ slot.voteCount }} 人意願登記（{{ idx === 0 && slot.voteCount > 0 ? '熱門首選時段' : (slot.voteCount > 0 ? '登記熱度第 ' + (idx + 1) + ' 順位' : '尚無登記') }}）
+                      }
                     </span>
                   </div>
 
@@ -302,10 +490,27 @@
                     }
                   </div>
                 </div>
+
+                @if (poll.status === 'open') {
+                  @if (getMatrixSlotConflictReason(slot); as conflictReason) {
+                    <p class="slot-conflict-hint" role="note">{{ conflictReason }}</p>
+                  }
+                }
               </div>
 
               <div class="decision-actions">
-                @if (poll.selectedSlotId === slot.id) {
+                @if (poll.status === 'open') {
+                  <button
+                    type="button"
+                    class="confirm-slot-btn toggle-confirm-btn"
+                    [class.chosen]="isConfirmSlotSelected(slot.id)"
+                    [attr.aria-pressed]="isConfirmSlotSelected(slot.id)"
+                    [attr.aria-label]="'選為開課時段 ' + slot.date + ' ' + slot.startTime + '-' + slot.endTime"
+                    (click)="toggleConfirmSlot(slot.id)"
+                  >
+                    {{ isConfirmSlotSelected(slot.id) ? '已選為開課時段' : '選為開課時段' }}
+                  </button>
+                } @else if (isConfirmedSlot(poll, slot.id)) {
                   <div class="slot-confirmed-badge">
                     <svg class="confirmed-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
                       <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
@@ -313,15 +518,6 @@
                     </svg>
                     已確定開課時段
                   </div>
-                } @else if (poll.status === 'open') {
-                  <button
-                    type="button"
-                    class="confirm-slot-btn"
-                    [class.highlight]="slot.meetsThreshold"
-                    (click)="confirmSlotAndClose(slot.id)"
-                  >
-                    確定以此時段開課並結案
-                  </button>
                 } @else {
                   <span class="closed-label">調查已結案</span>
                 }
@@ -329,16 +525,69 @@
             </div>
           }
         </div>
+
+        @if (poll.status === 'open') {
+          <div class="matrix-close-action-bar" role="group" aria-label="結案決策">
+            <div class="close-bar-text">
+              <span class="close-bar-title">已選開課時段 {{ closingSlots().length }} 組</span>
+              <span class="close-bar-hint">可勾選 0 至多個時段，確認後將一次結案並公告所有選定時段。</span>
+            </div>
+            @if (closeConflictMessage(); as warning) {
+              <p class="slot-conflict-warning" role="alert">{{ warning }}</p>
+            }
+            <button
+              type="button"
+              class="confirm-slot-btn close-poll-btn"
+              [disabled]="hasCloseSlotConflict()"
+              (click)="confirmClosePoll()"
+            >
+              確認選定時段並結案
+            </button>
+          </div>
+        }
       </section>
     }
+  } @else if (!isUnlinkedStudent()) {
+    <section class="poll-empty-card" aria-live="polite">
+      @if (pollsLoading()) {
+        <p class="poll-empty-text">調查資料載入中…</p>
+      } @else {
+        <h2 class="poll-empty-title">目前沒有時段意願調查</h2>
+        <p class="poll-empty-text">
+          @if (isTeacherOrAdmin()) {
+            尚未為任何課程發起時段調查，可立即建立第一份調查。
+          } @else {
+            您報名的課程目前沒有時段意願調查。
+          }
+        </p>
+        @if (isTeacherOrAdmin()) {
+          <button type="button" class="create-poll-btn" (click)="openCreateModal()" aria-label="發起新時段調查">
+            <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            發起新時段調查
+          </button>
+        }
+      }
+    </section>
   }
 
   @if (isCreateModalOpen()) {
-    <div class="modal-backdrop" (click)="closeCreateModal()">
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="createModalTitle"
+      (click)="closeCreateModal()"
+    >
       <div class="modal-card" (click)="$event.stopPropagation()">
         <div class="modal-header">
-          <h3 class="modal-title">發起新時段意願調查</h3>
-          <button type="button" class="close-modal-btn" (click)="closeCreateModal()">
+          <div class="modal-header-text">
+            <h3 class="modal-title" id="createModalTitle">發起新時段意願調查</h3>
+            <p class="modal-subtitle">設定調查專案基本資訊與候選排練時段，由登記熱門度決定最終開班。</p>
+          </div>
+          <button type="button" class="close-modal-btn" (click)="closeCreateModal()" aria-label="關閉彈窗">
             <svg class="close-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -348,41 +597,295 @@
 
         <div class="modal-body">
           <div class="form-group">
-            <label class="form-label">調查主題：</label>
+            <label class="form-label" for="newPollTitleInput">調查主題 <span class="required-star">*</span></label>
             <input
+              id="newPollTitleInput"
               type="text"
               class="form-control"
+              placeholder="例：2027 春季古典芭蕾變奏專班"
               [ngModel]="newPollTitle()"
               (ngModelChange)="newPollTitle.set($event)"
             />
           </div>
 
           <div class="form-group">
-            <label class="form-label">開課門檻（達標人數）：</label>
-            <input
-              type="number"
+            <label class="form-label" for="newPollCourseSelect">所屬課程 <span class="required-star">*</span></label>
+            <select
+              id="newPollCourseSelect"
               class="form-control"
-              min="1"
-              max="20"
-              [ngModel]="newPollThreshold()"
-              (ngModelChange)="newPollThreshold.set($event)"
-            />
+              required
+              [ngModel]="newPollCourseId()"
+              (ngModelChange)="newPollCourseId.set($event)"
+            >
+              <option value="" disabled>請選擇調查所屬課程</option>
+              @for (course of courses(); track course.id) {
+                <option [value]="course.id">{{ course.title }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="form-row-dates">
+            <div class="form-group flex-1">
+              <label class="form-label" for="newPollStartDateInput">調查開始日期</label>
+              <input
+                id="newPollStartDateInput"
+                type="date"
+                class="form-control"
+                [ngModel]="newPollStartDate()"
+                (ngModelChange)="newPollStartDate.set($event)"
+              />
+            </div>
+            <div class="form-group flex-1">
+              <label class="form-label" for="newPollEndDateInput">調查截止日期</label>
+              <input
+                id="newPollEndDateInput"
+                type="date"
+                class="form-control"
+                [ngModel]="newPollEndDate()"
+                (ngModelChange)="newPollEndDate.set($event)"
+              />
+            </div>
           </div>
 
           <div class="form-group">
-            <label class="form-label">課程或調查說明：</label>
+            <label class="form-label" for="newPollDescTextarea">課程或調查說明：</label>
             <textarea
+              id="newPollDescTextarea"
               class="form-control"
               rows="2"
+              placeholder="填寫課程目標、師資、排練規定等說明..."
               [ngModel]="newPollDesc()"
               (ngModelChange)="newPollDesc.set($event)"
             ></textarea>
           </div>
+
+          <div class="recurring-section">
+            <div class="recurring-header">
+              <div class="recurring-title-wrap">
+                <svg class="recurring-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
+                </svg>
+                <div class="recurring-text">
+                  <h4 class="recurring-title">週期性時段產生器（每週同一時段）</h4>
+                  <p class="recurring-desc">設定起始日期與上課時段，一鍵批次產生每週固定時間之常態候選時段。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="recurring-form-grid">
+              <div class="form-group rec-date">
+                <label class="form-label" for="recurringStartDateInput">首堂起始日：</label>
+                <div class="input-with-weekday">
+                  <input
+                    id="recurringStartDateInput"
+                    type="date"
+                    class="form-control"
+                    [ngModel]="recurringStartDate()"
+                    (ngModelChange)="recurringStartDate.set($event)"
+                  />
+                  <span class="rec-weekday-badge">{{ recurringWeekday() }}</span>
+                </div>
+              </div>
+
+              <div class="form-group rec-time">
+                <label class="form-label" for="recurringStartTimeInput">開始時間：</label>
+                <input
+                  id="recurringStartTimeInput"
+                  type="time"
+                  class="form-control"
+                  [ngModel]="recurringStartTime()"
+                  (ngModelChange)="recurringStartTime.set($event)"
+                />
+              </div>
+
+              <div class="form-group rec-time">
+                <label class="form-label" for="recurringEndTimeInput">結束時間：</label>
+                <input
+                  id="recurringEndTimeInput"
+                  type="time"
+                  class="form-control"
+                  [ngModel]="recurringEndTime()"
+                  (ngModelChange)="recurringEndTime.set($event)"
+                />
+              </div>
+
+              <div class="form-group rec-weeks">
+                <label class="form-label" for="recurringWeeksInput">連續週數：</label>
+                <div class="weeks-input-wrap">
+                  <input
+                    id="recurringWeeksInput"
+                    type="number"
+                    min="1"
+                    max="16"
+                    class="form-control"
+                    [ngModel]="recurringWeeks()"
+                    (ngModelChange)="recurringWeeks.set($event)"
+                  />
+                  <span class="weeks-suffix">週</span>
+                </div>
+              </div>
+
+              <div class="form-group rec-venue">
+                <label class="form-label" for="recurringVenueInput">排練教室：</label>
+                <input
+                  id="recurringVenueInput"
+                  type="text"
+                  class="form-control"
+                  placeholder="排練教室地點"
+                  [ngModel]="recurringVenue()"
+                  (ngModelChange)="recurringVenue.set($event)"
+                />
+              </div>
+            </div>
+
+            <div class="recurring-action-row">
+              <button
+                type="button"
+                class="batch-generate-btn"
+                (click)="generateRecurringSlots()"
+                [attr.aria-label]="'批次產生每' + recurringWeekday() + '同時間共 ' + recurringWeeks() + ' 週時段'"
+              >
+                <svg class="batch-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polyline points="13 17 18 12 13 7"></polyline>
+                  <polyline points="6 17 11 12 6 7"></polyline>
+                </svg>
+                批次產生每{{ recurringWeekday() }}同時間（共 {{ recurringWeeks() }} 週）
+              </button>
+
+              @if (recurringFeedback(); as rfb) {
+                <span class="recurring-feedback-hint" role="status" aria-live="polite">
+                  <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                  {{ rfb }}
+                </span>
+              }
+            </div>
+          </div>
+
+          <div class="slots-management-section">
+            <div class="slots-section-header">
+              <div class="slots-title-row">
+                <h4 class="slots-section-title">候選排練時段清單</h4>
+                <span class="slots-count-badge">已設定 {{ newPollSlots().length }} 組</span>
+              </div>
+              <button type="button" class="add-slot-btn" (click)="addSlotRow()">
+                <svg class="add-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+                新增單一時段
+              </button>
+            </div>
+
+            @if (newPollSlots().length === 0) {
+              <div class="empty-slots-hint">
+                <p>目前尚未加入任何候選時段，請透過上方「週期性時段產生器」批次產生，或點擊「新增單一時段」。</p>
+              </div>
+            } @else {
+              <div class="slots-card-list">
+                @for (slot of newPollSlots(); track $index; let idx = $index) {
+                  <div class="slot-edit-card" [class.slot-conflict]="createSlotConflictMap().has(idx)">
+                    <div class="slot-card-header">
+                      <div class="slot-number-badge">
+                        <span class="slot-idx-num">時段 #{{ idx + 1 }}</span>
+                        <span class="slot-weekday-tag">{{ slot.dayOfWeek || getWeekdayName(slot.date) || '週六' }}</span>
+                      </div>
+                      <div class="slot-card-actions">
+                        <button
+                          type="button"
+                          class="duplicate-week-btn"
+                          (click)="duplicateToNextWeek(idx)"
+                          [attr.aria-label]="'複製時段 #' + (idx + 1) + ' 至下週同一時間'"
+                          title="複製至下週同一時段 (+7 天)"
+                        >
+                          <svg class="dup-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                          </svg>
+                          <span>＋下週同時間</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="delete-slot-btn"
+                          (click)="removeSlotRow(idx)"
+                          [attr.aria-label]="'刪除時段 #' + (idx + 1)"
+                        >
+                          <svg class="delete-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <polyline points="3 6 5 6 21 6"></polyline>
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                          </svg>
+                          <span class="delete-btn-text">刪除</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="slot-card-fields">
+                      <div class="field-item field-date">
+                        <label class="field-label" [attr.for]="'slotDate_' + idx">日期：</label>
+                        <input
+                          [id]="'slotDate_' + idx"
+                          type="date"
+                          class="field-input"
+                          [ngModel]="slot.date"
+                          (ngModelChange)="onSlotDateChange(idx, $event)"
+                        />
+                      </div>
+
+                      <div class="field-item field-time">
+                        <label class="field-label" [attr.for]="'slotStart_' + idx">開始：</label>
+                        <input
+                          [id]="'slotStart_' + idx"
+                          type="time"
+                          class="field-input"
+                          [ngModel]="slot.startTime"
+                          (ngModelChange)="updateSlotField(idx, 'startTime', $event)"
+                        />
+                      </div>
+
+                      <div class="field-item field-time">
+                        <label class="field-label" [attr.for]="'slotEnd_' + idx">結束：</label>
+                        <input
+                          [id]="'slotEnd_' + idx"
+                          type="time"
+                          class="field-input"
+                          [ngModel]="slot.endTime"
+                          (ngModelChange)="updateSlotField(idx, 'endTime', $event)"
+                        />
+                      </div>
+
+                      <div class="field-item field-venue">
+                        <label class="field-label" [attr.for]="'slotVenue_' + idx">排練教室：</label>
+                        <input
+                          [id]="'slotVenue_' + idx"
+                          type="text"
+                          class="field-input"
+                          placeholder="教室地點"
+                          [ngModel]="slot.venueName"
+                          (ngModelChange)="updateSlotField(idx, 'venueName', $event)"
+                        />
+                      </div>
+                    </div>
+
+                    @if (createSlotConflictMap().get(idx); as conflictMsg) {
+                      <p class="slot-conflict-hint" role="note">{{ conflictMsg }}</p>
+                    }
+                  </div>
+                }
+              </div>
+            }
+          </div>
         </div>
+
+        @if (actionFeedback(); as modalFeedback) {
+          @if (modalFeedback.type === 'error') {
+            <p class="modal-error-hint" role="alert">{{ modalFeedback.message }}</p>
+          }
+        }
 
         <div class="modal-footer">
           <button type="button" class="cancel-modal-btn" (click)="closeCreateModal()">取消</button>
-          <button type="button" class="confirm-modal-btn" (click)="submitCreatePoll()">確認發起調查</button>
+          <button type="button" class="confirm-modal-btn" [disabled]="hasCreateSlotConflicts()" (click)="submitCreatePoll()">確認發起調查</button>
         </div>
       </div>
     </div>

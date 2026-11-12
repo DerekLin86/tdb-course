@@ -10,7 +10,8 @@ class Student(Base):
 
     id = Column(String(), primary_key=True, index=True)
     name = Column(String(), nullable=False, index=True)
-    phone = Column(String(), nullable=False, unique=True, index=True)
+    phone = Column(String(), nullable=True, unique=True, index=True)
+    emergency_contact = Column(String(), nullable=True)
     line_user_id = Column(String(), nullable=True)
     avatar_url = Column(String(), nullable=True)
     notes = Column(Text(), nullable=True)
@@ -33,6 +34,10 @@ class Student(Base):
         "CourseEnrollment",
         back_populates="student",
         cascade="all, delete-orphan"
+    )
+    user = relationship(
+        "User",
+        back_populates="student",
     )
 
 

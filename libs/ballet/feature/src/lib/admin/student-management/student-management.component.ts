@@ -2,9 +2,11 @@ import { Component, ChangeDetectionStrategy, inject, signal, computed, effect } 
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import {
+  AuthService,
   BalletStateService,
   StudentWithActivePack,
   TicketPack,
+  TicketPackAdjustDelta,
   StudentAttendanceHistoryItem
 } from '@libs/ballet/data-access';
 
@@ -18,6 +20,10 @@ import {
 })
 export class StudentManagementComponent {
   readonly state = inject(BalletStateService);
+  readonly auth = inject(AuthService);
+
+  // 票卡新增 / 展延 / 逐堂微調僅限管理員
+  readonly isAdmin = this.auth.isAdmin;
 
   readonly studentsWithPacks = this.state.studentsWithPacks;
 
@@ -42,7 +48,8 @@ export class StudentManagementComponent {
     if (!kw) return list;
     return list.filter(s =>
       s.name.toLowerCase().includes(kw) ||
-      s.phone.includes(kw) ||
+      (s.phone && s.phone.includes(kw)) ||
+      (s.emergencyContact && s.emergencyContact.toLowerCase().includes(kw)) ||
       (s.notes && s.notes.toLowerCase().includes(kw))
     );
   });
@@ -115,6 +122,11 @@ export class StudentManagementComponent {
     };
   });
 
+  // 僅追蹤選取學員 id（票卡異動或回滾不會觸發，避免誤清除剛設定之微調錯誤提示）
+  private readonly selectedHistoryStudentId = computed<string | null>(
+    () => this.selectedStudentForHistory()?.id ?? null
+  );
+
   constructor() {
     // 監聽選取學員變動，同步載入該學員最新備註
     effect(() => {
@@ -122,12 +134,19 @@ export class StudentManagementComponent {
       this.editingDetailNotes.set(stu?.notes || '');
       this.notesSaveMessage.set(null);
     }, { allowSignalWrites: true });
+
+    // 切換學員時清除上一位學員之票卡微調錯誤提示
+    effect(() => {
+      this.selectedHistoryStudentId();
+      this.state.packAdjustError.set(null);
+    }, { allowSignalWrites: true });
   }
 
   // 新增學員彈窗 Signals
   readonly showAddStudentModal = signal<boolean>(false);
   readonly newStudentName = signal<string>('');
   readonly newStudentPhone = signal<string>('');
+  readonly newStudentEmergencyContact = signal<string>('');
   readonly newStudentNotes = signal<string>('');
   readonly newStudentPackType = signal<'none' | '5_class' | '10_class' | 'trial'>('10_class');
   readonly addStudentError = signal<string | null>(null);
@@ -137,6 +156,7 @@ export class StudentManagementComponent {
   readonly editingStudentId = signal<string | null>(null);
   readonly editStudentName = signal<string>('');
   readonly editStudentPhone = signal<string>('');
+  readonly editStudentEmergencyContact = signal<string>('');
   readonly editStudentNotes = signal<string>('');
   readonly editStudentError = signal<string | null>(null);
 
@@ -145,8 +165,9 @@ export class StudentManagementComponent {
     this.addStudentError.set(null);
     this.newStudentName.set('');
     this.newStudentPhone.set('');
+    this.newStudentEmergencyContact.set('');
     this.newStudentNotes.set('');
-    this.newStudentPackType.set('10_class');
+    this.newStudentPackType.set(this.isAdmin() ? '10_class' : 'none');
     this.showAddStudentModal.set(true);
   }
 
@@ -158,6 +179,7 @@ export class StudentManagementComponent {
   submitAddStudent(): void {
     const name = this.newStudentName().trim();
     const phone = this.newStudentPhone().trim();
+    const emergencyContact = this.newStudentEmergencyContact().trim();
     const notes = this.newStudentNotes().trim();
     const packType = this.newStudentPackType();
 
@@ -165,23 +187,22 @@ export class StudentManagementComponent {
       this.addStudentError.set('請輸入學員姓名');
       return;
     }
-    if (!phone) {
-      this.addStudentError.set('請輸入聯絡電話');
-      return;
-    }
 
-    // 檢查電話是否已被註冊
-    const existing = this.state.students().find(s => s.phone === phone);
-    if (existing) {
-      this.addStudentError.set(`此電話已被學員【${existing.name}】使用`);
-      return;
+    // 若填寫電話，檢查是否已被其他學員註冊
+    if (phone) {
+      const existing = this.state.students().find(s => s.phone && s.phone === phone);
+      if (existing) {
+        this.addStudentError.set(`此電話已被學員【${existing.name}】使用`);
+        return;
+      }
     }
 
     const created = this.state.addStudent({
       name,
-      phone,
+      phone: phone || undefined,
+      emergencyContact: emergencyContact || undefined,
       notes: notes || undefined,
-      initialPackType: packType
+      initialPackType: this.isAdmin() ? packType : 'none'
     });
 
     this.closeAddStudentModal();
@@ -193,7 +214,8 @@ export class StudentManagementComponent {
     this.editStudentError.set(null);
     this.editingStudentId.set(student.id);
     this.editStudentName.set(student.name);
-    this.editStudentPhone.set(student.phone);
+    this.editStudentPhone.set(student.phone || '');
+    this.editStudentEmergencyContact.set(student.emergencyContact || '');
     this.editStudentNotes.set(student.notes || '');
     this.showEditStudentModal.set(true);
   }
@@ -210,28 +232,28 @@ export class StudentManagementComponent {
 
     const name = this.editStudentName().trim();
     const phone = this.editStudentPhone().trim();
+    const emergencyContact = this.editStudentEmergencyContact().trim();
     const notes = this.editStudentNotes().trim();
 
     if (!name) {
       this.editStudentError.set('學員姓名不能為空');
       return;
     }
-    if (!phone) {
-      this.editStudentError.set('聯絡電話不能為空');
-      return;
-    }
 
-    // 檢查電話是否與其他學員衝突
-    const conflict = this.state.students().find(s => s.phone === phone && s.id !== studentId);
-    if (conflict) {
-      this.editStudentError.set(`電話號碼已被其他學員【${conflict.name}】使用`);
-      return;
+    // 若填寫電話，檢查是否與其他學員衝突
+    if (phone) {
+      const conflict = this.state.students().find(s => s.phone && s.phone === phone && s.id !== studentId);
+      if (conflict) {
+        this.editStudentError.set(`電話號碼已被其他學員【${conflict.name}】使用`);
+        return;
+      }
     }
 
     this.state.updateStudent(studentId, {
       name,
-      phone,
-      notes: notes || undefined
+      phone: phone || null,
+      emergencyContact: emergencyContact || null,
+      notes: notes || null
     });
 
     this.closeEditStudentModal();
@@ -252,6 +274,7 @@ export class StudentManagementComponent {
 
   // 儲值票卡
   handleAddPack(student: StudentWithActivePack, type: '5_class' | '10_class' | 'trial'): void {
+    if (!this.isAdmin()) return;
     if (type === 'trial') {
       if (this.state.hasPurchasedTrial(student.id)) {
         alert(`【${student.name}】已曾購買過體驗課，每位學員終身限購 1 次！請選購 5 堂或 10 堂常規方案。`);
@@ -274,6 +297,7 @@ export class StudentManagementComponent {
 
   // 展延票卡效期
   handleExtendExpiry(student: StudentWithActivePack): void {
+    if (!this.isAdmin()) return;
     if (!student.activePack) {
       alert('該學員目前沒有有效票卡');
       return;
@@ -284,12 +308,42 @@ export class StudentManagementComponent {
     }
   }
 
+  // 票卡方案顯示名稱
+  packPlanLabel(pack: TicketPack): string {
+    return pack.type === 'trial' ? '單堂體驗課方案' : `${pack.totalCount} 堂常規方案`;
+  }
+
+  // 逐堂微調按鈕無障礙標籤：以可見文字開頭並標示所屬票卡
+  packAdjustLabel(pack: TicketPack, delta: TicketPackAdjustDelta): string {
+    const action = delta === 1 ? '+1 增加 1 堂' : '-1 扣減 1 堂';
+    return `${action}：${this.packPlanLabel(pack)}（購於 ${pack.purchaseDate}）`;
+  }
+
+  // 管理員逐堂微調單張票卡剩餘堂數 (+1 / -1)
+  handleAdjustPack(student: StudentWithActivePack, pack: TicketPack, delta: TicketPackAdjustDelta): void {
+    if (!this.isAdmin()) return;
+    if (delta === -1 && pack.remainingCount <= 0) return;
+
+    const nextRemaining = pack.remainingCount + delta;
+    const planLabel = this.packPlanLabel(pack);
+    const directionLabel = delta === 1 ? '+1 堂' : '-1 堂';
+    if (!confirm(`確定為【${student.name}】的「${planLabel}」調整 ${directionLabel} 嗎？\n調整後剩餘 ${nextRemaining} 堂。`)) {
+      return;
+    }
+
+    const res = this.state.adjustTicketPackCount(pack.id, delta);
+    if (!res.success) {
+      alert(res.message);
+    }
+  }
+
   // 切換選取的學員檢視
   selectStudentForHistory(studentId: string): void {
     this.selectedStudentIdForHistory.set(studentId);
     const stu = this.studentsWithPacks().find(s => s.id === studentId);
     this.editingDetailNotes.set(stu?.notes || '');
     this.notesSaveMessage.set(null);
+    this.state.packAdjustError.set(null);
   }
 
   // 儲存學員備註

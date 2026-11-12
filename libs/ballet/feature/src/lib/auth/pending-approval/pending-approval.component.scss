@@ -1,0 +1,115 @@
+.pending-approval-page {
+  min-height: calc(100vh - var(--navbar-height-desktop, 68px));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.5rem;
+}
+
+.pending-card {
+  width: 100%;
+  max-width: 520px;
+  background: var(--card-bg, #ffffff);
+  border-radius: var(--card-radius, 28px);
+  box-shadow: var(--card-shadow);
+  padding: 2.5rem 2rem;
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+
+  .icon-circle {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    background: #fef3c7;
+    color: #d97706;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .badge-status {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #b45309;
+    letter-spacing: 0.08em;
+  }
+
+  .card-title {
+    font-size: 1.5rem;
+    font-weight: 800;
+    color: var(--text-title, #263342);
+    margin: 0;
+  }
+
+  .card-desc {
+    font-size: 0.95rem;
+    color: var(--text-body, #475569);
+    line-height: 1.6;
+    margin: 0;
+  }
+
+  .instruction-box {
+    background: #f8fafc;
+    border: 1px dashed var(--border-subtle, #e5ecf3);
+    border-radius: var(--radius-md, 12px);
+    padding: 0.85rem 1rem;
+    font-size: 0.88rem;
+    color: var(--text-muted, #64748b);
+    line-height: 1.5;
+  }
+
+  .status-msg {
+    font-size: 0.88rem;
+    color: #d97706;
+    background: #fffbeb;
+    padding: 0.5rem 0.85rem;
+    border-radius: var(--radius-xs, 6px);
+  }
+
+  .btn-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    width: 100%;
+    margin-top: 0.5rem;
+  }
+
+  .btn-refresh {
+    height: var(--touch-target-min, 44px);
+    background: var(--primary, #8e5b69);
+    color: #ffffff;
+    border: none;
+    border-radius: var(--radius-sm, 8px);
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease;
+
+    &:hover {
+      background: var(--primary-hover, #784855);
+    }
+
+    &:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+  }
+
+  .btn-logout {
+    height: var(--touch-target-min, 44px);
+    background: transparent;
+    border: 1px solid var(--border-subtle, #e5ecf3);
+    border-radius: var(--radius-sm, 8px);
+    font-size: 0.88rem;
+    color: var(--text-body, #475569);
+    cursor: pointer;
+
+    &:hover {
+      background: #f1f5f9;
+    }
+  }
+}

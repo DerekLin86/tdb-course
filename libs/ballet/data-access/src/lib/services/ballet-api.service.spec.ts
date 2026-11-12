@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { BalletApiService, BALLET_API_BASE_URL } from './ballet-api.service';
 import { StudentWithActivePack, TicketPack } from '../types/student.type';
@@ -22,11 +22,13 @@ import {
   SystemResetResponse,
   DeleteCourseResponse,
 } from '../types/api.type';
+import { SchedulePoll, StudentSchedulePoll, StudentCoursePollOverview } from '../types/schedule-poll.type';
+import { TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
 
 describe('BalletApiService', () => {
   let service: BalletApiService;
   let httpMock: HttpTestingController;
-  const baseUrl = 'http://localhost:8000/api/v1';
+  const baseUrl = 'http://localhost:8010/api/v1';
 
   beforeEach(() => {
     TestBed.configureTestingModule({
@@ -151,6 +153,49 @@ describe('BalletApiService', () => {
       expect(req.request.method).toBe('PATCH');
       expect(req.request.body).toEqual({ extraDays: 30 });
       req.flush(mockPack);
+    });
+
+    it('adjustTicketPack() 應發送 PATCH 請求至 /ticket-packs/{id}/adjust 並帶入 delta (+1 / -1)', () => {
+      const mockPack: TicketPack = {
+        id: 'pack-1',
+        studentId: 'stu-1',
+        type: '10_class',
+        totalCount: 10,
+        remainingCount: 8,
+        purchaseDate: '2026-08-01',
+        expiryDate: '2026-12-15',
+        status: 'active'
+      };
+
+      service.adjustTicketPack('pack-1', 1).subscribe(res => {
+        expect(res).toEqual(mockPack);
+      });
+      const incReq = httpMock.expectOne(`${baseUrl}/ticket-packs/pack-1/adjust`);
+      expect(incReq.request.method).toBe('PATCH');
+      expect(incReq.request.body).toEqual({ delta: 1 });
+      incReq.flush(mockPack);
+
+      service.adjustTicketPack('pack-1', -1).subscribe(res => {
+        expect(res.remainingCount).toBe(7);
+      });
+      const decReq = httpMock.expectOne(`${baseUrl}/ticket-packs/pack-1/adjust`);
+      expect(decReq.request.method).toBe('PATCH');
+      expect(decReq.request.body).toEqual({ delta: -1 });
+      decReq.flush({ ...mockPack, remainingCount: 7 });
+    });
+
+    it('adjustTicketPack() 後端回傳 400 時應將 HttpErrorResponse 傳遞給訂閱者', () => {
+      let errorStatus = -1;
+      service.adjustTicketPack('pack-1', -1).subscribe({
+        next: () => fail('應該拋出錯誤'),
+        error: (err: HttpErrorResponse) => {
+          errorStatus = err.status;
+        }
+      });
+
+      const req = httpMock.expectOne(`${baseUrl}/ticket-packs/pack-1/adjust`);
+      req.flush({ detail: '票卡剩餘堂數已為 0，無法再扣減' }, { status: 400, statusText: 'Bad Request' });
+      expect(errorStatus).toBe(400);
     });
   });
 
@@ -562,6 +607,112 @@ describe('BalletApiService', () => {
     });
   });
 
+  describe('Schedule Polls Endpoints', () => {
+    const staffPoll: SchedulePoll = {
+      id: 'poll-1', courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班', title: '冬季時段調查',
+      description: '', startDate: '2026-12-01', endDate: '2026-12-31', minThreshold: 2, status: 'open',
+      selectedSlotId: null, totalVoters: 1,
+      slots: [{
+        id: 'slot-1', pollId: 'poll-1', date: '2026-12-05', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30',
+        venueName: 'A 廳', voteCount: 1, voterNames: ['陳秀琴'], voterStudentIds: ['stu-1'], meetsThreshold: false
+      }]
+    };
+    const studentPoll: StudentSchedulePoll = {
+      id: 'poll-1', courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班', title: '冬季時段調查',
+      description: '', startDate: '2026-12-01', endDate: '2026-12-31', minThreshold: 2, status: 'open',
+      selectedSlotId: null, totalVoters: 1, mySlotIds: ['slot-1'], hasResponded: true, myComment: '',
+      slots: [{
+        id: 'slot-1', pollId: 'poll-1', date: '2026-12-05', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30',
+        venueName: 'A 廳', voteCount: 1, meetsThreshold: false
+      }]
+    };
+
+    it('getSchedulePolls() 未指定課程時應 GET /schedule-polls 且不帶 course_id', () => {
+      service.getSchedulePolls().subscribe(res => expect(res).toEqual([staffPoll]));
+      const req = httpMock.expectOne(`${baseUrl}/schedule-polls`);
+      expect(req.request.method).toBe('GET');
+      expect(req.request.params.has('course_id')).toBeFalse();
+      req.flush([staffPoll]);
+    });
+
+    it('getStudentSchedulePolls(courseId) 應帶 course_id 並回傳學員視角結構', () => {
+      service.getStudentSchedulePolls('course-2').subscribe(res => expect(res[0].mySlotIds).toEqual(['slot-1']));
+      const req = httpMock.expectOne(r => r.url === `${baseUrl}/schedule-polls` && r.params.get('course_id') === 'course-2');
+      expect(req.request.method).toBe('GET');
+      req.flush([studentPoll]);
+    });
+
+    it('getMyLatestPolls() 應 GET /schedule-polls/me/latest', () => {
+      const overview: StudentCoursePollOverview[] = [
+        { courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班', openPoll: studentPoll, latestClosedPoll: null }
+      ];
+      service.getMyLatestPolls().subscribe(res => expect(res).toEqual(overview));
+      const req = httpMock.expectOne(`${baseUrl}/schedule-polls/me/latest`);
+      expect(req.request.method).toBe('GET');
+      req.flush(overview);
+    });
+
+    it('createSchedulePoll() 應 POST 並攜帶 courseId', () => {
+      service.createSchedulePoll({
+        courseId: 'course-1', title: '冬季時段調查', startDate: '2026-12-01', endDate: '2026-12-31',
+        slots: [{ date: '2026-12-05', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30' }]
+      }).subscribe(res => expect(res.courseId).toBe('course-1'));
+      const req = httpMock.expectOne(`${baseUrl}/schedule-polls`);
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body.courseId).toBe('course-1');
+      req.flush(staffPoll);
+    });
+
+    it('submitStudentPollVote() 應 POST /{id}/vote', () => {
+      service.submitStudentPollVote('poll-1', { studentName: '陳秀琴', slotIds: ['slot-1'] })
+        .subscribe(res => expect(res.hasResponded).toBeTrue());
+      const req = httpMock.expectOne(`${baseUrl}/schedule-polls/poll-1/vote`);
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body.slotIds).toEqual(['slot-1']);
+      req.flush(studentPoll);
+    });
+  });
+
+  describe('Teacher Profiles Endpoints', () => {
+    const profile: TeacherProfile = {
+      id: 'teacher-1', userId: 'usr-teacher', name: '林映璇', englishName: 'Cynthia Lin', title: '', quote: '', bio: '',
+      avatarInitials: 'CL', yearsOfExperience: 15, totalStudentsTaught: 380, credentials: [], specialties: [],
+      philosophyPoints: [], timeline: [], showcaseClasses: [], studioLocation: '', contactNote: ''
+    };
+
+    it('getTeacherProfiles() 應發送 GET 請求至 /teacher-profiles', () => {
+      service.getTeacherProfiles().subscribe(list => expect(list).toEqual([profile]));
+      const req = httpMock.expectOne(`${baseUrl}/teacher-profiles`);
+      expect(req.request.method).toBe('GET');
+      req.flush([profile]);
+    });
+
+    it('getMyTeacherProfile() 應發送 GET 請求至 /teacher-profiles/me', () => {
+      service.getMyTeacherProfile().subscribe(p => expect(p).toEqual(profile));
+      const req = httpMock.expectOne(`${baseUrl}/teacher-profiles/me`);
+      expect(req.request.method).toBe('GET');
+      req.flush(profile);
+    });
+
+    it('getTeacherProfile() 應發送 GET 請求至 /teacher-profiles/{id}', () => {
+      service.getTeacherProfile('teacher-1').subscribe(p => expect(p).toEqual(profile));
+      const req = httpMock.expectOne(`${baseUrl}/teacher-profiles/teacher-1`);
+      expect(req.request.method).toBe('GET');
+      req.flush(profile);
+    });
+
+    it('updateTeacherProfile() 應發送 PUT 請求並帶入 payload', () => {
+      const { id, userId, name, englishName, ...rest } = profile;
+      const payload: UpdateTeacherProfilePayload = { ...rest, quote: '新座右銘' };
+      service.updateTeacherProfile('teacher-1', payload).subscribe(p => expect(p.quote).toBe('新座右銘'));
+      const req = httpMock.expectOne(`${baseUrl}/teacher-profiles/teacher-1`);
+      expect(req.request.method).toBe('PUT');
+      expect(req.request.body).toEqual(payload);
+      expect('name' in req.request.body).toBeFalse();
+      req.flush({ ...profile, quote: '新座右銘' });
+    });
+  });
+
   describe('System Utility Endpoints', () => {
     it('resetSystem() 應發送 POST 請求至 /system/reset', () => {
       const mockResponse: SystemResetResponse = {
@@ -607,6 +758,39 @@ describe('BalletApiService (HttpClient 未注入時)', () => {
         expect(courses).toEqual([]);
         done();
       });
+    });
+  });
+
+  it('當 HttpClient 未提供時，時段調查查詢回傳空陣列', (done) => {
+    service.getMyLatestPolls().subscribe(latest => {
+      expect(latest).toEqual([]);
+      service.getStudentSchedulePolls().subscribe(polls => {
+        expect(polls).toEqual([]);
+        done();
+      });
+    });
+  });
+
+  it('當 HttpClient 未提供時，師資清單回傳空陣列、更新應拋出錯誤', (done) => {
+    service.getTeacherProfiles().subscribe(list => {
+      expect(list).toEqual([]);
+      service.getMyTeacherProfile().subscribe({
+        next: () => fail('應該拋出錯誤'),
+        error: (err) => {
+          expect(err.message).toBe('HttpClient not available');
+          done();
+        }
+      });
+    });
+  });
+
+  it('當 HttpClient 未提供時，adjustTicketPack 應拋出錯誤', (done) => {
+    service.adjustTicketPack('pack-1', 1).subscribe({
+      next: () => fail('應該拋出錯誤'),
+      error: (err) => {
+        expect(err.message).toBe('HttpClient not available');
+        done();
+      }
     });
   });
 

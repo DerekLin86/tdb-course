@@ -1,0 +1,94 @@
+@if (isDev) {
+  <aside class="dev-role-switcher" [class.is-expanded]="isExpanded()" aria-label="開發測試身分切換面板">
+    <button
+      type="button"
+      class="switcher-toggle-btn"
+      (click)="toggleExpand()"
+      [attr.aria-expanded]="isExpanded()"
+      title="切換測試身分角色"
+    >
+      <span class="role-pill-indicator">
+        @if (isAuthenticated()) {
+          <span class="indicator-dot"></span>
+          <span class="current-role-text">
+            {{ currentRole() }}
+            @if (currentRole() === 'student') {
+              ({{ isLinked() ? '已綁定' : '審核中' }})
+            }
+          </span>
+        } @else {
+          <span class="current-role-text">訪客 (未登入)</span>
+        }
+      </span>
+      <span class="chevron-icon">{{ isExpanded() ? '▼' : '▲' }}</span>
+    </button>
+
+    @if (isExpanded()) {
+      <div class="switcher-menu" role="menu">
+        <div class="menu-header">
+          <span class="menu-title">Dev Role Switcher</span>
+          <span class="menu-sub">即時切換身分權限</span>
+        </div>
+
+        @if (errorMessage(); as error) {
+          <div class="switcher-error-banner" role="alert">
+            <span class="error-text">{{ error }}</span>
+          </div>
+        }
+
+        <div class="role-btn-group">
+          <button
+            type="button"
+            class="role-btn"
+            [class.active]="currentRole() === 'admin'"
+            (click)="switchToRole('admin')"
+          >
+            <span class="badge badge-admin">Admin</span>
+            <span class="role-desc">管理員 (全權限＋財務損益)</span>
+          </button>
+
+          <button
+            type="button"
+            class="role-btn"
+            [class.active]="currentRole() === 'teacher'"
+            (click)="switchToRole('teacher')"
+          >
+            <span class="badge badge-teacher">Teacher</span>
+            <span class="role-desc">授課教師 (課堂點名，遮蔽場租損益)</span>
+          </button>
+
+          <button
+            type="button"
+            class="role-btn"
+            [class.active]="currentRole() === 'student' && isLinked()"
+            (click)="switchToRole('student', true)"
+          >
+            <span class="badge badge-student">Student (Linked)</span>
+            <span class="role-desc">已綁定學員 (票卡點數與簽到歷程)</span>
+          </button>
+
+          <button
+            type="button"
+            class="role-btn"
+            [class.active]="currentRole() === 'student' && !isLinked()"
+            (click)="switchToRole('student', false)"
+          >
+            <span class="badge badge-pending">Student (Pending)</span>
+            <span class="role-desc">未綁定學員 (等待開通審核頁)</span>
+          </button>
+
+          @if (isAuthenticated()) {
+            <button
+              type="button"
+              class="role-btn btn-logout"
+              (click)="logout()"
+            >
+              <span class="badge badge-muted">Logout</span>
+              <span class="role-desc">登出回到訪客身分</span>
+            </button>
+          }
+        </div>
+      </div>
+    }
+  </aside>
+}

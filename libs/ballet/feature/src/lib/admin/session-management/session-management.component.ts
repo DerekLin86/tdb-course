@@ -7,7 +7,8 @@ import {
   ClassSession,
   TicketPack,
   Course,
-  CreateClassSessionParams
+  CreateClassSessionParams,
+  AuthService
 } from '@libs/ballet/data-access';
 import { MultiDateCalendarComponent } from '@libs/shared/ui';
 
@@ -38,6 +39,7 @@ export interface PreviewSessionItem {
 export class SessionManagementComponent {
   readonly Math = Math;
   readonly state = inject(BalletStateService);
+  readonly authService = inject(AuthService);
 
   readonly courses = this.state.courses;
   readonly currentCourse = this.state.currentCourse;
@@ -166,8 +168,8 @@ export class SessionManagementComponent {
     const queryDigits = query.replace(/\D/g, '');
     return students.filter(student => {
       const matchName = student.name.toLowerCase().includes(query);
-      const studentPhoneDigits = student.phone.replace(/\D/g, '');
-      const matchPhone = student.phone.toLowerCase().includes(query) ||
+      const studentPhoneDigits = (student.phone || '').replace(/\D/g, '');
+      const matchPhone = (student.phone || '').toLowerCase().includes(query) ||
         (queryDigits.length > 0 && studentPhoneDigits.includes(queryDigits));
       return matchName || matchPhone;
     });
@@ -468,7 +470,7 @@ export class SessionManagementComponent {
     this.newQuickStudentName.set('');
     this.newQuickStudentPhone.set('');
     this.newQuickStudentNotes.set('');
-    this.newQuickStudentPackType.set('10_class');
+    this.newQuickStudentPackType.set(this.authService.isAdmin() ? '10_class' : 'none');
     this.showEnrollModal.set(true);
   }
 
@@ -567,6 +569,7 @@ export class SessionManagementComponent {
 
     const phoneDigits = phone.replace(/\D/g, '');
     const existing = this.state.students().find(s => {
+      if (!s.phone) return false;
       const sDigits = s.phone.replace(/\D/g, '');
       return (phoneDigits.length >= 8 && sDigits === phoneDigits) || s.phone === phone;
     });
@@ -579,7 +582,7 @@ export class SessionManagementComponent {
       name,
       phone,
       notes: notes || undefined,
-      initialPackType: packType
+      initialPackType: this.authService.isAdmin() ? packType : 'none'
     });
 
     if (newStudent) {

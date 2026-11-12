@@ -1,0 +1,21 @@
+<main class="auth-callback-page">
+  <div class="callback-card">
+    @if (status() === 'loading') {
+      <div class="spinner"></div>
+      <h1 class="status-title">LINE 登入驗證中</h1>
+      <p class="status-desc">正在與 LINE 安全端點核對憑證並建立會話，請稍候...</p>
+    } @else if (status() === 'error') {
+      <div class="error-icon">✕</div>
+      <h1 class="status-title text-error">登入驗證失敗</h1>
+      <p class="status-desc">{{ errorMessage() }}</p>
+      <div class="btn-group">
+        <button type="button" class="btn-retry" (click)="retryLogin()">重新登入</button>
+        <button type="button" class="btn-home" (click)="goToKiosk()">返回簽到台</button>
+      </div>
+    } @else {
+      <div class="success-icon">✓</div>
+      <h1 class="status-title">登入成功</h1>
+      <p class="status-desc">正在導向專屬頁面...</p>
+    }
+  </div>
+</main>

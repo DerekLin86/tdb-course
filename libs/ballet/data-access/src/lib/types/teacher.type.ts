@@ -24,6 +24,7 @@ export interface TeacherPhilosophyPoint {
 
 export interface TeacherProfile {
   id: string;
+  userId: string;
   name: string;
   englishName: string;
   title: string;
@@ -40,3 +41,7 @@ export interface TeacherProfile {
   studioLocation: string;
   contactNote: string;
 }
+
+/** PUT /teacher-profiles/{id} 請求本體；name / englishName 僅管理員可帶入 */
+export type UpdateTeacherProfilePayload = Omit<TeacherProfile, 'id' | 'userId' | 'name' | 'englishName'> &
+  Partial<Pick<TeacherProfile, 'name' | 'englishName'>>;

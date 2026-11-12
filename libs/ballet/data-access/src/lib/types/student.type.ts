@@ -15,7 +15,8 @@ export interface TicketPack {
 export interface Student {
   id: string;
   name: string;
-  phone: string;
+  phone?: string;
+  emergencyContact?: string;
   lineUserId?: string;
   avatarUrl?: string;
   notes?: string;
@@ -32,15 +33,17 @@ export interface StudentWithActivePack extends Student {
 
 export interface CreateStudentParams {
   name: string;
-  phone: string;
+  phone?: string;
+  emergencyContact?: string;
   notes?: string;
   initialPackType?: 'none' | '5_class' | '10_class' | 'trial';
 }
 
 export interface UpdateStudentParams {
   name: string;
-  phone: string;
-  notes?: string;
+  phone?: string | null;
+  emergencyContact?: string | null;
+  notes?: string | null;
 }
 
 export interface PurchaseTicketPackParams {

@@ -30,7 +30,7 @@
             <input
               type="text"
               class="search-input"
-              placeholder="搜尋學員姓名、電話或備註..."
+              placeholder="搜尋學員姓名、電話、緊急聯絡人或備註..."
               [ngModel]="studentSearchKeyword()"
               (ngModelChange)="studentSearchKeyword.set($event)"
             />
@@ -106,9 +106,12 @@
                   <span class="reg-date-tag">註冊於 {{ stu.registeredAt }}</span>
                 </div>
                 <div class="profile-contact-row">
-                  <span class="contact-item">📱 電話：<strong>{{ stu.phone }}</strong></span>
+                  <span class="contact-item"><span class="contact-label">電話：</span><strong>{{ stu.phone || '未提供' }}</strong></span>
+                  @if (stu.emergencyContact) {
+                    <span class="contact-item"><span class="contact-label">緊急聯絡人：</span><strong>{{ stu.emergencyContact }}</strong></span>
+                  }
                   @if (stu.lineUserId) {
-                    <span class="contact-item">💬 LINE 綁定：<strong>{{ stu.lineUserId }}</strong></span>
+                    <span class="contact-item"><span class="contact-label">LINE 綁定：</span><strong>{{ stu.lineUserId }}</strong></span>
                   }
                 </div>
               </div>
@@ -198,42 +201,48 @@
                 <h3 class="section-title">票卡方案與儲值歷史</h3>
                 <span class="section-desc">包含當前有效與過往已完結之票卡歷程</span>
               </div>
-              <div class="quick-recharge-group">
-                <button
-                  type="button"
-                  class="btn-quick-pack btn-quick-trial"
-                  [disabled]="state.hasPurchasedTrial(stu.id)"
-                  [class.btn-disabled]="state.hasPurchasedTrial(stu.id)"
-                  (click)="handleAddPack(stu, 'trial')"
-                  [title]="state.hasPurchasedTrial(stu.id) ? '每位學員終身限購 1 次' : '儲值單堂體驗課 ($400 / 14天)'"
-                >
-                  {{ state.hasPurchasedTrial(stu.id) ? '已購體驗課' : '＋ 體驗課' }}
-                </button>
-                <button
-                  type="button"
-                  class="btn-quick-pack btn-quick-5"
-                  (click)="handleAddPack(stu, '5_class')"
-                >
-                  ＋ 5 堂卡
-                </button>
-                <button
-                  type="button"
-                  class="btn-quick-pack btn-quick-10"
-                  (click)="handleAddPack(stu, '10_class')"
-                >
-                  ＋ 10 堂卡
-                </button>
-                @if (stu.activePack) {
+              @if (isAdmin()) {
+                <div class="quick-recharge-group">
                   <button
                     type="button"
-                    class="btn-quick-pack btn-quick-extend"
-                    (click)="handleExtendExpiry(stu)"
+                    class="btn-quick-pack btn-quick-trial"
+                    [disabled]="state.hasPurchasedTrial(stu.id)"
+                    [class.btn-disabled]="state.hasPurchasedTrial(stu.id)"
+                    (click)="handleAddPack(stu, 'trial')"
+                    [title]="state.hasPurchasedTrial(stu.id) ? '每位學員終身限購 1 次' : '儲值單堂體驗課 ($400 / 14天)'"
                   >
-                    展延 30 天
+                    {{ state.hasPurchasedTrial(stu.id) ? '已購體驗課' : '＋ 體驗課' }}
                   </button>
-                }
-              </div>
+                  <button
+                    type="button"
+                    class="btn-quick-pack btn-quick-5"
+                    (click)="handleAddPack(stu, '5_class')"
+                  >
+                    ＋ 5 堂卡
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-quick-pack btn-quick-10"
+                    (click)="handleAddPack(stu, '10_class')"
+                  >
+                    ＋ 10 堂卡
+                  </button>
+                  @if (stu.activePack) {
+                    <button
+                      type="button"
+                      class="btn-quick-pack btn-quick-extend"
+                      (click)="handleExtendExpiry(stu)"
+                    >
+                      展延 30 天
+                    </button>
+                  }
+                </div>
+              }
             </div>
+
+            @if (state.packAdjustError(); as msg) {
+              <p class="pack-adjust-error" role="alert">{{ msg }}</p>
+            }
 
             <div class="table-responsive">
               <table class="packs-table">
@@ -256,8 +265,46 @@
                           {{ pack.type === 'trial' ? '單堂體驗課方案' : (pack.totalCount + ' 堂常規方案') }}
                         </span>
                       </td>
-                      <td>{{ pack.totalCount }} 堂</td>
-                      <td class="fw-bold">{{ pack.remainingCount }} 堂</td>
+                      <td class="col-pack-total">{{ pack.totalCount }} 堂</td>
+                      <td class="fw-bold col-pack-remaining">
+                        <div class="pack-cell-remaining">
+                          @if (isAdmin()) {
+                            <div
+                              class="pack-adjust-controls"
+                              role="group"
+                              [attr.aria-label]="'剩餘堂數調整：' + packPlanLabel(pack) + '（購於 ' + pack.purchaseDate + '）'"
+                            >
+                              <button
+                                type="button"
+                                class="btn-pack-adjust btn-pack-decrease"
+                                [disabled]="pack.remainingCount <= 0 || state.pendingPackAdjustIds().has(pack.id)"
+                                (click)="handleAdjustPack(stu, pack, -1)"
+                                [attr.title]="packAdjustLabel(pack, -1)"
+                                [attr.aria-label]="packAdjustLabel(pack, -1)"
+                              >
+                                <svg class="pack-adjust-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                                  <path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+                                </svg>
+                              </button>
+                              <span class="pack-remaining-value" aria-live="polite">{{ pack.remainingCount }} 堂</span>
+                              <button
+                                type="button"
+                                class="btn-pack-adjust btn-pack-increase"
+                                [disabled]="state.pendingPackAdjustIds().has(pack.id)"
+                                (click)="handleAdjustPack(stu, pack, 1)"
+                                [attr.title]="packAdjustLabel(pack, 1)"
+                                [attr.aria-label]="packAdjustLabel(pack, 1)"
+                              >
+                                <svg class="pack-adjust-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                                  <path d="M3 8h10M8 3v10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+                                </svg>
+                              </button>
+                            </div>
+                          } @else {
+                            <span class="pack-remaining-value">{{ pack.remainingCount }} 堂</span>
+                          }
+                        </div>
+                      </td>
                       <td>{{ pack.purchaseDate }}</td>
                       <td>{{ pack.expiryDate }}</td>
                       <td>NT$ {{ pack.pricePaid ?? '-' }}</td>
@@ -447,7 +494,7 @@
               </div>
 
               <div class="form-group flex-1">
-                <label for="newStudentPhone" class="form-label">聯絡電話 <span class="required">*</span></label>
+                <label for="newStudentPhone" class="form-label">聯絡電話（選填）</label>
                 <input
                   id="newStudentPhone"
                   type="tel"
@@ -457,6 +504,18 @@
                   (ngModelChange)="newStudentPhone.set($event)"
                 />
               </div>
+            </div>
+
+            <div class="form-group">
+              <label for="newStudentEmergencyContact" class="form-label">緊急聯絡人（選填）</label>
+              <input
+                id="newStudentEmergencyContact"
+                type="text"
+                class="form-input"
+                placeholder="例如：陳先生（配偶）0988-123-456"
+                [ngModel]="newStudentEmergencyContact()"
+                (ngModelChange)="newStudentEmergencyContact.set($event)"
+              />
             </div>
 
             <div class="form-group">
@@ -472,27 +531,29 @@
             </div>
           </div>
 
-          <div class="form-section">
-            <h4 class="form-section-title">初始票卡設定</h4>
+          @if (isAdmin()) {
+            <div class="form-section">
+              <h4 class="form-section-title">初始票卡設定</h4>
 
-            <div class="form-group">
-              <label for="newStudentPack" class="form-label">初始方案開卡</label>
-              <select
-                id="newStudentPack"
-                class="form-input"
-                [ngModel]="newStudentPackType()"
-                (ngModelChange)="newStudentPackType.set($event)"
-              >
-                <option value="none">暫不儲值（僅建立名冊）</option>
-                <option value="trial">單堂體驗課優惠方案（1 堂 / 14 天 / NT$ 400）</option>
-                <option value="5_class">＋ 5 堂課票卡（效期 60 天 / NT$ 2,500）</option>
-                <option value="10_class">＋ 10 堂課票卡（效期 100 天 / NT$ 5,000）</option>
-              </select>
+              <div class="form-group">
+                <label for="newStudentPack" class="form-label">初始方案開卡</label>
+                <select
+                  id="newStudentPack"
+                  class="form-input"
+                  [ngModel]="newStudentPackType()"
+                  (ngModelChange)="newStudentPackType.set($event)"
+                >
+                  <option value="none">暫不儲值（僅建立名冊）</option>
+                  <option value="trial">單堂體驗課優惠方案（1 堂 / 14 天 / NT$ 400）</option>
+                  <option value="5_class">＋ 5 堂課票卡（效期 60 天 / NT$ 2,500）</option>
+                  <option value="10_class">＋ 10 堂課票卡（效期 100 天 / NT$ 5,000）</option>
+                </select>
+              </div>
+              <p class="form-tip">
+                入班開卡後，系統將自動將該學員納入當前所有排定課堂之預約待簽到名冊中。
+              </p>
             </div>
-            <p class="form-tip">
-              入班開卡後，系統將自動將該學員納入當前所有排定課堂之預約待簽到名冊中。
-            </p>
-          </div>
+          }
         </div>
 
         <footer class="form-card-footer">
@@ -539,15 +600,28 @@
               </div>
 
               <div class="form-group flex-1">
-                <label for="editStudentPhone" class="form-label">聯絡電話 <span class="required">*</span></label>
+                <label for="editStudentPhone" class="form-label">聯絡電話（選填）</label>
                 <input
                   id="editStudentPhone"
                   type="tel"
                   class="form-input"
+                  placeholder="例如：0912-888-999"
                   [ngModel]="editStudentPhone()"
                   (ngModelChange)="editStudentPhone.set($event)"
                 />
               </div>
+            </div>
+
+            <div class="form-group">
+              <label for="editStudentEmergencyContact" class="form-label">緊急聯絡人（選填）</label>
+              <input
+                id="editStudentEmergencyContact"
+                type="text"
+                class="form-input"
+                placeholder="例如：陳先生（配偶）0988-123-456"
+                [ngModel]="editStudentEmergencyContact()"
+                (ngModelChange)="editStudentEmergencyContact.set($event)"
+              />
             </div>
 
             <div class="form-group">

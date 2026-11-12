@@ -16,12 +16,14 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from database import Session, select, reset_db
+from database import Session, SessionLocal, select, reset_db
 from models.session import ClassSession
 from models.student import Student, TicketPack
 from models.attendance import AttendanceRecord
+from models.user import User
 from services.ticket_service import TicketService
 from services.attendance_service import AttendanceService
+from services.auth_service import AuthService
 from main import app
 
 
@@ -355,6 +357,11 @@ def test_empty_canvas_signature_rejected(
 def test_database_thread_safety_concurrency():
     """Concurrent requests through ThreadPoolExecutor must execute without sqlite3.InterfaceError."""
     reset_db()
+    # POST /ticket-packs is admin-only: sign a token for the seeded usr-admin account.
+    with SessionLocal() as db:
+        admin = db.get(User, "usr-admin")
+        assert admin is not None
+        admin_headers = {"Authorization": f"Bearer {AuthService.create_access_token(admin)}"}
     c = TestClient(app)
 
     def req(idx: int):
@@ -367,6 +374,7 @@ def test_database_thread_safety_concurrency():
                 "validityDays": 60,
                 "pricePaid": 2500,
             },
+            headers=admin_headers,
         )
 
     with ThreadPoolExecutor(max_workers=5) as executor:
@@ -374,3 +382,44 @@ def test_database_thread_safety_concurrency():
         responses = [f.result() for f in futures]
 
     assert all(r.status_code == 201 for r in responses), f"Unexpected status codes: {[r.status_code for r in responses]}"
+
+
+def test_optional_phone_and_emergency_contact_invariance(client: TestClient):
+    """Multiple students with phone=None coexist without unique constraint collision,
+    while non-empty duplicate phone still triggers 409 Conflict, and emergencyContact works.
+    """
+    # 1. First student with None phone
+    resp_none1 = client.post(
+        "/api/v1/students",
+        json={"name": "選填電話學員A", "phone": None, "emergencyContact": "0900-111-222 (大女兒)"},
+    )
+    assert resp_none1.status_code == 201
+    data_none1 = resp_none1.json()
+    assert data_none1["phone"] is None
+    assert data_none1["emergencyContact"] == "0900-111-222 (大女兒)"
+
+    # 2. Second student with whitespace string phone -> normalized to None, must NOT collide
+    resp_none2 = client.post(
+        "/api/v1/students",
+        json={"name": "選填電話學員B", "phone": "   ", "emergencyContact": "0900-333-444 (小兒子)"},
+    )
+    assert resp_none2.status_code == 201
+    data_none2 = resp_none2.json()
+    assert data_none2["phone"] is None
+    assert data_none2["emergencyContact"] == "0900-333-444 (小兒子)"
+
+    # 3. Third student with actual phone number
+    resp_phone = client.post(
+        "/api/v1/students",
+        json={"name": "具電話學員", "phone": "0977-888-999"},
+    )
+    assert resp_phone.status_code == 201
+
+    # 4. Attempt duplicate registration with same phone -> must 409 Conflict
+    resp_dup = client.post(
+        "/api/v1/students",
+        json={"name": "具電話學員冒名者", "phone": "0977-888-999"},
+    )
+    assert resp_dup.status_code == 409
+    assert "已被註冊" in resp_dup.json()["detail"] or "衝突" in resp_dup.json()["detail"]
+

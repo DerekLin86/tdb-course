@@ -1,14 +1,20 @@
 import { Injectable, signal, computed, effect, inject } from '@angular/core';
-import { forkJoin, of, catchError } from 'rxjs';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Observable, forkJoin, of, catchError, switchMap, tap, throwError } from 'rxjs';
 import { Student, TicketPack, StudentWithActivePack, TicketPackType, CreateStudentParams, UpdateStudentParams } from '../types/student.type';
-import { TeacherProfile } from '../types/teacher.type';
+import { TicketPackAdjustDelta } from '../types/api.type';
+import { TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
 import {
   SchedulePoll,
+  StudentSchedulePoll,
+  StudentCoursePollOverview,
   CreateSchedulePollParams,
   SubmitPollVoteParams,
   SchedulePollSummary,
-  PollTimeSlot
+  SchedulePollAction,
+  SchedulePollActionResult
 } from '../types/schedule-poll.type';
+import { getConfirmedSlotIds } from '../utils/schedule-poll-slot.util';
 import {
   AttendanceRecord,
   AttendanceStatus,
@@ -32,14 +38,27 @@ import {
   DeleteCourseEnrollmentResponse
 } from '../types/attendance.type';
 import { BalletApiService } from './ballet-api.service';
+import { AuthService } from './auth.service';
 
 const STORAGE_KEY = 'triple_d_ballet_state_v1';
+
+/** 後端回 409（調查已截止）時統一顯示之訊息 */
+export const SCHEDULE_POLL_CLOSED_MESSAGE = '此調查已截止，無法再修改';
+const SCHEDULE_POLL_OFFLINE_MESSAGE = '目前無法連線至伺服器，請稍後再試';
+
+/** 後端回傳空清單時之安全讀取回退（不顯示硬編碼 teacher-1） */
+const EMPTY_TEACHER_PROFILE: TeacherProfile = {
+  id: '', userId: '', name: '', englishName: '', title: '', quote: '', bio: '', avatarInitials: '',
+  yearsOfExperience: 0, totalStudentsTaught: 0, credentials: [], specialties: [],
+  philosophyPoints: [], timeline: [], showcaseClasses: [], studioLocation: '', contactNote: ''
+};
 
 @Injectable({
   providedIn: 'root'
 })
 export class BalletStateService {
   private readonly api = inject(BalletApiService, { optional: true });
+  private readonly auth = inject(AuthService, { optional: true });
 
   // 基礎 Signals
   readonly courses = signal<Course[]>([]);
@@ -48,27 +67,55 @@ export class BalletStateService {
   readonly sessions = signal<ClassSession[]>([]);
   readonly attendance = signal<AttendanceRecord[]>([]);
   readonly courseEnrollments = signal<CourseEnrollment[]>([]);
-  private readonly _teacherProfile = signal<TeacherProfile>(this.getDefaultTeacherProfile());
-  readonly teacherProfile = this._teacherProfile.asReadonly();
-  readonly schedulePolls = signal<SchedulePoll[]>(this.getDefaultSchedulePolls());
-  readonly selectedPollId = signal<string>('poll-winter-2026');
+  /** 師資檔案清單：後端為單一真實資料源，不寫入 localStorage；初始預設檔案僅作為離線回退 */
+  private readonly _teacherProfiles = signal<TeacherProfile[]>([this.getDefaultTeacherProfile()]);
+  readonly teacherProfiles = this._teacherProfiles.asReadonly();
+  private readonly _selectedTeacherProfileId = signal<string>('teacher-1');
+  readonly selectedTeacherProfileId = this._selectedTeacherProfileId.asReadonly();
+  /** 首次載入（後端回應或離線回退）完成前為 false，頁面據此顯示載入卡片 */
+  private readonly _teacherProfilesReady = signal<boolean>(false);
+  readonly teacherProfilesReady = this._teacherProfilesReady.asReadonly();
+  private teacherProfilesLoadSeq = 0;
+  /** 是否已有一次成功之後端載入；成功前遇非連線類錯誤（如 500）改顯示空狀態，不回退內建預設檔案（D10） */
+  private teacherProfilesLoadedFromBackend = false;
+  readonly teacherProfile = computed<TeacherProfile>(() => {
+    const list = this._teacherProfiles();
+    return list.find(p => p.id === this._selectedTeacherProfileId()) ?? list[0] ?? EMPTY_TEACHER_PROFILE;
+  });
+  /** 教務（admin / teacher）視角調查清單，含登記名冊；不寫入 localStorage */
+  readonly schedulePolls = signal<SchedulePoll[]>([]);
+  /** 學員視角調查清單，僅含彙總人數與本人作答 */
+  readonly studentPolls = signal<StudentSchedulePoll[]>([]);
+  /** 學員專區：每門已報名課程之最新進行中 / 已截止調查 */
+  readonly myCoursePolls = signal<StudentCoursePollOverview[]>([]);
+  readonly selectedPollId = signal<string>('');
+  readonly pollsLoading = signal<boolean>(false);
+  readonly pollActionResult = signal<SchedulePollActionResult | null>(null);
+  private pollsLoadSeq = 0;
 
   readonly currentPoll = computed<SchedulePoll | null>(() => {
     const polls = this.schedulePolls();
     return polls.find(p => p.id === this.selectedPollId()) || polls[0] || null;
   });
 
+  readonly currentStudentPoll = computed<StudentSchedulePoll | null>(() => {
+    const polls = this.studentPolls();
+    return polls.find(p => p.id === this.selectedPollId()) || polls[0] || null;
+  });
+
+  // 僅由教務視角 schedulePolls 計算；防禦缺少 voter 欄位之資料
   readonly currentPollSummary = computed<SchedulePollSummary | null>(() => {
     const poll = this.currentPoll();
     if (!poll) return null;
 
+    const slots = poll.slots ?? [];
     const allVoters = new Set<string>();
-    poll.slots.forEach(slot => {
-      slot.voterStudentIds.forEach(id => allVoters.add(id));
-      slot.voterNames.forEach(name => allVoters.add(name));
+    slots.forEach(slot => {
+      (slot.voterStudentIds ?? []).forEach(id => allVoters.add(id));
+      (slot.voterNames ?? []).forEach(name => allVoters.add(name));
     });
 
-    const rankedSlots = [...poll.slots].sort((a, b) => {
+    const rankedSlots = [...slots].sort((a, b) => {
       if (b.voteCount !== a.voteCount) {
         return b.voteCount - a.voteCount;
       }
@@ -76,13 +123,15 @@ export class BalletStateService {
     });
 
     const recommended = rankedSlots.find(s => s.voteCount > 0) || null;
+    const selectedSlotIds = getConfirmedSlotIds(poll);
 
     return {
       pollId: poll.id,
       title: poll.title,
       status: poll.status,
       minThreshold: poll.minThreshold,
-      selectedSlotId: poll.selectedSlotId || null,
+      selectedSlotIds,
+      selectedSlotId: selectedSlotIds[0] || null,
       totalVoters: poll.totalVoters || allVoters.size,
       recommendedSlotId: recommended ? recommended.id : null,
       rankedSlots
@@ -114,6 +163,10 @@ export class BalletStateService {
   readonly isSyncing = signal<boolean>(false);
   readonly isOnline = signal<boolean>(true);
   readonly lastSyncError = signal<string | null>(null);
+  /** 正在與後端同步中之票卡微調 id（同一張票卡同步完成前不接受下一次調整） */
+  readonly pendingPackAdjustIds = signal<ReadonlySet<string>>(new Set());
+  /** 票卡逐堂微調遭伺服器拒絕並還原時之提示訊息 */
+  readonly packAdjustError = signal<string | null>(null);
 
   // 當前選取狀態
   readonly selectedCourseId = signal<string>('course-1');
@@ -497,9 +550,7 @@ export class BalletStateService {
         sessions: this.sessions(),
         attendance: this.attendance(),
         selectedSessionId: this.selectedSessionId(),
-        selectedStudentId: this.selectedStudentId(),
-        teacherProfile: this._teacherProfile(),
-        schedulePolls: this.schedulePolls()
+        selectedStudentId: this.selectedStudentId()
       };
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
@@ -1077,8 +1128,9 @@ export class BalletStateService {
       const cleanPhone = item.phone.trim();
       const normPhone = normalizePhone(cleanPhone);
 
-      // 以電話比對是否為既有學員
+      // 以電話比對是否為既有學員（防禦學員無電話時的情境）
       let student = this.students().find(s => {
+        if (!s.phone) return false;
         const sClean = s.phone.trim();
         return sClean === cleanPhone || (normPhone.length >= 8 && normalizePhone(sClean) === normPhone);
       });
@@ -1225,6 +1277,7 @@ export class BalletStateService {
       id: newId,
       name: params.name,
       phone: params.phone,
+      emergencyContact: params.emergencyContact,
       notes: params.notes,
       registeredAt
     };
@@ -1288,6 +1341,7 @@ export class BalletStateService {
           ...s,
           name: data.name,
           phone: data.phone,
+          emergencyContact: data.emergencyContact,
           notes: data.notes
         };
       }
@@ -1371,6 +1425,7 @@ export class BalletStateService {
     this.updateStudent(studentId, {
       name: stu.name,
       phone: stu.phone,
+      emergencyContact: stu.emergencyContact,
       notes: notes.trim() || undefined
     });
   }
@@ -1478,6 +1533,100 @@ export class BalletStateService {
         }
       });
     }
+  }
+
+  // 管理員單張票卡逐堂微調 (+1 / -1)：樂觀更新，伺服器回應後同步；4xx/500 僅對該張票卡反向套用本次調整量
+  adjustTicketPackCount(
+    packId: string,
+    delta: TicketPackAdjustDelta
+  ): { success: boolean; message: string; pack?: TicketPack } {
+    this.packAdjustError.set(null);
+
+    if (this.pendingPackAdjustIds().has(packId)) {
+      return { success: false, message: '此票卡正在同步中，請稍候' };
+    }
+
+    const pack = this.ticketPacks().find(p => p.id === packId);
+    if (!pack) {
+      return { success: false, message: '查無指定票卡' };
+    }
+    if (delta === -1 && pack.remainingCount <= 0) {
+      return { success: false, message: '票卡剩餘堂數已為 0，無法再扣減' };
+    }
+
+    const nextRemaining = pack.remainingCount + delta;
+    const bumpedTotal = delta === 1 && nextRemaining > pack.totalCount;
+    const updatedPack: TicketPack = {
+      ...pack,
+      remainingCount: nextRemaining,
+      totalCount: bumpedTotal ? nextRemaining : pack.totalCount,
+      status: this.computePackStatus(nextRemaining, pack.expiryDate)
+    };
+    this.ticketPacks.set(this.ticketPacks().map(p => (p.id === packId ? updatedPack : p)));
+
+    // 背景非同步同步至後端 API（僅實際呼叫 API 時標記同步中）
+    if (this.api?.isAvailable) {
+      this.setPackAdjustPending(packId, true);
+      this.api.adjustTicketPack(packId, delta).subscribe({
+        next: (serverPack) => {
+          this.setPackAdjustPending(packId, false);
+          if (serverPack) {
+            this.upsertTicketPack(serverPack);
+          }
+        },
+        error: (err) => {
+          this.setPackAdjustPending(packId, false);
+          console.warn('Background adjust ticket pack sync failed', err);
+          this.lastSyncError.set(err?.message || '調整票卡堂數同步失敗');
+          // 僅伺服器無法連線（非 HTTP 錯誤或 status 0 / 502 / 503 / 504）時保留本地更新；其餘錯誤反向套用本次調整
+          const unreachable = !(err instanceof HttpErrorResponse) || [0, 502, 503, 504].includes(err.status);
+          if (!unreachable) {
+            this.revertPackAdjust(packId, delta, bumpedTotal);
+            const detail = (err.error as { detail?: unknown } | null)?.detail;
+            this.packAdjustError.set(typeof detail === 'string' && detail ? detail : '票卡堂數調整失敗，已還原');
+          }
+        },
+        complete: () => this.setPackAdjustPending(packId, false)
+      });
+    }
+
+    return {
+      success: true,
+      message: `已${delta === 1 ? '增加' : '扣減'} 1 堂，剩餘 ${nextRemaining} 堂`,
+      pack: updatedPack
+    };
+  }
+
+  /** 票卡狀態規則：0 堂 → depleted；尚未到期 → active；已到期 → expired（以本地日期 YYYY-MM-DD 判斷） */
+  private computePackStatus(remainingCount: number, expiryDate: string): TicketPack['status'] {
+    if (remainingCount <= 0) return 'depleted';
+    const today = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const todayStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+    return expiryDate >= todayStr ? 'active' : 'expired';
+  }
+
+  /** 對「目前」票卡反向套用調整量，保留期間其他路徑（如簽到扣堂）對同一張票卡之異動 */
+  private revertPackAdjust(packId: string, delta: TicketPackAdjustDelta, bumpedTotal: boolean): void {
+    this.ticketPacks.set(this.ticketPacks().map(p => {
+      if (p.id !== packId) return p;
+      const remainingCount = Math.max(0, p.remainingCount - delta);
+      const baseTotal = bumpedTotal ? p.totalCount - 1 : p.totalCount;
+      const totalCount = Math.max(remainingCount, baseTotal);
+      return { ...p, remainingCount, totalCount, status: this.computePackStatus(remainingCount, p.expiryDate) };
+    }));
+  }
+
+  private setPackAdjustPending(packId: string, pending: boolean): void {
+    const current = this.pendingPackAdjustIds();
+    if (current.has(packId) === pending) return;
+    const next = new Set(current);
+    if (pending) {
+      next.add(packId);
+    } else {
+      next.delete(packId);
+    }
+    this.pendingPackAdjustIds.set(next);
   }
 
   // 開班門檻不足時，老師一鍵順延/停課 (避免場租損失)
@@ -2067,11 +2216,6 @@ export class BalletStateService {
           this.attendance.set(parsed.attendance);
           this.selectedSessionId.set(parsed.selectedSessionId || 'session-upcoming');
           this.selectedStudentId.set(parsed.selectedStudentId || 'stu-1');
-          if (parsed.teacherProfile) {
-            this._teacherProfile.set(parsed.teacherProfile);
-          } else {
-            this._teacherProfile.set(this.getDefaultTeacherProfile());
-          }
           return;
         }
       } catch (e) {
@@ -2271,22 +2415,95 @@ export class BalletStateService {
     this.attendance.set(initialAttendance);
     this.selectedSessionId.set('session-upcoming');
     this.selectedStudentId.set('stu-1');
-    this._teacherProfile.set(this.getDefaultTeacherProfile());
-    this.schedulePolls.set(this.getDefaultSchedulePolls());
   }
 
-  // 更新師資檔案資料
-  updateTeacherProfile(partial: Partial<TeacherProfile>): void {
-    this._teacherProfile.update(current => ({
+  selectTeacherProfile(profileId: string): void {
+    this._selectedTeacherProfileId.set(profileId);
+  }
+
+  /**
+   * 師資檔案唯一載入入口（由 TeacherProfileComponent 呼叫，不放入 refreshFromBackend）。
+   * 教師先呼叫 /me 惰性建立本人檔案再取清單；伺服器無法連線（0 / 502 / 503 / 504）時保留現有清單（首次即為內建離線回退檔案），
+   * 其他錯誤（如 500）於首次成功載入前清空清單以顯示空狀態，之後則保留現有清單。
+   */
+  loadTeacherProfiles(currentUser?: { id: string; role: string } | null): Observable<TeacherProfile[]> {
+    const seq = ++this.teacherProfilesLoadSeq;
+    const api = this.api;
+    if (!api?.isAvailable) {
+      this.applyTeacherProfiles(this._teacherProfiles(), currentUser);
+      this._teacherProfilesReady.set(true);
+      return of(this._teacherProfiles());
+    }
+
+    const ensureOwn$: Observable<unknown> = currentUser?.role === 'teacher'
+      ? api.getMyTeacherProfile().pipe(catchError(err => {
+          console.warn('Ensure own teacher profile failed', err);
+          return of(null);
+        }))
+      : of(null);
+
+    return ensureOwn$.pipe(
+      switchMap(() => api.getTeacherProfiles()),
+      tap(list => {
+        if (seq !== this.teacherProfilesLoadSeq) return;
+        this.teacherProfilesLoadedFromBackend = true;
+        this.applyTeacherProfiles(list, currentUser);
+        this._teacherProfilesReady.set(true);
+      }),
+      catchError(err => {
+        console.warn('Load teacher profiles failed', err);
+        if (seq === this.teacherProfilesLoadSeq) {
+          // 僅伺服器無法連線（status 0 / 502 / 503 / 504 或非 HTTP 錯誤）時保留現有清單作為離線回退
+          const unreachable = !(err instanceof HttpErrorResponse) || [0, 502, 503, 504].includes(err.status);
+          if (!unreachable && !this.teacherProfilesLoadedFromBackend) {
+            this.applyTeacherProfiles([], currentUser);
+          }
+          this._teacherProfilesReady.set(true);
+        }
+        return of(this._teacherProfiles());
+      })
+    );
+  }
+
+  /** 儲存師資檔案：API 可用時 PUT 後以回應覆寫；離線時於記憶體套用（payload 已由元件 trim 與過濾） */
+  saveTeacherProfile(profileId: string, payload: UpdateTeacherProfilePayload): Observable<TeacherProfile> {
+    if (this.api?.isAvailable) {
+      return this.api.updateTeacherProfile(profileId, payload).pipe(
+        tap(updated => this.replaceTeacherProfile(updated))
+      );
+    }
+    const current = this._teacherProfiles().find(p => p.id === profileId);
+    if (!current) return throwError(() => new Error('找不到指定的師資檔案'));
+    const updated: TeacherProfile = {
       ...current,
-      ...partial
-    }));
+      ...payload,
+      name: payload.name ?? current.name,
+      englishName: payload.englishName ?? current.englishName
+    };
+    this.replaceTeacherProfile(updated);
+    return of(updated);
+  }
+
+  private applyTeacherProfiles(list: TeacherProfile[], currentUser?: { id: string; role: string } | null): void {
+    this._teacherProfiles.set(list);
+    const ownUserId = currentUser?.role === 'teacher' ? currentUser.id : null;
+    const own = ownUserId ? list.find(p => p.userId === ownUserId) : undefined;
+    if (own) {
+      this._selectedTeacherProfileId.set(own.id);
+    } else if (!list.some(p => p.id === this._selectedTeacherProfileId())) {
+      this._selectedTeacherProfileId.set(list[0]?.id ?? '');
+    }
+  }
+
+  private replaceTeacherProfile(updated: TeacherProfile): void {
+    this._teacherProfiles.update(list => list.map(p => (p.id === updated.id ? updated : p)));
   }
 
   // 取得預設師資簡介資料
   getDefaultTeacherProfile(): TeacherProfile {
     return {
       id: 'teacher-1',
+      userId: 'usr-teacher',
       name: '林映璇',
       englishName: 'Cynthia Lin',
       title: 'Triple-D 芭蕾藝術總監 / 首席導師',
@@ -2371,188 +2588,186 @@ export class BalletStateService {
     this.selectedPollId.set(pollId);
   }
 
-  createSchedulePoll(params: CreateSchedulePollParams): SchedulePoll {
-    const newId = params.id || `poll-${Date.now()}`;
-    const minThreshold = params.minThreshold || 4;
-    const slots: PollTimeSlot[] = (params.slots || []).map((slotInput, idx) => ({
-      id: slotInput.id || `slot-${newId}-${idx + 1}`,
-      pollId: newId,
-      date: slotInput.date,
-      dayOfWeek: slotInput.dayOfWeek || '週六',
-      startTime: slotInput.startTime,
-      endTime: slotInput.endTime,
-      venueName: slotInput.venueName || '敦南日光舞蹈排練室 A 廳',
-      voteCount: 0,
-      voterNames: [],
-      voterStudentIds: [],
-      meetsThreshold: false
-    }));
+  /** 依登入角色載入調查清單：學員填入 studentPolls，教務填入 schedulePolls */
+  loadSchedulePolls(courseId?: string): void {
+    if (!this.api?.isAvailable) return;
+    // 每次載入遞增序號；較舊請求或登入身分已變更時之回應一律丟棄
+    const seq = ++this.pollsLoadSeq;
+    const user = this.auth?.currentUser() ?? null;
+    if (!user || (user.role === 'student' && !user.isLinked)) {
+      this.schedulePolls.set([]);
+      this.studentPolls.set([]);
+      this.pollsLoading.set(false);
+      return;
+    }
 
-    const newPoll: SchedulePoll = {
-      id: newId,
-      title: params.title,
-      description: params.description || '',
-      startDate: params.startDate,
-      endDate: params.endDate,
-      targetCourseType: params.targetCourseType || '成人優雅芭蕾專班',
-      minThreshold,
-      status: 'open',
-      selectedSlotId: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      slots,
-      totalVoters: 0
+    const isStale = (): boolean => {
+      const current = this.auth?.currentUser() ?? null;
+      return seq !== this.pollsLoadSeq || current?.id !== user.id || current?.role !== user.role;
+    };
+    const settle = (): void => {
+      if (seq === this.pollsLoadSeq) this.pollsLoading.set(false);
     };
 
-    this.schedulePolls.update(list => [newPoll, ...list]);
-    this.selectedPollId.set(newId);
-    return newPoll;
-  }
-
-  submitPollVote(pollId: string, params: SubmitPollVoteParams): { success: boolean; message: string } {
-    const polls = this.schedulePolls();
-    const pollIndex = polls.findIndex(p => p.id === pollId);
-    if (pollIndex === -1) {
-      return { success: false, message: '找不到對應意願調查' };
-    }
-
-    const poll = polls[pollIndex];
-    if (poll.status === 'closed') {
-      return { success: false, message: '此調查已截止，無法再進行投票' };
-    }
-
-    if (!params.slotIds || params.slotIds.length === 0) {
-      return { success: false, message: '請至少勾選一個可出席時段' };
-    }
-
-    const studentKey = params.studentId || params.studentName;
-    const studentName = params.studentName;
-
-    const updatedSlots = poll.slots.map(slot => {
-      const isSelected = params.slotIds.includes(slot.id);
-      const voters = [...slot.voterNames];
-      const voterIds = [...slot.voterStudentIds];
-
-      const existingIdx = voterIds.indexOf(studentKey);
-      if (isSelected) {
-        if (existingIdx === -1) {
-          voters.push(studentName);
-          voterIds.push(studentKey);
-        } else {
-          voters[existingIdx] = studentName;
+    this.pollsLoading.set(true);
+    if (user.role === 'student') {
+      this.api.getStudentSchedulePolls(courseId).subscribe({
+        next: polls => {
+          settle();
+          if (isStale()) return;
+          this.schedulePolls.set([]);
+          this.studentPolls.set(polls);
+          this.ensureSelectedPoll(polls);
+        },
+        error: err => {
+          settle();
+          if (isStale()) return;
+          this.studentPolls.set([]);
+          console.warn('Load student schedule polls failed', err);
         }
-      } else if (existingIdx !== -1) {
-        voters.splice(existingIdx, 1);
-        voterIds.splice(existingIdx, 1);
-      }
-
-      const voteCount = voters.length;
-      return {
-        ...slot,
-        voteCount,
-        voterNames: voters,
-        voterStudentIds: voterIds,
-        meetsThreshold: voteCount >= poll.minThreshold
-      };
-    });
-
-    const distinctVoters = new Set<string>();
-    updatedSlots.forEach(s => s.voterStudentIds.forEach(id => distinctVoters.add(id)));
-
-    const updatedPoll: SchedulePoll = {
-      ...poll,
-      slots: updatedSlots,
-      totalVoters: distinctVoters.size,
-      updatedAt: new Date().toISOString()
-    };
-
-    const nextPolls = [...polls];
-    nextPolls[pollIndex] = updatedPoll;
-    this.schedulePolls.set(nextPolls);
-
-    return { success: true, message: '感謝填寫！您的時段意願已成功登記。' };
-  }
-
-  closeSchedulePoll(pollId: string, selectedSlotId?: string): { success: boolean; message: string } {
-    const polls = this.schedulePolls();
-    const pollIndex = polls.findIndex(p => p.id === pollId);
-    if (pollIndex === -1) {
-      return { success: false, message: '找不到對應意願調查' };
+      });
+      return;
     }
 
-    const poll = polls[pollIndex];
-    const updatedPoll: SchedulePoll = {
-      ...poll,
-      status: 'closed',
-      selectedSlotId: selectedSlotId || poll.selectedSlotId || null,
-      closedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-
-    const nextPolls = [...polls];
-    nextPolls[pollIndex] = updatedPoll;
-    this.schedulePolls.set(nextPolls);
-
-    return { success: true, message: '調查已正式結案，已確認最終開課時段！' };
+    this.api.getSchedulePolls(courseId).subscribe({
+      next: polls => {
+        settle();
+        if (isStale()) return;
+        this.studentPolls.set([]);
+        this.schedulePolls.set(polls);
+        this.ensureSelectedPoll(polls);
+      },
+      error: err => {
+        settle();
+        if (isStale()) return;
+        this.schedulePolls.set([]);
+        console.warn('Load schedule polls failed', err);
+      }
+    });
   }
 
-  getDefaultSchedulePolls(): SchedulePoll[] {
-    return [
-      {
-        id: 'poll-winter-2026',
-        title: '冬季成人優雅芭蕾新班開課時段意願調查',
-        description: '針對 2026 冬季欲加入芭蕾基礎班之學員，進行常態開課時段意願調查。滿 4 人即確定開班並公布課表。',
-        startDate: '2026-12-01',
-        endDate: '2026-12-31',
-        targetCourseType: '成人優雅芭蕾美姿體雕班',
-        minThreshold: 4,
-        status: 'open',
-        selectedSlotId: null,
-        createdAt: '2026-11-01T10:00:00',
-        updatedAt: '2026-11-01T10:00:00',
-        totalVoters: 5,
-        slots: [
-          {
-            id: 'slot-w1',
-            pollId: 'poll-winter-2026',
-            date: '2026-12-05',
-            dayOfWeek: '週六',
-            startTime: '14:00',
-            endTime: '15:30',
-            venueName: '敦南日光舞蹈排練室 A 廳',
-            voteCount: 4,
-            voterNames: ['陳秀琴', '王美玲', '林秋月', '張月霞'],
-            voterStudentIds: ['stu-1', 'stu-2', 'stu-3', 'stu-4'],
-            meetsThreshold: true
-          },
-          {
-            id: 'slot-w2',
-            pollId: 'poll-winter-2026',
-            date: '2026-12-06',
-            dayOfWeek: '週日',
-            startTime: '10:30',
-            endTime: '12:00',
-            venueName: '敦南日光舞蹈排練室 A 廳',
-            voteCount: 2,
-            voterNames: ['陳秀琴', '許素貞'],
-            voterStudentIds: ['stu-1', 'stu-5'],
-            meetsThreshold: false
-          },
-          {
-            id: 'slot-w3',
-            pollId: 'poll-winter-2026',
-            date: '2026-12-09',
-            dayOfWeek: '週三',
-            startTime: '19:30',
-            endTime: '21:00',
-            venueName: '敦南日光舞蹈排練室 A 廳',
-            voteCount: 3,
-            voterNames: ['王美玲', '林秋月', '許素貞'],
-            voterStudentIds: ['stu-2', 'stu-3', 'stu-5'],
-            meetsThreshold: false
-          }
-        ]
+  /** 學員專區：載入每門已報名課程之最新調查（僅學員） */
+  loadMyCoursePolls(): void {
+    if (!this.api?.isAvailable) return;
+    this.api.getMyLatestPolls().subscribe({
+      next: overviews => this.myCoursePolls.set(overviews),
+      error: err => {
+        this.myCoursePolls.set([]);
+        console.warn('Load my course polls failed', err);
       }
-    ];
+    });
+  }
+
+  createSchedulePoll(params: CreateSchedulePollParams): void {
+    this.pollActionResult.set(null);
+    if (!this.api?.isAvailable) {
+      this.reportPollAction('create', 'error', SCHEDULE_POLL_OFFLINE_MESSAGE);
+      return;
+    }
+    this.api.createSchedulePoll(params).subscribe({
+      next: poll => {
+        this.schedulePolls.update(list => this.upsertPoll(list, poll));
+        this.selectedPollId.set(poll.id);
+        this.reportPollAction('create', 'success', `已成功發起「${poll.title}」時段意願調查！`, poll.id);
+      },
+      error: err => this.reportPollAction('create', 'error', this.pollErrorMessage(err, '發起調查失敗，請稍後再試', 'create'))
+    });
+  }
+
+  submitPollVote(pollId: string, params: SubmitPollVoteParams): void {
+    this.pollActionResult.set(null);
+    if (!params.slotIds || params.slotIds.length === 0) {
+      this.reportPollAction('vote', 'error', '請至少勾選一個可出席時段', pollId);
+      return;
+    }
+    if (!this.api?.isAvailable) {
+      this.reportPollAction('vote', 'error', SCHEDULE_POLL_OFFLINE_MESSAGE, pollId);
+      return;
+    }
+
+    const successMessage = '感謝填寫！您的時段意願已成功登記。';
+    const onError = (err: unknown) => {
+      this.reportPollAction('vote', 'error', this.pollErrorMessage(err, '時段登記失敗，請稍後再試', 'vote'), pollId);
+      if (err instanceof HttpErrorResponse && err.status === 409) {
+        // 調查已於他處截止：重新載入以切換為唯讀狀態
+        this.loadSchedulePolls();
+      }
+    };
+
+    if (this.auth?.isStudent()) {
+      this.api.submitStudentPollVote(pollId, params).subscribe({
+        next: poll => {
+          this.studentPolls.update(list => this.upsertPoll(list, poll));
+          this.reportPollAction('vote', 'success', successMessage, poll.id);
+        },
+        error: onError
+      });
+      return;
+    }
+
+    this.api.submitPollVote(pollId, params).subscribe({
+      next: poll => {
+        this.schedulePolls.update(list => this.upsertPoll(list, poll));
+        this.reportPollAction('vote', 'success', successMessage, poll.id);
+      },
+      error: onError
+    });
+  }
+
+  /** 結案並確認 0..N 個正式開課時段；相容傳入單一時段 ID */
+  closeSchedulePoll(pollId: string, selectedSlotIds?: string[] | string | null): void {
+    this.pollActionResult.set(null);
+    if (!this.api?.isAvailable) {
+      this.reportPollAction('close', 'error', SCHEDULE_POLL_OFFLINE_MESSAGE, pollId);
+      return;
+    }
+    const requested = Array.isArray(selectedSlotIds) ? selectedSlotIds : (selectedSlotIds ? [selectedSlotIds] : []);
+    const ids = Array.from(new Set(requested.filter(id => !!id)));
+    this.api.closeSchedulePoll(pollId, { selectedSlotIds: ids }).subscribe({
+      next: poll => {
+        this.schedulePolls.update(list => this.upsertPoll(list, poll));
+        this.reportPollAction('close', 'success', '調查已正式結案，已確認最終開課時段！', poll.id);
+      },
+      error: err => this.reportPollAction('close', 'error', this.pollErrorMessage(err, '結案失敗，請稍後再試', 'close'), pollId)
+    });
+  }
+
+  /** 保留已選取（含 ?pollId=）且存在之調查，否則改選第一筆 */
+  private ensureSelectedPoll(polls: ReadonlyArray<{ id: string }>): void {
+    if (polls.length === 0) {
+      this.selectedPollId.set('');
+      return;
+    }
+    if (!polls.some(p => p.id === this.selectedPollId())) {
+      this.selectedPollId.set(polls[0].id);
+    }
+  }
+
+  private upsertPoll<T extends { id: string }>(list: T[], poll: T): T[] {
+    const idx = list.findIndex(p => p.id === poll.id);
+    if (idx === -1) return [poll, ...list];
+    const next = [...list];
+    next[idx] = poll;
+    return next;
+  }
+
+  private reportPollAction(action: SchedulePollAction, type: 'success' | 'error', message: string, pollId?: string): void {
+    this.pollActionResult.set({ action, type, message, pollId });
+  }
+
+  /**
+   * 409：建立 / 結案時透傳後端 detail（時段衝突原因含課程與調查名稱），
+   * 其餘 409（如投票時調查已截止）統一顯示 SCHEDULE_POLL_CLOSED_MESSAGE。
+   */
+  private pollErrorMessage(err: unknown, fallback: string, action: SchedulePollAction): string {
+    if (err instanceof HttpErrorResponse) {
+      const detail = (err.error as { detail?: unknown } | null)?.detail;
+      const detailText = typeof detail === 'string' && detail ? detail : null;
+      if (err.status === 409) {
+        return detailText && (action === 'create' || action === 'close') ? detailText : SCHEDULE_POLL_CLOSED_MESSAGE;
+      }
+      if (detailText) return detailText;
+    }
+    return fallback;
   }
 }

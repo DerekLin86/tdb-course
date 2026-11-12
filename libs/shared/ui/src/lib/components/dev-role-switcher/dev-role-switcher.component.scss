@@ -1,0 +1,195 @@
+.dev-role-switcher {
+  position: fixed;
+  bottom: 1.25rem;
+  right: 1.25rem;
+  z-index: 9999;
+  font-family: inherit;
+
+  @media (max-width: 767px) {
+    bottom: calc(var(--safe-bottom, 0px) + var(--bottom-tabbar-height, 60px) + 1rem);
+    right: 1rem;
+  }
+
+  .switcher-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.9rem;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid var(--primary-border, #d4b8c0);
+    border-radius: var(--radius-pill, 9999px);
+    box-shadow: 0 4px 16px rgba(45, 62, 80, 0.12);
+    backdrop-filter: blur(10px);
+    cursor: pointer;
+    transition: all 0.2s ease;
+
+    &:hover {
+      background: #ffffff;
+      border-color: var(--primary, #8e5b69);
+      box-shadow: 0 6px 20px rgba(142, 91, 105, 0.18);
+    }
+  }
+
+  .role-pill-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .indicator-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #10b981;
+    display: inline-block;
+  }
+
+  .current-role-text {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-title, #263342);
+    text-transform: capitalize;
+  }
+
+  .chevron-icon {
+    font-size: 0.65rem;
+    color: var(--text-muted, #64748b);
+  }
+
+  .switcher-menu {
+    position: absolute;
+    bottom: calc(100% + 0.6rem);
+    right: 0;
+    width: 290px;
+    background: #ffffff;
+    border: 1px solid var(--border-subtle, #e5ecf3);
+    border-radius: var(--radius-lg, 16px);
+    box-shadow: 0 16px 36px rgba(45, 62, 80, 0.14);
+    padding: 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    animation: fadeIn 0.15s ease-out;
+
+    .switcher-error-banner {
+      padding: 0.45rem 0.6rem;
+      border-radius: var(--radius-sm, 8px);
+      background: var(--primary-light, #f7eef1);
+      border: 1px solid var(--primary-border, #d4b8c0);
+      display: flex;
+      align-items: center;
+
+      .error-text {
+        font-size: 0.73rem;
+        color: var(--primary-hover, #784855);
+        line-height: 1.3;
+      }
+    }
+  }
+
+  .menu-header {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--border-subtle, #e5ecf3);
+  }
+
+  .menu-title {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--primary, #8e5b69);
+    letter-spacing: 0.03em;
+  }
+
+  .menu-sub {
+    font-size: 0.72rem;
+    color: var(--text-muted, #64748b);
+  }
+
+  .role-btn-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .role-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.2rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: var(--radius-sm, 8px);
+    border: 1px solid transparent;
+    background: #f8fafc;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s ease;
+
+    &:hover {
+      background: var(--primary-light, #f7eef1);
+      border-color: var(--primary-border, #d4b8c0);
+    }
+
+    &.active {
+      background: var(--primary-light, #f7eef1);
+      border-color: var(--primary, #8e5b69);
+    }
+  }
+
+  .badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.1rem 0.45rem;
+    border-radius: 4px;
+    letter-spacing: 0.02em;
+
+    &.badge-admin {
+      background: #8e5b69;
+      color: #ffffff;
+    }
+
+    &.badge-teacher {
+      background: #475569;
+      color: #ffffff;
+    }
+
+    &.badge-student {
+      background: #2563eb;
+      color: #ffffff;
+    }
+
+    &.badge-pending {
+      background: #f59e0b;
+      color: #ffffff;
+    }
+
+    &.badge-muted {
+      background: #e2e8f0;
+      color: #475569;
+    }
+  }
+
+  .role-desc {
+    font-size: 0.73rem;
+    color: var(--text-body, #475569);
+    line-height: 1.25;
+  }
+
+  .btn-logout {
+    margin-top: 0.25rem;
+    border-top: 1px dashed var(--border-subtle, #e5ecf3);
+    padding-top: 0.5rem;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

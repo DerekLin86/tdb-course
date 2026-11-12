@@ -14,7 +14,7 @@ services:
       # 持久化資料庫路徑：存放 SQLite 資料庫檔案（NAS 建議掛載 /volume1/docker/triple-d-ballet/data）
       - ${DATA_VOLUME_PATH:-./data}:/app/data
     expose:
-      - "8000"
+      - "8010"
     networks:
       - tdb-net
 

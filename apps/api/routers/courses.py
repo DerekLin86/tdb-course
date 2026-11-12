@@ -5,6 +5,7 @@ from datetime import datetime
 import random
 import time
 from typing import List, Optional, Tuple
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from database import Session, get_db, desc
 from models.course import Course
@@ -12,6 +13,7 @@ from models.course_enrollment import CourseEnrollment
 from models.student import Student
 from models.session import ClassSession
 from models.attendance import AttendanceRecord
+from models.user import User
 from schemas.course import CourseCreate, CourseResponse
 from schemas.course_enrollment import (
     CourseEnrollmentCreate,
@@ -24,6 +26,7 @@ from schemas.course_enrollment import (
     CourseEnrollmentBatchImportResponse,
 )
 from schemas.student import StudentResponse, TicketPackResponse
+from services.auth_service import get_current_user_optional
 from services.ticket_service import TicketService
 
 router = APIRouter(prefix="/courses", tags=["Courses"])
@@ -39,7 +42,7 @@ def get_courses(db: Session = Depends(get_db)):
 @router.post("", response_model=CourseResponse, status_code=status.HTTP_201_CREATED)
 def create_course(payload: CourseCreate, db: Session = Depends(get_db)):
     """Create a new curriculum course."""
-    course_id = payload.id or f"course-{int(datetime.now().timestamp() * 1000)}"
+    course_id = payload.id or f"course-{int(datetime.now().timestamp() * 1000)}-{uuid.uuid4().hex[:4]}"
     now_iso = datetime.now().isoformat()
     course = Course(
         id=course_id,
@@ -334,9 +337,11 @@ def batch_import_students_into_course(
     course_id: str,
     payload: CourseEnrollmentBatchImportCreate,
     db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
 ):
-    """Batch import students (create or match by phone), provision initial ticket pack if new,
-    and enroll into the course with session attendance synchronization.
+    """Batch import students (create or match by phone), provision initial ticket pack if new
+    and the caller is an authenticated admin, and enroll into the course with session
+    attendance synchronization. Teachers and anonymous callers enroll students without packs.
     """
     course = db.get(Course, course_id)
     if not course:
@@ -347,6 +352,7 @@ def batch_import_students_into_course(
 
     enrolled_date = payload.enrolled_at or datetime.now().strftime("%Y-%m-%d")
     now_iso = datetime.now().isoformat()
+    can_provision_packs = current_user is not None and current_user.role == "admin"
 
     total_processed = 0
     created_students_count = 0
@@ -382,8 +388,8 @@ def batch_import_students_into_course(
             db.commit()
             db.refresh(student)
 
-            # Provision initial tickets if specified and valid
-            if item.initial_pack_type:
+            # Provision initial tickets only for an admin caller, if specified and valid
+            if can_provision_packs and item.initial_pack_type:
                 pack_key = item.initial_pack_type.strip().lower()
                 if pack_key not in ["none", ""]:
                     valid_type = "10_class"

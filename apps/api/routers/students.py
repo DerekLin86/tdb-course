@@ -4,9 +4,11 @@ REST router for students and ticket packs.
 from datetime import datetime
 import sqlite3
 from typing import List
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from database import Session, get_db
 from models.student import Student, TicketPack
+from models.user import User
 from schemas.student import (
     StudentCreate,
     StudentUpdate,
@@ -14,7 +16,9 @@ from schemas.student import (
     TicketPackCreate,
     TicketPackResponse,
     TicketPackExtendRequest,
+    TicketPackAdjustRequest,
 )
+from services.auth_service import require_admin
 from services.ticket_service import TicketService
 
 router = APIRouter(tags=["Students & Ticket Packs"])
@@ -36,6 +40,7 @@ def get_students(db: Session = Depends(get_db)):
             "id": stu.id,
             "name": stu.name,
             "phone": stu.phone,
+            "emergency_contact": stu.emergency_contact,
             "line_user_id": stu.line_user_id,
             "avatar_url": stu.avatar_url,
             "notes": stu.notes,
@@ -53,20 +58,22 @@ def get_students(db: Session = Depends(get_db)):
 @router.post("/students", response_model=StudentResponse, status_code=status.HTTP_201_CREATED)
 def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
     """Register a new student. Rejects duplicate phone numbers with 409 Conflict."""
-    existing_phone = db.query(Student).filter(Student.phone == payload.phone).first()
-    if existing_phone:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"電話號碼 {payload.phone} 已被註冊（學員：{existing_phone.name}）",
-        )
+    if payload.phone:
+        existing_phone = db.query(Student).filter(Student.phone == payload.phone).first()
+        if existing_phone:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"電話號碼 {payload.phone} 已被註冊（學員：{existing_phone.name}）",
+            )
 
-    stu_id = payload.id or f"stu-{int(datetime.now().timestamp() * 1000)}"
+    stu_id = payload.id or f"stu-{int(datetime.now().timestamp() * 1000)}-{uuid.uuid4().hex[:4]}"
     reg_date = payload.registered_at or datetime.now().strftime("%Y-%m-%d")
 
     student = Student(
         id=stu_id,
         name=payload.name,
         phone=payload.phone,
+        emergency_contact=payload.emergency_contact,
         line_user_id=payload.line_user_id,
         avatar_url=payload.avatar_url,
         notes=payload.notes,
@@ -86,6 +93,7 @@ def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
         id=student.id,
         name=student.name,
         phone=student.phone,
+        emergency_contact=student.emergency_contact,
         line_user_id=student.line_user_id,
         avatar_url=student.avatar_url,
         notes=student.notes,
@@ -116,6 +124,7 @@ def get_student_by_id(student_id: str, db: Session = Depends(get_db)):
         id=student.id,
         name=student.name,
         phone=student.phone,
+        emergency_contact=student.emergency_contact,
         line_user_id=student.line_user_id,
         avatar_url=student.avatar_url,
         notes=student.notes,
@@ -135,14 +144,25 @@ def update_student(student_id: str, payload: StudentUpdate, db: Session = Depend
     if not student:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
 
-    if payload.phone and payload.phone != student.phone:
-        existing_phone = db.query(Student).filter(Student.phone == payload.phone, Student.id != student_id).first()
-        if existing_phone:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"電話號碼 {payload.phone} 已被註冊（學員：{existing_phone.name}）",
-            )
-        student.phone = payload.phone
+    if "phone" in payload.model_fields_set:
+        if payload.phone:
+            if payload.phone != student.phone:
+                existing_phone = (
+                    db.query(Student)
+                    .filter(Student.phone == payload.phone, Student.id != student_id)
+                    .first()
+                )
+                if existing_phone:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"電話號碼 {payload.phone} 已被註冊（學員：{existing_phone.name}）",
+                    )
+            student.phone = payload.phone
+        else:
+            student.phone = None
+
+    if "emergency_contact" in payload.model_fields_set:
+        student.emergency_contact = payload.emergency_contact
 
     if payload.name is not None:
         student.name = payload.name
@@ -168,6 +188,7 @@ def update_student(student_id: str, payload: StudentUpdate, db: Session = Depend
         id=student.id,
         name=student.name,
         phone=student.phone,
+        emergency_contact=student.emergency_contact,
         line_user_id=student.line_user_id,
         avatar_url=student.avatar_url,
         notes=student.notes,
@@ -194,8 +215,12 @@ def delete_student(student_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/ticket-packs", response_model=TicketPackResponse, status_code=status.HTTP_201_CREATED)
-def purchase_ticket_pack(payload: TicketPackCreate, db: Session = Depends(get_db)):
-    """Purchase a 5-class or 10-class ticket pack for a student."""
+def purchase_ticket_pack(
+    payload: TicketPackCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Admin-only: purchase a 5-class or 10-class ticket pack for a student."""
     student = db.get(Student, payload.student_id)
     if not student:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
@@ -219,8 +244,13 @@ def purchase_ticket_pack(payload: TicketPackCreate, db: Session = Depends(get_db
 
 @router.patch("/ticket-packs/{pack_id}/extend", response_model=TicketPackResponse)
 @router.post("/ticket-packs/{pack_id}/extend", response_model=TicketPackResponse)
-def extend_ticket_pack(pack_id: str, payload: TicketPackExtendRequest, db: Session = Depends(get_db)):
-    """Extend pack expiration date (default +30 days) and reactivate if expired."""
+def extend_ticket_pack(
+    pack_id: str,
+    payload: TicketPackExtendRequest,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Admin-only: extend pack expiration date (default +30 days) and reactivate if expired."""
     try:
         pack = TicketService.extend_pack(db, pack_id=pack_id, extra_days=payload.extra_days)
         return TicketPackResponse.model_validate(pack)
@@ -228,3 +258,17 @@ def extend_ticket_pack(pack_id: str, payload: TicketPackExtendRequest, db: Sessi
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.patch("/ticket-packs/{pack_id}/adjust", response_model=TicketPackResponse)
+def adjust_ticket_pack(
+    pack_id: str,
+    payload: TicketPackAdjustRequest,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """Admin-only: adjust a single pack's remaining count by exactly +1 or -1.
+    404 (unknown pack) and 400 (-1 at zero) from the service propagate unchanged.
+    """
+    pack = TicketService.adjust_pack(db, pack_id=pack_id, delta=payload.delta)
+    return TicketPackResponse.model_validate(pack)

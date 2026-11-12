@@ -12,6 +12,7 @@
       <p class="page-subtitle">Triple Dream Ballet 創辦人與首席導師專屬介紹</p>
     </div>
 
+    @if (canEdit()) {
     <div class="header-actions">
       @if (!isEditing()) {
         <button
@@ -40,7 +41,28 @@
         </button>
       }
     </div>
+    }
   </header>
+
+  <!-- Teacher Selector (only when more than one profile exists) -->
+  @if (!isLoading() && hasMultipleTeachers()) {
+    <nav class="teacher-selector-bar" aria-label="師資檔案切換">
+      @for (profile of profiles(); track profile.id) {
+        <button
+          type="button"
+          class="teacher-tab-btn"
+          [class.active]="profile.id === teacher().id"
+          [attr.aria-pressed]="profile.id === teacher().id"
+          (click)="selectTeacher(profile.id)"
+        >
+          <span class="teacher-tab-name">{{ profile.name }}</span>
+          @if (profile.englishName) {
+            <span class="teacher-tab-en">{{ profile.englishName }}</span>
+          }
+        </button>
+      }
+    </nav>
+  }
 
   <!-- Success Notification Banner -->
   @if (saveSuccessMessage()) {
@@ -53,9 +75,47 @@
     </div>
   }
 
-  <!-- Interactive Edit Card (Shown when isEditing() is true) -->
-  @if (isEditing()) {
-    <section class="edit-card-section" aria-label="編輯導師檔案">
+  <!-- Save Error Banner -->
+  @if (saveErrorMessage()) {
+    <div class="alert-error-banner" role="alert">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"></circle>
+        <line x1="12" y1="8" x2="12" y2="12"></line>
+        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+      </svg>
+      <span>{{ saveErrorMessage() }}</span>
+    </div>
+  }
+
+  <!-- Interactive Edit Card -->
+  @if (canEdit() && isEditing()) {
+    <div class="edit-tab-bar" role="tablist" aria-label="編輯與預覽切換" (keydown)="onEditTabKeydown($event)">
+      <button
+        type="button"
+        role="tab"
+        id="teacher-edit-tab-edit"
+        class="edit-tab-btn"
+        [class.is-active]="editTab() === 'edit'"
+        [attr.aria-selected]="editTab() === 'edit'"
+        [attr.tabindex]="editTab() === 'edit' ? 0 : -1"
+        [attr.aria-controls]="editTab() === 'edit' ? 'teacher-edit-panel-edit' : null"
+        (click)="selectEditTab('edit')"
+      >編輯</button>
+      <button
+        type="button"
+        role="tab"
+        id="teacher-edit-tab-preview"
+        class="edit-tab-btn"
+        [class.is-active]="editTab() === 'preview'"
+        [attr.aria-selected]="editTab() === 'preview'"
+        [attr.tabindex]="editTab() === 'preview' ? 0 : -1"
+        [attr.aria-controls]="editTab() === 'preview' ? 'teacher-edit-panel-preview' : null"
+        (click)="selectEditTab('preview')"
+      >預覽</button>
+    </div>
+
+    @if (editTab() === 'edit') {
+    <section id="teacher-edit-panel-edit" class="edit-card-section" role="tabpanel" aria-labelledby="teacher-edit-tab-edit">
       <div class="edit-card-header">
         <div class="edit-card-icon-wrapper">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -65,57 +125,242 @@
         </div>
         <div>
           <h2 class="edit-card-title">編輯個人資料與介紹</h2>
-          <p class="edit-card-hint">更新導師名言、簡介內容與諮詢備註，儲存後將同步保留至系統</p>
+          <p class="edit-card-hint">更新導師資料、經歷與代表課程，儲存後將同步保留至系統</p>
         </div>
       </div>
 
       <form class="edit-form" (ngSubmit)="saveProfile()">
-        <div class="form-group">
-          <label for="draftQuote" class="form-label">
-            <span>導師座右銘 / 理念引言</span>
-            <span class="label-required">*</span>
-          </label>
-          <textarea
-            id="draftQuote"
-            name="draftQuote"
-            class="form-textarea"
-            rows="2"
-            [(ngModel)]="draftQuote"
-            placeholder="請輸入導師代表引言..."
-          ></textarea>
+        <!-- Basic Information -->
+        <div class="edit-subsection basic-info-edit">
+          <h3 class="edit-subsection-title">基本資訊</h3>
+
+          @if (canEditName()) {
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="draftName" class="form-label">
+                  <span>教師姓名</span>
+                  <span class="label-required">*</span>
+                </label>
+                <input id="draftName" name="draftName" type="text" class="form-input" [(ngModel)]="draftName" placeholder="請輸入教師姓名" />
+              </div>
+              <div class="form-group">
+                <label for="draftEnglishName" class="form-label">
+                  <span>英文姓名</span>
+                </label>
+                <input id="draftEnglishName" name="draftEnglishName" type="text" class="form-input" [(ngModel)]="draftEnglishName" placeholder="例如：Cynthia Lin" />
+              </div>
+            </div>
+          } @else {
+            <div class="name-locked-note" role="note">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+              <span class="locked-name-text">{{ teacher().name }} {{ teacher().englishName }}</span>
+              <span>姓名與英文姓名由管理員維護</span>
+            </div>
+          }
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="draftTitle" class="form-label"><span>頭銜職稱</span></label>
+              <input id="draftTitle" name="draftTitle" type="text" class="form-input" [(ngModel)]="draftTitle" placeholder="例如：藝術總監 / 首席導師" />
+            </div>
+            <div class="form-group">
+              <label for="draftAvatarInitials" class="form-label"><span>頭像縮寫</span></label>
+              <input id="draftAvatarInitials" name="draftAvatarInitials" type="text" class="form-input" maxlength="4" [(ngModel)]="draftAvatarInitials" placeholder="例如：CL" />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="draftYearsOfExperience" class="form-label"><span>專業教學年資</span></label>
+              <input id="draftYearsOfExperience" name="draftYearsOfExperience" type="number" min="0" step="1" class="form-input" [(ngModel)]="draftYearsOfExperience" />
+            </div>
+            <div class="form-group">
+              <label for="draftTotalStudentsTaught" class="form-label"><span>累計指導學員數</span></label>
+              <input id="draftTotalStudentsTaught" name="draftTotalStudentsTaught" type="number" min="0" step="1" class="form-input" [(ngModel)]="draftTotalStudentsTaught" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="draftQuote" class="form-label"><span>導師座右銘 / 理念引言</span></label>
+            <textarea id="draftQuote" name="draftQuote" class="form-textarea" rows="2" [(ngModel)]="draftQuote" placeholder="請輸入導師代表引言..."></textarea>
+          </div>
+
+          <div class="form-group">
+            <label for="draftBio" class="form-label"><span>詳細專業簡介 (Bio)</span></label>
+            <textarea id="draftBio" name="draftBio" class="form-textarea" rows="4" [(ngModel)]="draftBio" placeholder="請輸入導師教育背景、演出經歷與教學專長..."></textarea>
+          </div>
+
+          <div class="form-group">
+            <label for="draftStudioLocation" class="form-label"><span>排練室據點</span></label>
+            <input id="draftStudioLocation" name="draftStudioLocation" type="text" class="form-input" [(ngModel)]="draftStudioLocation" placeholder="例如：敦南日光舞蹈排練室" />
+          </div>
+
+          <div class="form-group">
+            <label for="draftContactNote" class="form-label"><span>課程諮詢與預約說明</span></label>
+            <input id="draftContactNote" name="draftContactNote" type="text" class="form-input" [(ngModel)]="draftContactNote" placeholder="例如：專屬一對一評估或課程諮詢，請洽課堂現場助教..." />
+          </div>
         </div>
 
-        <div class="form-group">
-          <label for="draftBio" class="form-label">
-            <span>詳細專業簡介 (Bio)</span>
-            <span class="label-required">*</span>
-          </label>
-          <textarea
-            id="draftBio"
-            name="draftBio"
-            class="form-textarea"
-            rows="4"
-            [(ngModel)]="draftBio"
-            placeholder="請輸入導師教育背景、演出經歷與教學專長..."
-          ></textarea>
+        <!-- Credentials -->
+        <div class="edit-subsection credentials-edit">
+          <h3 class="edit-subsection-title">專業證照與資格</h3>
+          @if (draftCredentials().length > 0) {
+            <div class="edit-array-list">
+              @for (item of draftCredentials(); track $index) {
+                <div class="edit-array-row">
+                  <input type="text" class="form-input" [value]="item" (input)="updateCredential($index, eventValue($event))" [attr.aria-label]="'專業證照 ' + ($index + 1)" placeholder="例如：RAD 註冊教師 (RTS)" />
+                  <button type="button" class="btn-remove-item" (click)="removeCredential($index)" [attr.aria-label]="'移除專業證照 ' + ($index + 1)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                  </button>
+                </div>
+              }
+            </div>
+          } @else {
+            <p class="empty-array-hint">尚未新增專業證照</p>
+          }
+          <button type="button" class="btn-add-item" (click)="addCredential()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            <span>新增證照</span>
+          </button>
         </div>
 
-        <div class="form-group">
-          <label for="draftContactNote" class="form-label">
-            <span>課程諮詢與預約說明</span>
-          </label>
-          <input
-            id="draftContactNote"
-            name="draftContactNote"
-            type="text"
-            class="form-input"
-            [(ngModel)]="draftContactNote"
-            placeholder="例如：專屬一對一評估或課程諮詢，請洽課堂現場助教..."
-          />
+        <!-- Specialties -->
+        <div class="edit-subsection specialties-edit">
+          <h3 class="edit-subsection-title">專攻教學領域</h3>
+          @if (draftSpecialties().length > 0) {
+            <div class="edit-array-list">
+              @for (item of draftSpecialties(); track $index) {
+                <div class="edit-array-row">
+                  <input type="text" class="form-input" [value]="item" (input)="updateSpecialty($index, eventValue($event))" [attr.aria-label]="'專攻領域 ' + ($index + 1)" placeholder="例如：成人初階芭蕾體態塑造" />
+                  <button type="button" class="btn-remove-item" (click)="removeSpecialty($index)" [attr.aria-label]="'移除專攻領域 ' + ($index + 1)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                  </button>
+                </div>
+              }
+            </div>
+          } @else {
+            <p class="empty-array-hint">尚未新增專攻領域</p>
+          }
+          <button type="button" class="btn-add-item" (click)="addSpecialty()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            <span>新增領域</span>
+          </button>
+        </div>
+
+        <!-- Philosophy Points -->
+        <div class="edit-subsection philosophy-edit">
+          <h3 class="edit-subsection-title">教學理念</h3>
+          @if (draftPhilosophyPoints().length > 0) {
+            <div class="edit-array-list">
+              @for (point of draftPhilosophyPoints(); track $index) {
+                <div class="edit-nested-card">
+                  <div class="edit-nested-header">
+                    <span class="edit-nested-index">理念 {{ $index + 1 }}</span>
+                    <button type="button" class="btn-remove-item" (click)="removePhilosophyPoint($index)" [attr.aria-label]="'移除教學理念 ' + ($index + 1)">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    </button>
+                  </div>
+                  <input type="text" class="form-input" [value]="point.title" (input)="updatePhilosophyPoint($index, 'title', eventValue($event))" [attr.aria-label]="'教學理念 ' + ($index + 1) + ' 標題'" placeholder="理念標題" />
+                  <textarea class="form-textarea" rows="2" [value]="point.description" (input)="updatePhilosophyPoint($index, 'description', eventValue($event))" [attr.aria-label]="'教學理念 ' + ($index + 1) + ' 說明'" placeholder="理念說明"></textarea>
+                </div>
+              }
+            </div>
+          } @else {
+            <p class="empty-array-hint">尚未新增教學理念</p>
+          }
+          <button type="button" class="btn-add-item" (click)="addPhilosophyPoint()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            <span>新增理念</span>
+          </button>
+        </div>
+
+        <!-- Career Timeline -->
+        <div class="edit-subsection timeline-edit">
+          <h3 class="edit-subsection-title">經歷里程碑</h3>
+          @if (draftTimeline().length > 0) {
+            <div class="edit-array-list">
+              @for (milestone of draftTimeline(); track $index) {
+                <div class="edit-nested-card">
+                  <div class="edit-nested-header">
+                    <span class="edit-nested-index">經歷 {{ $index + 1 }}</span>
+                    <button type="button" class="btn-remove-item" (click)="removeTimelineItem($index)" [attr.aria-label]="'移除經歷 ' + ($index + 1)">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    </button>
+                  </div>
+                  <div class="form-grid-2">
+                    <input type="text" class="form-input" [value]="milestone.year" (input)="updateTimelineItem($index, 'year', eventValue($event))" [attr.aria-label]="'經歷 ' + ($index + 1) + ' 年份'" placeholder="年份，例如：2022 - 迄今" />
+                    <input type="text" class="form-input" [value]="milestone.organization" (input)="updateTimelineItem($index, 'organization', eventValue($event))" [attr.aria-label]="'經歷 ' + ($index + 1) + ' 單位'" placeholder="單位 / 組織" />
+                  </div>
+                  <input type="text" class="form-input" [value]="milestone.title" (input)="updateTimelineItem($index, 'title', eventValue($event))" [attr.aria-label]="'經歷 ' + ($index + 1) + ' 職稱'" placeholder="職稱 / 角色" />
+                  <textarea class="form-textarea" rows="2" [value]="milestone.description" (input)="updateTimelineItem($index, 'description', eventValue($event))" [attr.aria-label]="'經歷 ' + ($index + 1) + ' 說明'" placeholder="經歷說明"></textarea>
+                </div>
+              }
+            </div>
+          } @else {
+            <p class="empty-array-hint">尚未新增經歷里程碑</p>
+          }
+          <button type="button" class="btn-add-item" (click)="addTimelineItem()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            <span>新增經歷</span>
+          </button>
+        </div>
+
+        <!-- Showcase Classes -->
+        <div class="edit-subsection showcase-edit">
+          <h3 class="edit-subsection-title">代表課程</h3>
+          @if (draftShowcaseClasses().length > 0) {
+            <div class="edit-array-list">
+              @for (cls of draftShowcaseClasses(); track $index; let ci = $index) {
+                <div class="edit-nested-card">
+                  <div class="edit-nested-header">
+                    <span class="edit-nested-index">課程 {{ ci + 1 }}</span>
+                    <button type="button" class="btn-remove-item" (click)="removeShowcaseClass(ci)" [attr.aria-label]="'移除代表課程 ' + (ci + 1)">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    </button>
+                  </div>
+                  <input type="text" class="form-input" [value]="cls.title" (input)="updateShowcaseClassField(ci, 'title', eventValue($event))" [attr.aria-label]="'代表課程 ' + (ci + 1) + ' 名稱'" placeholder="課程名稱" />
+                  <div class="form-grid-2">
+                    <input type="text" class="form-input" [value]="cls.level" (input)="updateShowcaseClassField(ci, 'level', eventValue($event))" [attr.aria-label]="'代表課程 ' + (ci + 1) + ' 程度'" placeholder="程度，例如：初階 / 基礎" />
+                    <input type="text" class="form-input" [value]="cls.schedule" (input)="updateShowcaseClassField(ci, 'schedule', eventValue($event))" [attr.aria-label]="'代表課程 ' + (ci + 1) + ' 時段'" placeholder="時段，例如：每週六 14:00 - 15:30" />
+                  </div>
+                  <div class="focus-points-edit">
+                    <span class="edit-field-caption">課程核心焦點</span>
+                    @if (cls.focusPoints.length > 0) {
+                      <div class="edit-array-list focus-points-edit-list">
+                        @for (point of cls.focusPoints; track $index; let pi = $index) {
+                          <div class="edit-array-row">
+                            <input type="text" class="form-input" [value]="point" (input)="updateClassFocusPoint(ci, pi, eventValue($event))" [attr.aria-label]="'代表課程 ' + (ci + 1) + ' 焦點 ' + (pi + 1)" placeholder="課程焦點" />
+                            <button type="button" class="btn-remove-item" (click)="removeClassFocusPoint(ci, pi)" [attr.aria-label]="'移除代表課程 ' + (ci + 1) + ' 焦點 ' + (pi + 1)">
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                            </button>
+                          </div>
+                        }
+                      </div>
+                    } @else {
+                      <p class="empty-array-hint">尚未新增課程焦點</p>
+                    }
+                    <button type="button" class="btn-add-item" (click)="addClassFocusPoint(ci)">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                      <span>新增焦點</span>
+                    </button>
+                  </div>
+                </div>
+              }
+            </div>
+          } @else {
+            <p class="empty-array-hint">尚未新增代表課程</p>
+          }
+          <button type="button" class="btn-add-item" (click)="addShowcaseClass()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            <span>新增課程</span>
+          </button>
         </div>
 
         <div class="form-actions">
-          <button type="submit" class="btn-save">
+          <button type="submit" class="btn-save" [disabled]="isSaving()">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
               <polyline points="17 21 17 13 7 13 7 21"></polyline>
@@ -129,246 +374,322 @@
         </div>
       </form>
     </section>
+    }
   }
 
-  <!-- Hero Profile Overview Card -->
-  <section class="hero-profile-card" aria-label="導師基本資訊">
-    <div class="hero-top-grid">
-      <!-- Avatar & Identity -->
-      <div class="avatar-col">
-        <div class="avatar-ring">
-          <span class="avatar-initials">{{ teacher().avatarInitials }}</span>
-        </div>
-      </div>
-
-      <div class="identity-col">
-        <div class="name-row">
-          <h2 class="teacher-name">{{ teacher().name }}</h2>
-          <span class="teacher-en-name">{{ teacher().englishName }}</span>
-        </div>
-        <p class="teacher-title">{{ teacher().title }}</p>
-
-        <!-- Credentials Badges -->
-        <div class="credentials-badge-list" aria-label="專業證照與資格">
-          @for (cred of teacher().credentials; track cred) {
-            <span class="badge-cred">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+  @if (isLoading()) {
+    <!-- Quiet Loading Card (until the API responds) -->
+    <section class="section-card loading-profile-card" role="status" aria-live="polite">
+      <span class="loading-dot" aria-hidden="true"></span>
+      <p class="loading-text">正在載入師資檔案...</p>
+    </section>
+  } @else if (!hasProfile()) {
+    <!-- Empty Backend State -->
+    <section class="section-card empty-profile-card">
+      <p class="empty-section-placeholder">尚無師資檔案資料</p>
+    </section>
+  } @else {
+    @if (canEdit() && isEditing()) {
+      @if (editTab() === 'preview') {
+        <div id="teacher-edit-panel-preview" class="preview-tabpanel" role="tabpanel" aria-labelledby="teacher-edit-tab-preview">
+          <div class="preview-notice">
+            <div class="preview-notice-text">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
               </svg>
-              <span>{{ cred }}</span>
-            </span>
+              <span>以下為尚未儲存的預覽，確認無誤後請儲存</span>
+            </div>
+            <div class="preview-notice-actions">
+              <button type="button" class="btn-cancel" (click)="returnToEditTab()">返回編輯</button>
+              <button type="button" class="btn-save" [disabled]="isSaving()" (click)="saveProfile()">確認儲存</button>
+            </div>
+          </div>
+          <ng-container [ngTemplateOutlet]="profileCards" />
+        </div>
+      }
+    } @else {
+      <ng-container [ngTemplateOutlet]="profileCards" />
+    }
+  }
+</main>
+
+<!-- Profile cards: rendered from profileView() (saved data, or the draft while editing) -->
+<ng-template #profileCards>
+    <!-- Hero Profile Overview Card -->
+    <section class="hero-profile-card" aria-label="導師基本資訊">
+      <div class="hero-top-grid">
+        <div class="avatar-col">
+          <div class="avatar-ring">
+            <span class="avatar-initials">{{ profileView().avatarInitials }}</span>
+          </div>
+        </div>
+
+        <div class="identity-col">
+          <div class="name-row">
+            <h2 class="teacher-name">{{ profileView().name }}</h2>
+            @if (profileView().englishName) {
+              <span class="teacher-en-name">{{ profileView().englishName }}</span>
+            }
+          </div>
+          @if (profileView().title) {
+            <p class="teacher-title">{{ profileView().title }}</p>
+          }
+
+          @if (profileView().credentials.length > 0) {
+            <div class="credentials-badge-list" aria-label="專業證照與資格">
+              @for (cred of profileView().credentials; track $index) {
+                <span class="badge-cred">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                  </svg>
+                  <span>{{ cred }}</span>
+                </span>
+              }
+            </div>
           }
         </div>
       </div>
-    </div>
 
-    <!-- Quote Block -->
-    <blockquote class="quote-container">
-      <div class="quote-icon-box">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M14.017 21v-7.391c0-5.704 3.731-9.57 8.983-10.609l.995 2.151c-2.432.917-3.995 3.638-3.995 5.849h4v10h-9.983zm-14.017 0v-7.391c0-5.704 3.748-9.57 9-10.609l.996 2.151c-2.433.917-3.996 3.638-3.996 5.849h3.983v10h-9.983z"></path>
-        </svg>
-      </div>
-      <p class="quote-text">{{ teacher().quote }}</p>
-    </blockquote>
-
-    <!-- Key Stats Row -->
-    <div class="stats-row">
-      <div class="stat-item">
-        <div class="stat-number">{{ teacher().yearsOfExperience }}+</div>
-        <div class="stat-label">年專業演出與教學歷練</div>
-      </div>
-      <div class="stat-divider" aria-hidden="true"></div>
-      <div class="stat-item">
-        <div class="stat-number">{{ teacher().totalStudentsTaught }}+</div>
-        <div class="stat-label">位成人芭蕾學員深耕引導</div>
-      </div>
-      <div class="stat-divider" aria-hidden="true"></div>
-      <div class="stat-item">
-        <div class="stat-number">6-10</div>
-        <div class="stat-label">人每班精緻專屬小班制</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Detailed Bio & Specialties Section -->
-  <section class="section-card bio-specialties-card" aria-label="專業經歷與核心專長">
-    <div class="section-header">
-      <div class="section-icon-pill">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-          <circle cx="12" cy="7" r="4"></circle>
-        </svg>
-      </div>
-      <h2 class="section-title">關於導師 (About Instructor)</h2>
-    </div>
-
-    <p class="bio-narrative">{{ teacher().bio }}</p>
-
-    <div class="specialties-block">
-      <h3 class="specialties-title">專攻教學領域</h3>
-      <div class="specialties-tags">
-        @for (spec of teacher().specialties; track spec) {
-          <span class="specialty-pill">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="20 6 9 17 4 12"></polyline>
+      @if (profileView().quote) {
+        <blockquote class="quote-container">
+          <div class="quote-icon-box">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M14.017 21v-7.391c0-5.704 3.731-9.57 8.983-10.609l.995 2.151c-2.432.917-3.995 3.638-3.995 5.849h4v10h-9.983zm-14.017 0v-7.391c0-5.704 3.748-9.57 9-10.609l.996 2.151c-2.433.917-3.996 3.638-3.996 5.849h3.983v10h-9.983z"></path>
             </svg>
-            <span>{{ spec }}</span>
-          </span>
-        }
-      </div>
-    </div>
-  </section>
-
-  <!-- Teaching Philosophy Section -->
-  <section class="section-card philosophy-card" aria-label="教學三大理念">
-    <div class="section-header">
-      <div class="section-icon-pill">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="10"></circle>
-          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
-        </svg>
-      </div>
-      <div>
-        <h2 class="section-title">教學三大理念 (Teaching Philosophy)</h2>
-        <p class="section-subtitle">專為成人學員打造的科學化與藝術化平衡途徑</p>
-      </div>
-    </div>
-
-    <div class="philosophy-grid">
-      @for (point of teacher().philosophyPoints; track point.title; let idx = $index) {
-        <article class="philosophy-item-card">
-          <div class="philosophy-index-badge">0{{ idx + 1 }}</div>
-          <h3 class="philosophy-item-title">{{ point.title }}</h3>
-          <p class="philosophy-item-desc">{{ point.description }}</p>
-        </article>
-      }
-    </div>
-  </section>
-
-  <!-- Career Milestones Timeline -->
-  <section class="section-card timeline-card" aria-label="經歷與歷程里程碑">
-    <div class="section-header">
-      <div class="section-icon-pill">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="10"></circle>
-          <polyline points="12 6 12 12 16 14"></polyline>
-        </svg>
-      </div>
-      <div>
-        <h2 class="section-title">經歷與歷程里程碑 (Career Timeline)</h2>
-        <p class="section-subtitle">從歐洲國際舞台至台北成人芭蕾推廣的藝術軌跡</p>
-      </div>
-    </div>
-
-    <div class="timeline-container">
-      @for (milestone of teacher().timeline; track milestone.year) {
-        <div class="timeline-entry">
-          <div class="timeline-marker-col">
-            <div class="timeline-dot"></div>
-            <div class="timeline-vertical-line"></div>
           </div>
-          <div class="timeline-content-card">
-            <div class="timeline-header-line">
-              <span class="timeline-year-badge">{{ milestone.year }}</span>
-              <span class="timeline-org">{{ milestone.organization }}</span>
+          <p class="quote-text">{{ profileView().quote }}</p>
+        </blockquote>
+      }
+
+      <div class="stats-row">
+        <div class="stat-item">
+          <div class="stat-number">{{ profileView().yearsOfExperience }}+</div>
+          <div class="stat-label">年專業演出與教學歷練</div>
+        </div>
+        <div class="stat-divider" aria-hidden="true"></div>
+        <div class="stat-item">
+          <div class="stat-number">{{ profileView().totalStudentsTaught }}+</div>
+          <div class="stat-label">位成人芭蕾學員深耕引導</div>
+        </div>
+        <div class="stat-divider" aria-hidden="true"></div>
+        <div class="stat-item">
+          <div class="stat-number">6-10</div>
+          <div class="stat-label">人每班精緻專屬小班制</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Detailed Bio & Specialties Section -->
+    <section class="section-card bio-specialties-card" aria-label="專業經歷與核心專長">
+      <div class="section-header">
+        <div class="section-icon-pill">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+        </div>
+        <h2 class="section-title">關於導師 (About Instructor)</h2>
+      </div>
+
+      @if (profileView().bio) {
+        <p class="bio-narrative">{{ profileView().bio }}</p>
+      }
+
+      @if (profileView().specialties.length > 0) {
+        <div class="specialties-block">
+          <h3 class="specialties-title">專攻教學領域</h3>
+          <div class="specialties-tags">
+            @for (spec of profileView().specialties; track $index) {
+              <span class="specialty-pill">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+                <span>{{ spec }}</span>
+              </span>
+            }
+          </div>
+        </div>
+      }
+
+      @if (!profileView().bio && profileView().specialties.length === 0) {
+        <p class="empty-section-placeholder">尚無導師介紹資料</p>
+      }
+    </section>
+
+    <!-- Teaching Philosophy Section -->
+    <section class="section-card philosophy-card" aria-label="教學三大理念">
+      <div class="section-header">
+        <div class="section-icon-pill">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
+          </svg>
+        </div>
+        <div>
+          <h2 class="section-title">教學三大理念 (Teaching Philosophy)</h2>
+          <p class="section-subtitle">專為成人學員打造的科學化與藝術化平衡途徑</p>
+        </div>
+      </div>
+
+      @if (profileView().philosophyPoints.length > 0) {
+        <div class="philosophy-grid">
+          @for (point of profileView().philosophyPoints; track $index; let idx = $index) {
+            <article class="philosophy-item-card">
+              <div class="philosophy-index-badge">0{{ idx + 1 }}</div>
+              <h3 class="philosophy-item-title">{{ point.title }}</h3>
+              <p class="philosophy-item-desc">{{ point.description }}</p>
+            </article>
+          }
+        </div>
+      } @else {
+        <p class="empty-section-placeholder">尚無教學理念資料</p>
+      }
+    </section>
+
+    <!-- Career Milestones Timeline -->
+    <section class="section-card timeline-card" aria-label="經歷與歷程里程碑">
+      <div class="section-header">
+        <div class="section-icon-pill">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+        </div>
+        <div>
+          <h2 class="section-title">經歷與歷程里程碑 (Career Timeline)</h2>
+          <p class="section-subtitle">從歐洲國際舞台至台北成人芭蕾推廣的藝術軌跡</p>
+        </div>
+      </div>
+
+      @if (profileView().timeline.length > 0) {
+        <div class="timeline-container">
+          @for (milestone of profileView().timeline; track $index) {
+            <div class="timeline-entry">
+              <div class="timeline-marker-col">
+                <div class="timeline-dot"></div>
+                <div class="timeline-vertical-line"></div>
+              </div>
+              <div class="timeline-content-card">
+                <div class="timeline-header-line">
+                  <span class="timeline-year-badge">{{ milestone.year }}</span>
+                  <span class="timeline-org">{{ milestone.organization }}</span>
+                </div>
+                <h3 class="timeline-role-title">{{ milestone.title }}</h3>
+                <p class="timeline-desc">{{ milestone.description }}</p>
+              </div>
             </div>
-            <h3 class="timeline-role-title">{{ milestone.title }}</h3>
-            <p class="timeline-desc">{{ milestone.description }}</p>
-          </div>
+          }
         </div>
+      } @else {
+        <p class="empty-section-placeholder">尚無經歷里程碑資料</p>
       }
-    </div>
-  </section>
+    </section>
 
-  <!-- Featured Classes Showcase -->
-  <section class="section-card showcase-classes-card" aria-label="代表性主授課程">
-    <div class="section-header">
-      <div class="section-icon-pill">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-          <line x1="16" y1="2" x2="16" y2="6"></line>
-          <line x1="8" y1="2" x2="8" y2="6"></line>
-          <line x1="3" y1="10" x2="21" y2="10"></line>
-        </svg>
+    <!-- Featured Classes Showcase -->
+    <section class="section-card showcase-classes-card" aria-label="代表性主授課程">
+      <div class="section-header">
+        <div class="section-icon-pill">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+            <line x1="16" y1="2" x2="16" y2="6"></line>
+            <line x1="8" y1="2" x2="8" y2="6"></line>
+            <line x1="3" y1="10" x2="21" y2="10"></line>
+          </svg>
+        </div>
+        <div>
+          <h2 class="section-title">代表性主授課程 (Featured Classes)</h2>
+          <p class="section-subtitle">小班編制，循序漸進的成人專屬進修規劃</p>
+        </div>
       </div>
-      <div>
-        <h2 class="section-title">代表性主授課程 (Featured Classes)</h2>
-        <p class="section-subtitle">小班編制，循序漸進的成人專屬進修規劃</p>
-      </div>
-    </div>
 
-    <div class="classes-grid">
-      @for (cls of teacher().showcaseClasses; track cls.id) {
-        <article class="class-item-card">
-          <div class="class-card-top">
-            <span class="class-level-badge">{{ cls.level }}</span>
-            <span class="class-schedule">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10"></circle>
-                <polyline points="12 6 12 12 16 14"></polyline>
-              </svg>
-              <span>{{ cls.schedule }}</span>
-            </span>
-          </div>
-
-          <h3 class="class-title">{{ cls.title }}</h3>
-
-          <div class="class-focus-section">
-            <h4 class="focus-title">課程核心焦點</h4>
-            <ul class="focus-list">
-              @for (point of cls.focusPoints; track point) {
-                <li class="focus-item">
+      @if (profileView().showcaseClasses.length > 0) {
+        <div class="classes-grid">
+          @for (cls of profileView().showcaseClasses; track $index) {
+            <article class="class-item-card">
+              <div class="class-card-top">
+                <span class="class-level-badge">{{ cls.level }}</span>
+                <span class="class-schedule">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="20 6 9 17 4 12"></polyline>
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
                   </svg>
-                  <span>{{ point }}</span>
-                </li>
+                  <span>{{ cls.schedule }}</span>
+                </span>
+              </div>
+
+              <h3 class="class-title">{{ cls.title }}</h3>
+
+              @if (cls.focusPoints.length > 0) {
+                <div class="class-focus-section">
+                  <h4 class="focus-title">課程核心焦點</h4>
+                  <ul class="focus-list">
+                    @for (point of cls.focusPoints; track $index) {
+                      <li class="focus-item">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                        <span>{{ point }}</span>
+                      </li>
+                    }
+                  </ul>
+                </div>
               }
-            </ul>
-          </div>
 
-          <div class="class-card-footer">
-            <a routerLink="/admin/sessions" class="class-link-btn">
-              <span>查看期班席次</span>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-                <polyline points="12 5 19 12 12 19"></polyline>
-              </svg>
-            </a>
-          </div>
-        </article>
+              <div class="class-card-footer">
+                @if (canEdit() && isEditing()) {
+                  <span class="class-link-btn is-inert">查看期班席次</span>
+                } @else {
+                  <a routerLink="/admin/sessions" class="class-link-btn">
+                    <span>查看期班席次</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                      <polyline points="12 5 19 12 12 19"></polyline>
+                    </svg>
+                  </a>
+                }
+              </div>
+            </article>
+          }
+        </div>
+      } @else {
+        <p class="empty-section-placeholder">尚無代表課程資料</p>
       }
-    </div>
-  </section>
+    </section>
 
-  <!-- Studio Location & Contact Notes -->
-  <footer class="section-card studio-info-card" aria-label="排練室地點與預約說明">
-    <div class="studio-info-grid">
-      <div class="info-block">
-        <div class="info-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
-            <circle cx="12" cy="10" r="3"></circle>
-          </svg>
-        </div>
-        <div>
-          <h3 class="info-heading">排練室據點</h3>
-          <p class="info-text">{{ teacher().studioLocation }}</p>
-        </div>
-      </div>
+    <!-- Studio Location & Contact Notes (hidden entirely when both fields are blank) -->
+    @if (profileView().studioLocation || profileView().contactNote) {
+      <footer class="section-card studio-info-card" aria-label="排練室地點與預約說明">
+        <div class="studio-info-grid">
+          @if (profileView().studioLocation) {
+            <div class="info-block">
+              <div class="info-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                  <circle cx="12" cy="10" r="3"></circle>
+                </svg>
+              </div>
+              <div>
+                <h3 class="info-heading">排練室據點</h3>
+                <p class="info-text">{{ profileView().studioLocation }}</p>
+              </div>
+            </div>
+          }
 
-      <div class="info-block">
-        <div class="info-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-          </svg>
+          @if (profileView().contactNote) {
+            <div class="info-block">
+              <div class="info-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                </svg>
+              </div>
+              <div>
+                <h3 class="info-heading">個別評估與預約諮詢</h3>
+                <p class="info-text">{{ profileView().contactNote }}</p>
+              </div>
+            </div>
+          }
         </div>
-        <div>
-          <h3 class="info-heading">個別評估與預約諮詢</h3>
-          <p class="info-text">{{ teacher().contactNote }}</p>
-        </div>
-      </div>
-    </div>
-  </footer>
-</main>
+      </footer>
+    }
+</ng-template>

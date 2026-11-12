@@ -140,6 +140,9 @@ class Text:
 class DateTime:
     pass
 
+class Boolean:
+    pass
+
 class ForeignKey:
     def __init__(self, target: str, ondelete: Optional[str] = None):
         self.target = target
@@ -194,7 +197,7 @@ class Metadata:
                 col_defs = []
                 for name, col in cols.items():
                     sqlite_type = "TEXT"
-                    if isinstance(col.col_type, Integer):
+                    if isinstance(col.col_type, (Integer, Boolean)):
                         sqlite_type = "INTEGER"
                     elif isinstance(col.col_type, (String, Text, DateTime)):
                         sqlite_type = "TEXT"
@@ -233,7 +236,7 @@ class Metadata:
                 for name, col in cols.items():
                     if name not in existing_cols:
                         sqlite_type = "TEXT"
-                        if isinstance(col.col_type, Integer):
+                        if isinstance(col.col_type, (Integer, Boolean)):
                             sqlite_type = "INTEGER"
                         default_clause = ""
                         if col.default is not None and not callable(col.default):
@@ -652,6 +655,48 @@ def backfill_course_enrollments(engine: Engine) -> int:
         return inserted_rows
 
 
+def backfill_teacher_profiles(engine: Engine) -> int:
+    """Idempotently assigns the default teacher profile (teacher-1) to one teacher user (D7).
+    Target: usr-teacher if it exists with role 'teacher'; otherwise the only teacher user when
+    exactly one exists. Inserts nothing when there is no single target, when the target already
+    owns a profile, or when id 'teacher-1' is already taken. Returns the number of rows inserted.
+    If usr-teacher exists but its role is not 'teacher', it is ignored and the sole-teacher rule applies.
+    """
+    from models.teacher_profile import (
+        DEFAULT_TEACHER_PROFILE_ID,
+        DEFAULT_TEACHER_USER_ID,
+        build_default_teacher_profile,
+    )
+
+    with engine._lock:
+        conn = engine.get_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM users WHERE role = 'teacher' ORDER BY id;")
+        teacher_ids = [row["id"] for row in cur.fetchall()]
+        if DEFAULT_TEACHER_USER_ID in teacher_ids:
+            target_user_id = DEFAULT_TEACHER_USER_ID
+        elif len(teacher_ids) == 1:
+            target_user_id = teacher_ids[0]
+        else:
+            return 0
+
+        cur.execute(
+            "SELECT 1 FROM teacher_profiles WHERE user_id = ? OR id = ? LIMIT 1;",
+            (target_user_id, DEFAULT_TEACHER_PROFILE_ID),
+        )
+        if cur.fetchone():
+            return 0
+
+        session = Session(engine)
+        session.add(build_default_teacher_profile(user_id=target_user_id))
+        try:
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        return 1
+
+
 def reconcile_student_ticket_packs(engine: Engine) -> Dict[str, Any]:
     """Idempotently reconciles remaining ticket pack counts against historical attendance records.
     Ensures PROD zero-data-loss, safe status recalculation, and accurate balance.
@@ -752,12 +797,14 @@ def reconcile_student_ticket_packs(engine: Engine) -> Dict[str, Any]:
 
 def init_db(seed: bool = True, force_seed: bool = False) -> None:
     """Initialize database tables and optionally seed mock data."""
+    from models.user import User
     from models.student import Student, TicketPack
     from models.session import ClassSession
     from models.attendance import AttendanceRecord
     from models.course import Course
     from models.course_enrollment import CourseEnrollment
     from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse
+    from models.teacher_profile import TeacherProfileModel
     from seed import seed_mock_data
 
     Base.metadata.create_all(bind=engine)
@@ -770,6 +817,11 @@ def init_db(seed: bool = True, force_seed: bool = False) -> None:
         reconcile_student_ticket_packs(engine)
     except Exception as e:
         print(f"Warning: reconcile_student_ticket_packs skipped or failed: {e}")
+
+    try:
+        backfill_teacher_profiles(engine)
+    except Exception as e:
+        print(f"Warning: backfill_teacher_profiles skipped or failed: {e}")
 
     if is_production() and not force_seed:
         return
@@ -785,11 +837,13 @@ def reset_db() -> None:
     if is_production():
         raise RuntimeError("reset_db is strictly prohibited in production environment")
 
+    from models.user import User
     from models.student import Student, TicketPack
     from models.session import ClassSession
     from models.attendance import AttendanceRecord
     from models.course import Course
     from models.course_enrollment import CourseEnrollment
+    from models.teacher_profile import TeacherProfileModel
 
     Base.metadata.drop_all(bind=engine)
     engine.close_all()

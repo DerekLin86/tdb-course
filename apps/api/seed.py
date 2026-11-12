@@ -2,12 +2,19 @@
 Seeds initial mock dataset matching Angular BalletStateService exact records.
 """
 from database import Session
+from models.user import User
 from models.student import Student, TicketPack
 from models.session import ClassSession
 from models.attendance import AttendanceRecord
 from models.course import Course
 from models.course_enrollment import CourseEnrollment
 from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse
+from models.teacher_profile import (
+    DEFAULT_TEACHER_PROFILE_ID,
+    DEFAULT_TEACHER_USER_ID,
+    TeacherProfileModel,
+    build_default_teacher_profile,
+)
 
 
 def seed_mock_data(db: Session) -> None:
@@ -45,7 +52,7 @@ def seed_mock_data(db: Session) -> None:
 
     # 1. 10 Students (Age 40~70 realistic scenarios)
     students = [
-        Student(id='stu-1', name='陳秀琴', phone='0912-345-678', notes='芭蕾3年經驗', registered_at='2025-01-10'),
+        Student(id='stu-1', name='陳秀琴', phone='0912-345-678', line_user_id='U_demo_student', notes='芭蕾3年經驗', registered_at='2025-01-10'),
         Student(id='stu-2', name='王美玲', phone='0923-456-789', notes='膝蓋舊傷，動作適度', registered_at='2025-02-15'),
         Student(id='stu-3', name='林秋月', phone='0934-567-890', notes='退休公務員', registered_at='2025-03-01'),
         Student(id='stu-4', name='張月霞', phone='0945-678-901', notes='全勤模範生', registered_at='2025-01-20'),
@@ -124,6 +131,9 @@ def seed_mock_data(db: Session) -> None:
         CourseEnrollment(id='enr-course-1-stu-7', course_id='course-1', student_id='stu-7', enrolled_at='2026-08-01', status='active'),
         CourseEnrollment(id='enr-course-1-stu-8', course_id='course-1', student_id='stu-8', enrolled_at='2026-08-01', status='active'),
         CourseEnrollment(id='enr-course-1-stu-9', course_id='course-1', student_id='stu-9', enrolled_at='2026-08-01', status='active'),
+        CourseEnrollment(id='enr-course-2-stu-2', course_id='course-2', student_id='stu-2', enrolled_at='2026-08-15', status='active'),
+        CourseEnrollment(id='enr-course-2-stu-3', course_id='course-2', student_id='stu-3', enrolled_at='2026-08-15', status='active'),
+        CourseEnrollment(id='enr-course-2-stu-4', course_id='course-2', student_id='stu-4', enrolled_at='2026-08-15', status='active'),
     ]
     for enr in enrollments:
         db.merge(enr)
@@ -161,6 +171,7 @@ def seed_mock_data(db: Session) -> None:
     # 6. Schedule Poll for REQ-002
     poll = SchedulePoll(
         id='poll-winter-2026',
+        course_id='course-1',
         title='冬季成人優雅芭蕾新班開課時段意願調查',
         description='針對 2026 冬季欲加入芭蕾基礎班之學員，進行常態開課時段意願調查。滿 4 人即確定開班並公布課表。',
         start_date='2026-12-01',
@@ -194,5 +205,94 @@ def seed_mock_data(db: Session) -> None:
     ]
     for pr in poll_responses:
         db.merge(pr)
+
+    # 6b. Closed course-2 poll with a confirmed slot (latest result for enrolled students)
+    closed_poll = SchedulePoll(
+        id='poll-pointe-autumn-2026',
+        course_id='course-2',
+        title='成人芭蕾足尖技巧進階班開課時段意願調查',
+        description='足尖進階班秋季期班開課時段調查，已依多數學員意願確定開課時段。',
+        start_date='2026-09-01',
+        end_date='2026-09-30',
+        min_threshold=3,
+        status='closed',
+        selected_slot_id='slot-p1',
+        created_at='2026-08-15T10:00:00',
+        updated_at='2026-08-31T18:00:00',
+    )
+    db.merge(closed_poll)
+
+    closed_poll_slots = [
+        PollTimeSlot(id='slot-p1', poll_id='poll-pointe-autumn-2026', date='2026-09-17', day_of_week='週四', start_time='19:30', end_time='21:00', venue_name='敦南日光舞蹈排練室 A 廳'),
+        PollTimeSlot(id='slot-p2', poll_id='poll-pointe-autumn-2026', date='2026-09-19', day_of_week='週六', start_time='16:00', end_time='17:30', venue_name='敦南日光舞蹈排練室 A 廳'),
+    ]
+    for ps in closed_poll_slots:
+        db.merge(ps)
+
+    closed_poll_responses = [
+        PollResponse(id='resp-p01', poll_id='poll-pointe-autumn-2026', slot_id='slot-p1', student_id='stu-4', student_name='張月霞', comment='平日晚上可以', voted_at='2026-08-20T20:00:00'),
+        PollResponse(id='resp-p02', poll_id='poll-pointe-autumn-2026', slot_id='slot-p2', student_id='stu-4', student_name='張月霞', comment='平日晚上可以', voted_at='2026-08-20T20:00:00'),
+        PollResponse(id='resp-p03', poll_id='poll-pointe-autumn-2026', slot_id='slot-p1', student_id='stu-2', student_name='王美玲', comment='週四最方便', voted_at='2026-08-21T09:15:00'),
+        PollResponse(id='resp-p04', poll_id='poll-pointe-autumn-2026', slot_id='slot-p1', student_id='stu-3', student_name='林秋月', comment='兩個時段都可以', voted_at='2026-08-22T11:30:00'),
+        PollResponse(id='resp-p05', poll_id='poll-pointe-autumn-2026', slot_id='slot-p2', student_id='stu-3', student_name='林秋月', comment='兩個時段都可以', voted_at='2026-08-22T11:30:00'),
+    ]
+    for pr in closed_poll_responses:
+        db.merge(pr)
+
+    # 7. Seed Demo Accounts for Authentication & RBAC
+    demo_users = [
+        User(
+            id='usr-admin',
+            line_user_id='U_demo_admin',
+            display_name='系統管理員',
+            avatar_url='https://api.dicebear.com/7.x/bottts/svg?seed=admin',
+            role='admin',
+            is_linked=1,
+            student_id=None,
+        ),
+        User(
+            id='usr-teacher',
+            line_user_id='U_demo_teacher',
+            display_name='芭蕾授課老師',
+            avatar_url='https://api.dicebear.com/7.x/bottts/svg?seed=teacher',
+            role='teacher',
+            is_linked=1,
+            student_id=None,
+        ),
+        User(
+            id='usr-student-linked',
+            line_user_id='U_demo_student',
+            display_name='陳秀琴 (學員)',
+            avatar_url='https://api.dicebear.com/7.x/bottts/svg?seed=student1',
+            role='student',
+            is_linked=1,
+            student_id='stu-1',
+        ),
+        User(
+            id='usr-student-pending',
+            line_user_id='U_demo_pending',
+            display_name='待開通新學員',
+            avatar_url='https://api.dicebear.com/7.x/bottts/svg?seed=pending',
+            role='student',
+            is_linked=0,
+            student_id=None,
+        ),
+    ]
+    for u in demo_users:
+        db.merge(u)
+
+    # 8. Seed the default teacher profile (teacher-1) for usr-teacher.
+    # Skip it if usr-teacher already owns a different profile (unique user_id), or if
+    # teacher-1 already belongs to another teacher (e.g. assigned by the D7 backfill).
+    owned = (
+        db.query(TeacherProfileModel)
+        .filter(TeacherProfileModel.user_id == DEFAULT_TEACHER_USER_ID)
+        .first()
+    )
+    default_profile = db.get(TeacherProfileModel, DEFAULT_TEACHER_PROFILE_ID)
+    usr_teacher_free = owned is None or owned.id == DEFAULT_TEACHER_PROFILE_ID
+    default_id_free = default_profile is None or default_profile.user_id == DEFAULT_TEACHER_USER_ID
+    if usr_teacher_free and default_id_free:
+        db.merge(build_default_teacher_profile())
 
     db.commit()

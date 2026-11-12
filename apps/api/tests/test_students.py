@@ -2,9 +2,64 @@
 Tests for student CRUD, ticket pack purchase, extension, and expiry calculation.
 """
 from datetime import date, timedelta
+from typing import Dict, Optional
+import pytest
 from fastapi.testclient import TestClient
 from database import Session
 from models.student import Student, TicketPack
+from models.user import User
+from services.auth_service import AuthService
+from services.ticket_service import TicketService
+
+ROLE_DENIALS = [(None, 401), ("teacher", 403), ("student", 403)]
+
+
+@pytest.fixture
+def users(db_session: Session) -> Dict[str, User]:
+    """Seeds one account per role for RBAC checks on ticket-pack endpoints."""
+    accounts = {
+        "admin": User(id="usr-admin", display_name="系統管理員", role="admin", is_linked=1),
+        "teacher": User(id="usr-teacher", display_name="芭蕾授課老師", role="teacher", is_linked=1),
+        "student": User(id="usr-student", display_name="學員帳號", role="student", is_linked=1),
+    }
+    for user in accounts.values():
+        db_session.add(user)
+    db_session.commit()
+    return accounts
+
+
+def _auth(user: User) -> Dict[str, str]:
+    return {"Authorization": f"Bearer {AuthService.create_access_token(user)}"}
+
+
+def _role_headers(users: Dict[str, User], role: Optional[str]) -> Dict[str, str]:
+    return _auth(users[role]) if role else {}
+
+
+def _add_pack(
+    db_session: Session,
+    student_id: str,
+    pack_id: str,
+    total_count: int,
+    remaining_count: int,
+    expiry_offset_days: int,
+    status: str,
+) -> TicketPack:
+    today = date.today()
+    pack = TicketPack(
+        id=pack_id,
+        student_id=student_id,
+        type="5_class",
+        total_count=total_count,
+        remaining_count=remaining_count,
+        purchase_date=(today - timedelta(days=30)).strftime("%Y-%m-%d"),
+        expiry_date=(today + timedelta(days=expiry_offset_days)).strftime("%Y-%m-%d"),
+        status=status,
+        price_paid=2500,
+    )
+    db_session.add(pack)
+    db_session.commit()
+    return pack
 
 
 def test_create_student(client: TestClient):
@@ -44,7 +99,7 @@ def test_get_student_by_id(client: TestClient, seed_student: Student, seed_pack:
     assert data["activePack"]["id"] == seed_pack.id
 
 
-def test_purchase_ticket_pack_5_class(client: TestClient, seed_student: Student):
+def test_purchase_ticket_pack_5_class(client: TestClient, seed_student: Student, users: Dict[str, User]):
     payload = {
         "studentId": seed_student.id,
         "type": "5_class",
@@ -52,7 +107,7 @@ def test_purchase_ticket_pack_5_class(client: TestClient, seed_student: Student)
         "validityDays": 60,
         "pricePaid": 2500,
     }
-    resp = client.post("/api/v1/ticket-packs", json=payload)
+    resp = client.post("/api/v1/ticket-packs", json=payload, headers=_auth(users["admin"]))
     assert resp.status_code in [200, 201]
     data = resp.json()
     assert data["type"] == "5_class"
@@ -61,7 +116,7 @@ def test_purchase_ticket_pack_5_class(client: TestClient, seed_student: Student)
     assert data["status"] == "active"
 
 
-def test_purchase_ticket_pack_10_class(client: TestClient, seed_student: Student):
+def test_purchase_ticket_pack_10_class(client: TestClient, seed_student: Student, users: Dict[str, User]):
     payload = {
         "studentId": seed_student.id,
         "type": "10_class",
@@ -69,7 +124,7 @@ def test_purchase_ticket_pack_10_class(client: TestClient, seed_student: Student
         "validityDays": 100,
         "pricePaid": 5000,
     }
-    resp = client.post("/api/v1/ticket-packs", json=payload)
+    resp = client.post("/api/v1/ticket-packs", json=payload, headers=_auth(users["admin"]))
     assert resp.status_code in [200, 201]
     data = resp.json()
     assert data["type"] == "10_class"
@@ -78,7 +133,9 @@ def test_purchase_ticket_pack_10_class(client: TestClient, seed_student: Student
     assert data["status"] == "active"
 
 
-def test_extend_pack_expiry_reactivates_expired_pack(client: TestClient, db_session: Session, seed_student: Student):
+def test_extend_pack_expiry_reactivates_expired_pack(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+):
     """E-11: Expired pack with remaining balance reactivates when extended."""
     expired_date = (date.today() - timedelta(days=5)).strftime("%Y-%m-%d")
     pack = TicketPack(
@@ -95,7 +152,9 @@ def test_extend_pack_expiry_reactivates_expired_pack(client: TestClient, db_sess
     db_session.add(pack)
     db_session.commit()
 
-    resp = client.patch(f"/api/v1/ticket-packs/{pack.id}/extend", json={"extraDays": 30})
+    resp = client.patch(
+        f"/api/v1/ticket-packs/{pack.id}/extend", json={"extraDays": 30}, headers=_auth(users["admin"])
+    )
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "active"
@@ -159,7 +218,8 @@ def test_delete_student(client: TestClient, db_session: Session):
     assert get_resp.status_code == 404
 
 
-def test_purchase_trial_pack_and_limit(client: TestClient, seed_student: Student):
+def test_purchase_trial_pack_and_limit(client: TestClient, seed_student: Student, users: Dict[str, User]):
+    admin_headers = _auth(users["admin"])
     payload = {
         "studentId": seed_student.id,
         "type": "trial",
@@ -168,7 +228,7 @@ def test_purchase_trial_pack_and_limit(client: TestClient, seed_student: Student
         "pricePaid": 400,
     }
     # First purchase should succeed
-    resp = client.post("/api/v1/ticket-packs", json=payload)
+    resp = client.post("/api/v1/ticket-packs", json=payload, headers=admin_headers)
     assert resp.status_code in [200, 201]
     data = resp.json()
     assert data["type"] == "trial"
@@ -176,12 +236,12 @@ def test_purchase_trial_pack_and_limit(client: TestClient, seed_student: Student
     assert data["remainingCount"] == 1
 
     # Second purchase should be rejected with 400
-    resp_repeat = client.post("/api/v1/ticket-packs", json=payload)
+    resp_repeat = client.post("/api/v1/ticket-packs", json=payload, headers=admin_headers)
     assert resp_repeat.status_code == 400
     assert "每位學員終身限購 1 次體驗課，無法重複購買！" in resp_repeat.json()["detail"]
 
 
-def test_purchase_ticket_pack_with_explicit_id(client: TestClient, seed_student: Student):
+def test_purchase_ticket_pack_with_explicit_id(client: TestClient, seed_student: Student, users: Dict[str, User]):
     payload = {
         "id": "pack-custom-id-999",
         "studentId": seed_student.id,
@@ -190,7 +250,7 @@ def test_purchase_ticket_pack_with_explicit_id(client: TestClient, seed_student:
         "validityDays": 60,
         "pricePaid": 2500,
     }
-    resp = client.post("/api/v1/ticket-packs", json=payload)
+    resp = client.post("/api/v1/ticket-packs", json=payload, headers=_auth(users["admin"]))
     assert resp.status_code in [200, 201]
     data = resp.json()
     assert data["id"] == "pack-custom-id-999"
@@ -273,3 +333,276 @@ def test_student_response_multi_pack_enrichment(client: TestClient, db_session: 
     assert target is not None
     assert target["totalRemainingCount"] == 12
     assert len(target["ticketPacks"]) == 4
+
+
+def test_create_student_without_phone(client: TestClient):
+    """Student can be registered without phone (phone=None, returns 201)."""
+    payload = {
+        "name": "無電話學員A",
+        "notes": "未提供電話",
+    }
+    resp = client.post("/api/v1/students", json=payload)
+    assert resp.status_code in [200, 201]
+    data = resp.json()
+    assert data["name"] == "無電話學員A"
+    assert data["phone"] is None
+    assert "id" in data
+
+
+def test_multiple_students_without_phone_do_not_collide(client: TestClient):
+    """Multiple students registered with phone=None or empty string do not collide."""
+    payload1 = {
+        "name": "無電話學員1",
+        "phone": "",
+    }
+    resp1 = client.post("/api/v1/students", json=payload1)
+    assert resp1.status_code in [200, 201]
+    data1 = resp1.json()
+    assert data1["phone"] is None
+
+    payload2 = {
+        "name": "無電話學員2",
+        "phone": None,
+    }
+    resp2 = client.post("/api/v1/students", json=payload2)
+    assert resp2.status_code in [200, 201]
+    data2 = resp2.json()
+    assert data2["phone"] is None
+    assert data1["id"] != data2["id"]
+
+
+def test_student_emergency_contact_lifecycle(client: TestClient):
+    """Emergency contact can be set on creation, updated, and cleared."""
+    payload = {
+        "name": "緊急聯絡人測試學員",
+        "phone": "0933-999-888",
+        "emergencyContact": "0911-222-333 (女兒)",
+    }
+    resp = client.post("/api/v1/students", json=payload)
+    assert resp.status_code in [200, 201]
+    student_id = resp.json()["id"]
+    assert resp.json()["emergencyContact"] == "0911-222-333 (女兒)"
+
+    # Query by ID
+    get_resp = client.get(f"/api/v1/students/{student_id}")
+    assert get_resp.status_code == 200
+    assert get_resp.json()["emergencyContact"] == "0911-222-333 (女兒)"
+
+    # Update emergency contact
+    update_resp = client.put(
+        f"/api/v1/students/{student_id}",
+        json={"emergencyContact": "0944-555-666 (配偶)"},
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["emergencyContact"] == "0944-555-666 (配偶)"
+
+    # Clear emergency contact
+    clear_resp = client.put(
+        f"/api/v1/students/{student_id}",
+        json={"emergencyContact": ""},
+    )
+    assert clear_resp.status_code == 200
+    assert clear_resp.json()["emergencyContact"] is None
+
+
+# ============================================================================
+# Admin-only per-pack +1 / -1 adjustment (PATCH /ticket-packs/{id}/adjust)
+# ============================================================================
+
+def _adjust(client: TestClient, pack_id: str, delta, headers: Dict[str, str]):
+    return client.patch(f"/api/v1/ticket-packs/{pack_id}/adjust", json={"delta": delta}, headers=headers)
+
+
+def test_adjust_pack_plus_one_below_total(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-adj-1", 5, 3, 30, "active")
+
+    resp = _adjust(client, pack.id, 1, _auth(users["admin"]))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["remainingCount"] == 4
+    assert data["totalCount"] == 5
+    assert data["status"] == "active"
+
+    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    assert student_resp.json()["totalRemainingCount"] == 4
+
+
+def test_adjust_pack_plus_one_on_full_pack_raises_total(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-adj-full", 5, 5, 30, "active")
+
+    resp = _adjust(client, pack.id, 1, _auth(users["admin"]))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["remainingCount"] == 6
+    assert data["totalCount"] == 6
+    assert data["status"] == "active"
+
+
+def test_adjust_pack_plus_one_reactivates_unexpired_depleted_pack(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-adj-dep", 5, 0, 30, "depleted")
+
+    resp = _adjust(client, pack.id, 1, _auth(users["admin"]))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["remainingCount"] == 1
+    assert data["status"] == "active"
+
+
+def test_adjust_pack_plus_one_on_expired_depleted_pack_becomes_expired(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-adj-dep-exp", 5, 0, -5, "depleted")
+
+    resp = _adjust(client, pack.id, 1, _auth(users["admin"]))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["remainingCount"] == 1
+    assert data["status"] == "expired"
+
+
+def test_adjust_pack_minus_one_down_to_depleted(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-adj-minus", 5, 2, 30, "active")
+    admin_headers = _auth(users["admin"])
+
+    first = _adjust(client, pack.id, -1, admin_headers)
+    assert first.status_code == 200
+    assert first.json()["remainingCount"] == 1
+    assert first.json()["totalCount"] == 5
+    assert first.json()["status"] == "active"
+
+    second = _adjust(client, pack.id, -1, admin_headers)
+    assert second.status_code == 200
+    assert second.json()["remainingCount"] == 0
+    assert second.json()["status"] == "depleted"
+
+
+def test_adjust_pack_minus_one_at_zero_returns_400(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-adj-zero", 5, 0, 30, "depleted")
+
+    resp = _adjust(client, pack.id, -1, _auth(users["admin"]))
+    assert resp.status_code == 400
+
+    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    target = next(p for p in student_resp.json()["ticketPacks"] if p["id"] == pack.id)
+    assert target["remainingCount"] == 0
+    assert target["status"] == "depleted"
+
+
+@pytest.mark.parametrize("delta", [0, 2, -2, 10**20])
+def test_adjust_pack_rejects_invalid_delta_with_422(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User], delta: int
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-adj-422", 5, 3, 30, "active")
+
+    resp = _adjust(client, pack.id, delta, _auth(users["admin"]))
+    assert resp.status_code == 422
+
+
+def test_adjust_unknown_pack_returns_404(client: TestClient, users: Dict[str, User]):
+    resp = _adjust(client, "pack-does-not-exist", 1, _auth(users["admin"]))
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("role, expected_status", ROLE_DENIALS)
+def test_adjust_pack_requires_admin(
+    client: TestClient,
+    db_session: Session,
+    seed_student: Student,
+    users: Dict[str, User],
+    role: Optional[str],
+    expected_status: int,
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-adj-rbac", 5, 3, 30, "active")
+
+    resp = _adjust(client, pack.id, 1, _role_headers(users, role))
+    assert resp.status_code == expected_status
+
+    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    target = next(p for p in student_resp.json()["ticketPacks"] if p["id"] == pack.id)
+    assert target["remainingCount"] == 3
+
+
+@pytest.mark.parametrize("role, expected_status", ROLE_DENIALS)
+def test_purchase_ticket_pack_requires_admin(
+    client: TestClient,
+    seed_student: Student,
+    users: Dict[str, User],
+    role: Optional[str],
+    expected_status: int,
+):
+    payload = {
+        "studentId": seed_student.id,
+        "type": "5_class",
+        "totalCount": 5,
+        "validityDays": 60,
+        "pricePaid": 2500,
+    }
+    resp = client.post("/api/v1/ticket-packs", json=payload, headers=_role_headers(users, role))
+    assert resp.status_code == expected_status
+
+    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    assert student_resp.json()["ticketPacks"] == []
+
+
+@pytest.mark.parametrize("role, expected_status", ROLE_DENIALS)
+def test_extend_ticket_pack_requires_admin(
+    client: TestClient,
+    db_session: Session,
+    seed_student: Student,
+    users: Dict[str, User],
+    role: Optional[str],
+    expected_status: int,
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-ext-rbac", 5, 3, 10, "active")
+    original_expiry = pack.expiry_date
+
+    resp = client.patch(
+        f"/api/v1/ticket-packs/{pack.id}/extend", json={"extraDays": 30}, headers=_role_headers(users, role)
+    )
+    assert resp.status_code == expected_status
+
+    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    target = next(p for p in student_resp.json()["ticketPacks"] if p["id"] == pack.id)
+    assert target["expiryDate"] == original_expiry
+
+
+@pytest.mark.parametrize("extra_days", [3651, 10**20])
+def test_extend_ticket_pack_rejects_out_of_range_extra_days_with_422(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User], extra_days: int
+):
+    pack = _add_pack(db_session, seed_student.id, "pack-ext-422", 5, 3, 10, "active")
+
+    resp = client.patch(
+        f"/api/v1/ticket-packs/{pack.id}/extend", json={"extraDays": extra_days}, headers=_auth(users["admin"])
+    )
+    assert resp.status_code == 422
+
+
+def test_adjust_pack_service_rejects_invalid_delta_without_recompute(
+    db_session: Session, seed_student: Student
+):
+    """A direct service call with delta=0 raises ValueError and leaves the pack untouched."""
+    # Stale 'depleted' status on a pack with balance: any status recompute would flip it to 'active'.
+    pack = _add_pack(db_session, seed_student.id, "pack-adj-svc-0", 5, 3, 30, "depleted")
+    db_session.refresh(pack)
+    original_updated_at = pack.updated_at
+
+    with pytest.raises(ValueError):
+        TicketService.adjust_pack(db_session, pack.id, 0)
+
+    db_session.refresh(pack)
+    assert pack.remaining_count == 3
+    assert pack.total_count == 5
+    assert pack.status == "depleted"
+    assert pack.updated_at == original_updated_at
+

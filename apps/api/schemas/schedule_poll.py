@@ -47,11 +47,12 @@ class SchedulePollCreate(CamelModel):
     """Payload for creating a new schedule poll."""
 
     id: Optional[str] = None
+    course_id: str
     title: str
     description: Optional[str] = ""
     start_date: str
     end_date: str
-    min_threshold: int = 4
+    min_threshold: Optional[int] = 0
     slots: List[PollTimeSlotInput]
 
 
@@ -65,8 +66,12 @@ class SchedulePollVoteRequest(CamelModel):
 
 
 class SchedulePollCloseRequest(CamelModel):
-    """Payload for closing a poll with a teacher-selected decision slot."""
+    """Payload for closing a poll with zero or more teacher-confirmed slots.
 
+    `selected_slot_ids` takes precedence; the legacy `selected_slot_id` is still accepted.
+    """
+
+    selected_slot_ids: Optional[List[str]] = None
     selected_slot_id: Optional[str] = None
 
 
@@ -74,17 +79,66 @@ class SchedulePollResponse(CamelModel):
     """Comprehensive schedule poll view containing all enriched slots and voter stats."""
 
     id: str
+    course_id: Optional[str] = None
+    course_title: Optional[str] = None
     title: str
     description: str = ""
     start_date: str
     end_date: str
-    min_threshold: int
+    min_threshold: Optional[int] = 0
     status: str
+    selected_slot_ids: List[str] = Field(default_factory=list)
     selected_slot_id: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
     slots: List[PollTimeSlotResponse] = Field(default_factory=list)
     total_voters: int = 0
+
+
+class StudentPollSlotView(CamelModel):
+    """Student-facing slot view: aggregate tallies only, never voter identities."""
+
+    id: str
+    poll_id: str
+    date: str
+    day_of_week: str
+    start_time: str
+    end_time: str
+    venue_name: str
+    vote_count: int = 0
+    meets_threshold: bool = False
+
+
+class StudentSchedulePollResponse(CamelModel):
+    """Student-facing poll view with the caller's own answer and no other voters' data."""
+
+    id: str
+    course_id: Optional[str] = None
+    course_title: Optional[str] = None
+    title: str
+    description: str = ""
+    start_date: str
+    end_date: str
+    min_threshold: Optional[int] = 0
+    status: str
+    selected_slot_ids: List[str] = Field(default_factory=list)
+    selected_slot_id: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    slots: List[StudentPollSlotView] = Field(default_factory=list)
+    total_voters: int = 0
+    my_slot_ids: List[str] = Field(default_factory=list)
+    has_responded: bool = False
+    my_comment: str = ""
+
+
+class StudentCoursePollOverview(CamelModel):
+    """Per-course overview for a student: newest open poll and newest closed poll."""
+
+    course_id: str
+    course_title: str = ""
+    open_poll: Optional[StudentSchedulePollResponse] = None
+    latest_closed_poll: Optional[StudentSchedulePollResponse] = None
 
 
 class SchedulePollSummaryResponse(CamelModel):
@@ -93,7 +147,8 @@ class SchedulePollSummaryResponse(CamelModel):
     poll_id: str
     title: str
     status: str
-    min_threshold: int
+    min_threshold: Optional[int] = 0
+    selected_slot_ids: List[str] = Field(default_factory=list)
     selected_slot_id: Optional[str] = None
     total_voters: int
     recommended_slot_id: Optional[str] = None

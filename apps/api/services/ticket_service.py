@@ -173,6 +173,40 @@ class TicketService:
         return pack
 
     @staticmethod
+    def adjust_pack(db: Session, pack_id: str, delta: int) -> TicketPack:
+        """Adjusts a single pack's remaining count by +1 or -1 and recomputes its status.
+        A +1 on a full pack raises total_count with it; a -1 on an empty pack is rejected.
+        """
+        stmt = select(TicketPack).where(TicketPack.id == pack_id)
+        pack = db.scalars(stmt).first()
+        if not pack:
+            raise HTTPException(status_code=404, detail=f"查無票卡 ID: {pack_id}")
+
+        if delta == 1:
+            pack.remaining_count += 1
+            if pack.remaining_count > pack.total_count:
+                pack.total_count = pack.remaining_count
+        elif delta == -1:
+            if pack.remaining_count <= 0:
+                raise HTTPException(status_code=400, detail="票卡剩餘堂數已為 0，無法再扣減")
+            pack.remaining_count -= 1
+        else:
+            raise ValueError("delta must be 1 or -1")
+
+        today_str = date.today().strftime("%Y-%m-%d")
+        if pack.remaining_count <= 0:
+            pack.status = "depleted"
+        elif pack.expiry_date >= today_str:
+            pack.status = "active"
+        else:
+            pack.status = "expired"
+
+        pack.updated_at = datetime.now().isoformat()
+        db.commit()
+        db.refresh(pack)
+        return pack
+
+    @staticmethod
     def enrich_student_data(db: Session, student: Student) -> Dict[str, Any]:
         """Enriches student profile with active pack, daysUntilExpiry, and isNearExpiry."""
         active_pack = TicketService.get_active_pack(db, student.id)
@@ -205,6 +239,7 @@ class TicketService:
             "id": student.id,
             "name": student.name,
             "phone": student.phone,
+            "emergency_contact": getattr(student, "emergency_contact", None),
             "line_user_id": student.line_user_id,
             "avatar_url": student.avatar_url,
             "notes": student.notes,

@@ -1,0 +1,333 @@
+<main class="student-portal-page">
+  <div class="page-container">
+    <!-- 頂部頁面標題 -->
+    <header class="portal-header">
+      <div class="header-welcome">
+        <span class="section-badge">MEMBER AREA · 會員專區</span>
+        <h1 class="welcome-title">
+          您好，{{ student()?.name || currentUser()?.displayName || '芭蕾學員' }}
+        </h1>
+        <p class="welcome-sub">{{ portalSubtitle() }}</p>
+      </div>
+    </header>
+
+    @if (currentUser()) {
+      <!-- 頂部：個人帳號卡片 (Personal Account Card) -->
+      <section class="account-overview-card">
+        <div class="account-card-main">
+          <div class="user-avatar-group">
+            @if (currentUser()?.avatarUrl) {
+              <img [src]="currentUser()?.avatarUrl" [alt]="currentUser()?.displayName" class="avatar-img" />
+            } @else {
+              <div class="avatar-placeholder">
+                {{ currentUser()?.displayName?.charAt(0) || 'U' }}
+              </div>
+            }
+            <div class="user-meta">
+              <div class="name-row">
+                <h2 class="user-name">{{ currentUser()?.displayName }}</h2>
+                <div class="role-badge-row">
+                  <span
+                    class="role-badge"
+                    [class.badge-admin]="isAdmin()"
+                    [class.badge-teacher]="isTeacher()"
+                    [class.badge-student]="isStudent()"
+                  >
+                    {{ currentRole() === 'admin' ? '系統管理員' : currentRole() === 'teacher' ? '授課教師' : '學員' }}
+                  </span>
+                  @if (isStudent()) {
+                    <span class="link-badge" [class.badge-linked]="isLinked()" [class.badge-unlinked]="!isLinked()">
+                      {{ isLinked() ? '已綁定名冊' : '待審核中' }}
+                    </span>
+                  }
+                </div>
+              </div>
+              <p class="user-subtitle">
+                {{ isStudent() && isLinked() ? '正式學員身分 · 課堂專屬權限已開通' : isStudent() && !isLinked() ? 'LINE 帳號待審核綁定學員檔案' : '教室管理與教務權限' }}
+              </p>
+            </div>
+          </div>
+
+          <div class="account-actions">
+            <button
+              type="button"
+              class="btn-logout"
+              (click)="handleLogout()"
+              title="登出目前帳號"
+            >
+              登出帳號
+            </button>
+          </div>
+        </div>
+
+        @if (isAdmin() || currentUser()?.studentName) {
+          <div class="account-details-grid">
+            @if (isAdmin()) {
+              <div class="info-item">
+                <span class="info-label">系統使用者 ID</span>
+                <span class="info-val val-mono">{{ currentUser()?.id }}</span>
+              </div>
+              <div class="info-item">
+                <span class="info-label">LINE 授權識別碼</span>
+                <span class="info-val val-mono">{{ currentUser()?.lineUserId || '本地開發帳號' }}</span>
+              </div>
+            }
+            @if (currentUser()?.studentName) {
+              <div class="info-item">
+                <span class="info-label">綁定學員姓名</span>
+                <span class="info-val">{{ currentUser()?.studentName }}</span>
+              </div>
+            }
+            @if (isAdmin() && currentUser()?.studentId) {
+              <div class="info-item">
+                <span class="info-label">學員名冊編號</span>
+                <span class="info-val val-mono">{{ currentUser()?.studentId }}</span>
+              </div>
+            }
+          </div>
+        }
+
+        <!-- 教師與管理員快捷導覽 -->
+        @if (isAdmin() || isTeacher()) {
+          <div class="admin-quick-links">
+            <span class="quick-links-title">管理端常用功能捷徑</span>
+            <div class="quick-links-row">
+              <a routerLink="/admin/sessions" class="quick-link-btn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                  <line x1="16" y1="2" x2="16" y2="6"></line>
+                  <line x1="8" y1="2" x2="8" y2="6"></line>
+                  <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+                <span>課程管理</span>
+              </a>
+              <a routerLink="/admin/students" class="quick-link-btn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="9" cy="7" r="4"></circle>
+                </svg>
+                <span>學生管理</span>
+              </a>
+              @if (isAdmin()) {
+                <a routerLink="/admin/users" class="quick-link-btn">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                  </svg>
+                  <span>帳號管理</span>
+                </a>
+              }
+              <a routerLink="/kiosk" class="quick-link-btn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+                  <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+                </svg>
+                <span>簽到台</span>
+              </a>
+            </div>
+          </div>
+        }
+      </section>
+    }
+
+    <!-- 下半部：學員專區內容 (Student Portal Content) -->
+    @if (isStudent() && !isLinked()) {
+      <!-- 未審核/未綁定提示卡片 (Graceful unlinked state) -->
+      <section class="pending-notice-card">
+        <div class="notice-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+        </div>
+        <div class="notice-content">
+          <h2 class="notice-title">學員名冊檔案待審核綁定</h2>
+          <p class="notice-desc">
+            您的 LINE 帳號已成功登入，目前正等待授課老師或負責人於後台進行身分對照與綁定。
+            綁定完成後，此處將自動呈現您的票卡剩餘可用堂數、有效期限與課堂出席歷程。
+          </p>
+          <div class="notice-actions">
+            <a routerLink="/pending-approval" class="btn-check-status">
+              查看審核狀態詳情
+            </a>
+          </div>
+        </div>
+      </section>
+    } @else if (isAdmin() || isTeacher()) {
+      <!-- 教師/管理員模式提示 (Graceful teacher/admin state) -->
+      <section class="role-info-card">
+        <div class="role-info-header">
+          <h2 class="role-info-title">教務與教室管理資訊</h2>
+          <p class="role-info-desc">
+            您目前以<strong>{{ currentRole() === 'admin' ? '系統管理員' : '授課教師' }}</strong>身分登入。
+            如需檢視學員票卡或課堂出勤，請透過上方捷徑前往「課程管理」或「學生管理」後台。
+          </p>
+        </div>
+      </section>
+    } @else {
+      <!-- 已綁定學員完整功能 -->
+      <!-- 票卡餘額與期限卡片 -->
+      @if (student()) {
+        <section class="kpi-grid" aria-label="票卡剩餘堂數與出勤統計">
+          <div class="kpi-box">
+            <span class="kpi-label">剩餘可用課堂</span>
+            <div class="kpi-val">
+              <strong>{{ remainingClasses() }}</strong>
+              <span class="unit">堂</span>
+            </div>
+            <span class="kpi-note">包含有效票卡點數</span>
+          </div>
+
+          <div class="kpi-box">
+            <span class="kpi-label">有效到期日</span>
+            <div class="kpi-val val-date">
+              <strong>{{ activePack()?.expiryDate || '無效期限制' }}</strong>
+            </div>
+            <span class="kpi-note">
+              @if (student()?.isNearExpiry) {
+                <span class="text-warning warning-badge">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
+                    <line x1="12" y1="9" x2="12" y2="13"></line>
+                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                  </svg>
+                  <span>票卡即將於 14 天內到期</span>
+                </span>
+              } @else {
+                <span>票卡狀態良好</span>
+              }
+            </span>
+          </div>
+
+          <div class="kpi-box">
+            <span class="kpi-label">歷史累積出勤</span>
+            <div class="kpi-val">
+              <strong>{{ attendanceHistory().length }}</strong>
+              <span class="unit">場</span>
+            </div>
+            <span class="kpi-note">包含簽到與請假紀錄</span>
+          </div>
+        </section>
+      } @else {
+        <!-- 票卡資料尚未同步或查無對應學員（I-5） -->
+        <section class="role-info-card pack-sync-notice" role="status">
+          <p class="role-info-desc">票卡資料同步中；若持續未顯示，請聯絡授課老師</p>
+        </section>
+      }
+
+      <!-- 各課程時段調查結果：無資料時整個容器不渲染 -->
+      @if (myCoursePolls().length > 0) {
+        <section class="poll-results-card" aria-label="課程時段調查結果">
+          <div class="card-header">
+            <h2 class="card-title">課程時段調查</h2>
+            <p class="card-sub">各期班最新的時段調查進度與開課結果</p>
+          </div>
+
+          <div class="course-poll-list">
+            @for (c of myCoursePolls(); track c.courseId) {
+              <article class="course-poll-item">
+                <h3 class="course-poll-title">{{ c.courseTitle || '未命名課程' }}</h3>
+
+                @if (c.openPoll; as openPoll) {
+                  <div class="open-poll-row">
+                    <div class="open-poll-meta">
+                      <span class="poll-kind-tag">進行中</span>
+                      <span class="open-poll-name">{{ openPoll.title }}</span>
+                    </div>
+                    <span class="response-tag" [class.responded]="openPoll.hasResponded">
+                      {{ openPoll.hasResponded ? '已作答' : '未作答' }}
+                    </span>
+                    <a class="poll-link-btn" routerLink="/schedule-poll" [queryParams]="{ pollId: openPoll.id }">
+                      {{ openPoll.hasResponded ? '查看或修改' : '前往填寫' }}
+                    </a>
+                  </div>
+                }
+
+                @if (c.latestClosedPoll; as closedPoll) {
+                  <div class="closed-poll-block">
+                    <div class="closed-poll-head">
+                      <span class="poll-kind-tag closed">已截止</span>
+                      <span class="closed-poll-name">{{ closedPoll.title }}</span>
+                    </div>
+                    <ul class="result-slot-list">
+                      @for (slot of closedPoll.slots; track slot.id) {
+                        <li class="result-slot" [class.confirmed]="isConfirmedSlot(closedPoll, slot.id)">
+                          <span class="result-slot-time">{{ slot.date }}（{{ slot.dayOfWeek }}）{{ slot.startTime }} - {{ slot.endTime }}</span>
+                          <span class="result-slot-count">{{ slot.voteCount }} 人</span>
+                          @if (isConfirmedSlot(closedPoll, slot.id)) {
+                            <span class="confirmed-tag">確定開課</span>
+                          }
+                        </li>
+                      }
+                    </ul>
+                  </div>
+                }
+              </article>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- 請假須知規章 -->
+      <section class="rule-card">
+        <h2 class="rule-title">Triple-D 芭蕾教室出勤與請假須知</h2>
+        <ul class="rule-list">
+          <li><strong>提前請假 (免扣堂數)</strong>：開課前 24 小時前可自行提出請假申請，系統將不扣除課堂點數。</li>
+          <li><strong>逾期請假或缺席 (扣堂抵充)</strong>：開課前 24 小時內請假或無故缺席，將依場租與師資保障原則扣抵 1 堂課堂點數。</li>
+          <li><strong>教室 iPad 簽到</strong>：到達教室後，請至 iPad 簽到台輸入姓名並完成電子簽名，即可完成報到。</li>
+        </ul>
+      </section>
+
+      <!-- 出勤歷程清單 -->
+      <section class="history-card">
+        <div class="card-header">
+          <h2 class="card-title">近期課堂出勤與簽名歷程</h2>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table" aria-label="近期課堂出勤與簽名歷程資料表">
+            <thead>
+              <tr>
+                <th>課堂日期</th>
+                <th>課堂名稱</th>
+                <th>出勤狀態</th>
+                <th>簽名時間</th>
+              </tr>
+            </thead>
+            <tbody>
+              @if (attendanceHistory().length === 0) {
+                <tr>
+                  <td colspan="4" class="empty-cell">目前尚無課堂出勤紀錄</td>
+                </tr>
+              } @else {
+                @for (item of attendanceHistory(); track item.record.id) {
+                  <tr>
+                    <td class="col-date">{{ item.session?.date || '-' }}</td>
+                    <td class="col-title">{{ item.session?.courseId || '常態課堂' }}</td>
+                    <td class="col-status">
+                      @switch (item.record.status) {
+                        @case ('attended') {
+                          <span class="badge badge-success">已簽名出席</span>
+                        }
+                        @case ('leave_advance') {
+                          <span class="badge badge-leave">提前請假 (免扣)</span>
+                        }
+                        @case ('leave_late') {
+                          <span class="badge badge-danger">逾期請假 (扣堂)</span>
+                        }
+                        @default {
+                          <span class="badge badge-muted">{{ item.record.status }}</span>
+                        }
+                      }
+                    </td>
+                    <td class="col-time">{{ item.record.signedAt || item.record.leaveRequestedAt || '-' }}</td>
+                  </tr>
+                }
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+  </div>
+</main>

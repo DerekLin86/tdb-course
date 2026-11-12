@@ -1,0 +1,234 @@
+<main class="user-management-page">
+  <div class="page-container">
+    <header class="page-header">
+      <div class="header-title-group">
+        <span class="section-badge">ADMINISTRATION · 權限與帳號管轄</span>
+        <h1 class="page-title">LINE 帳號綁定與使用者權限管理</h1>
+        <p class="page-subtitle">審核新加入之 LINE 使用者，將其連結至既有教室學員名冊，並授予管理員或授課教師權限。</p>
+      </div>
+
+      <div class="header-stats">
+        <div class="stat-pill">
+          <span class="stat-label">註冊帳號總數</span>
+          <span class="stat-val">{{ users().length }}</span>
+        </div>
+        @if (pendingCount() > 0) {
+          <div class="stat-pill pill-warning">
+            <span class="stat-label">待審核開通</span>
+            <span class="stat-val">{{ pendingCount() }}</span>
+          </div>
+        }
+      </div>
+    </header>
+
+    <section class="content-card">
+      <div class="card-toolbar">
+        <div class="filter-tabs" role="tablist">
+          <button
+            type="button"
+            class="tab-btn"
+            [class.active]="activeFilter() === 'all'"
+            (click)="activeFilter.set('all')"
+          >
+            全部帳號 ({{ users().length }})
+          </button>
+          <button
+            type="button"
+            class="tab-btn"
+            [class.active]="activeFilter() === 'pending'"
+            (click)="activeFilter.set('pending')"
+          >
+            待審核開通 ({{ pendingCount() }})
+          </button>
+          <button
+            type="button"
+            class="tab-btn"
+            [class.active]="activeFilter() === 'linked'"
+            (click)="activeFilter.set('linked')"
+          >
+            已綁定學員
+          </button>
+        </div>
+
+        <div class="search-box">
+          <input
+            type="text"
+            class="search-input"
+            placeholder="搜尋姓名、LINE ID 或學員檔案..."
+            [ngModel]="searchKeyword()"
+            (ngModelChange)="searchKeyword.set($event)"
+          />
+        </div>
+      </div>
+
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>LINE 帳號使用者</th>
+              <th>身分角色</th>
+              <th>綁定學員檔案</th>
+              <th>建立時間</th>
+              <th>管理操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            @if (loading()) {
+              <tr>
+                <td colspan="5" class="empty-cell">資料載入中...</td>
+              </tr>
+            } @else if (filteredUsers().length === 0) {
+              <tr>
+                <td colspan="5" class="empty-cell">查無符合條件的使用者帳號</td>
+              </tr>
+            } @else {
+              @for (user of filteredUsers(); track user.id) {
+                <tr>
+                  <td class="col-user">
+                    <div class="user-meta">
+                      @if (user.avatarUrl) {
+                        <img [src]="user.avatarUrl" [alt]="user.displayName" class="user-avatar" />
+                      } @else {
+                        <div class="avatar-placeholder">{{ user.displayName.charAt(0) }}</div>
+                      }
+                      <div>
+                        <strong class="display-name">{{ user.displayName }}</strong>
+                        <span class="line-id">{{ user.lineUserId || '未提供 LINE ID' }}</span>
+                      </div>
+                    </div>
+                  </td>
+
+                  <td class="col-role">
+                    <select
+                      class="role-select"
+                      [ngModel]="user.role"
+                      (ngModelChange)="changeRole(user, $event)"
+                    >
+                      <option value="admin">管理員 (Admin)</option>
+                      <option value="teacher">教師 (Teacher)</option>
+                      <option value="student">學員 (Student)</option>
+                    </select>
+                  </td>
+
+                  <td class="col-binding">
+                    @if (user.isLinked) {
+                      <div class="binding-badge linked">
+                        <span class="badge-dot"></span>
+                        <span>{{ user.studentName || '已綁定學員' }} ({{ user.studentId }})</span>
+                      </div>
+                    } @else {
+                      <div class="binding-badge unlinked">
+                        <span class="badge-dot"></span>
+                        <span>尚未綁定學員</span>
+                      </div>
+                    }
+                  </td>
+
+                  <td class="col-date">{{ user.createdAt || '-' }}</td>
+
+                  <td class="col-actions">
+                    @if (user.isLinked) {
+                      <button
+                        type="button"
+                        class="btn-action btn-unbind"
+                        (click)="openUnbindModal(user)"
+                        title="解除學員檔案綁定"
+                      >
+                        解除綁定
+                      </button>
+                    } @else {
+                      <button
+                        type="button"
+                        class="btn-action btn-bind"
+                        (click)="openBindModal(user)"
+                        title="指定綁定學員檔案"
+                      >
+                        綁定學員
+                      </button>
+                    }
+                  </td>
+                </tr>
+              }
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- 綁定學員彈窗 -->
+  @if (showBindModal()) {
+    <div class="modal-backdrop" (click)="closeBindModal()">
+      <div class="modal-dialog" (click)="$event.stopPropagation()">
+        <header class="modal-header">
+          <h2 class="modal-title">綁定學員檔案</h2>
+          <button type="button" class="btn-close" (click)="closeBindModal()">✕</button>
+        </header>
+
+        <div class="modal-body">
+          <p class="modal-desc">
+            請為 LINE 使用者「<strong>{{ selectedUser()?.displayName }}</strong>」指定教室既有之學員檔案：
+          </p>
+
+          <div class="form-group">
+            <label for="studentSelect" class="form-label">選擇學員檔案</label>
+            <select
+              id="studentSelect"
+              class="form-select"
+              [ngModel]="selectedStudentId()"
+              (ngModelChange)="selectedStudentId.set($event)"
+            >
+              <option value="" disabled>-- 請選擇學員 --</option>
+              @for (stu of students(); track stu.id) {
+                <option [value]="stu.id">
+                  {{ stu.name }} (電話: {{ stu.phone || '無' }})
+                </option>
+              }
+            </select>
+          </div>
+        </div>
+
+        <footer class="modal-footer">
+          <button type="button" class="btn-secondary" (click)="closeBindModal()">取消</button>
+          <button
+            type="button"
+            class="btn-primary"
+            [disabled]="!selectedStudentId()"
+            (click)="confirmBind()"
+          >
+            確認綁定
+          </button>
+        </footer>
+      </div>
+    </div>
+  }
+
+  <!-- 解除綁定確認彈窗 -->
+  @if (showUnbindModal()) {
+    <div class="modal-backdrop" (click)="closeUnbindModal()">
+      <div class="modal-dialog" (click)="$event.stopPropagation()">
+        <header class="modal-header">
+          <h2 class="modal-title">解除學員檔案綁定</h2>
+          <button type="button" class="btn-close" (click)="closeUnbindModal()">✕</button>
+        </header>
+
+        <div class="modal-body">
+          <p class="modal-desc">
+            確定要解除「<strong>{{ unbindingUser()?.displayName }}</strong>」與學員檔案的綁定嗎？解除後該使用者將回到未綁定審核狀態。
+          </p>
+        </div>
+
+        <footer class="modal-footer">
+          <button type="button" class="btn-secondary" (click)="closeUnbindModal()">取消</button>
+          <button
+            type="button"
+            class="btn-danger"
+            (click)="confirmUnbind()"
+          >
+            確認解除
+          </button>
+        </footer>
+      </div>
+    </div>
+  }
+</main>

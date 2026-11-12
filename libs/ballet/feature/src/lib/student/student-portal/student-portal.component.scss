@@ -1,0 +1,738 @@
+@use 'responsive' as *;
+
+.student-portal-page {
+  width: 100%;
+  min-height: calc(100vh - var(--navbar-height-desktop, 68px));
+  min-height: calc(100dvh - var(--navbar-height-desktop, 68px));
+  padding: 1.5rem var(--container-pad-desktop, 1.5rem) 4rem;
+}
+
+.page-container {
+  max-width: var(--container-max-width, 1120px);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.portal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+
+  .section-badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--primary, #8e5b69);
+    letter-spacing: 0.08em;
+    margin-bottom: 0.35rem;
+    background: var(--primary-light, rgba(142, 91, 105, 0.08));
+    padding: 0.25rem 0.65rem;
+    border-radius: var(--radius-pill, 9999px);
+  }
+
+  .welcome-title {
+    font-size: 1.75rem;
+    font-weight: 800;
+    color: var(--text-title, #263342);
+    margin: 0 0 0.35rem;
+  }
+
+  .welcome-sub {
+    font-size: 0.92rem;
+    color: var(--text-body, #475569);
+    margin: 0;
+    max-width: 680px;
+    line-height: 1.5;
+  }
+}
+
+// 頂部個人帳號卡片
+.account-overview-card {
+  background: var(--card-bg, #ffffff);
+  border-radius: var(--card-radius, 28px);
+  box-shadow: var(--card-shadow, 0 10px 30px rgba(71, 85, 105, 0.08));
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  padding: 1.75rem 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.account-card-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border-subtle, #e5ecf3);
+  padding-bottom: 1.25rem;
+}
+
+.user-avatar-group {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+
+  .avatar-img {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 3px solid rgba(142, 91, 105, 0.2);
+  }
+
+  .avatar-placeholder {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    background: var(--primary, #8e5b69);
+    color: #ffffff;
+    font-size: 1.75rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(142, 91, 105, 0.3);
+  }
+
+  .user-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+
+    .name-row {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .user-name {
+      font-size: 1.35rem;
+      font-weight: 800;
+      color: var(--text-title, #263342);
+      margin: 0;
+    }
+
+    .user-subtitle {
+      font-size: 0.85rem;
+      color: var(--text-muted, #64748b);
+      margin: 0;
+    }
+  }
+}
+
+.role-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+
+  .role-badge {
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 0.2rem 0.6rem;
+    border-radius: 6px;
+    color: #ffffff;
+
+    &.badge-admin {
+      background: var(--primary, #8e5b69);
+    }
+
+    &.badge-teacher {
+      background: #475569;
+    }
+
+    &.badge-student {
+      background: #2563eb;
+    }
+  }
+
+  .link-badge {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.2rem 0.55rem;
+    border-radius: 6px;
+
+    &.badge-linked {
+      background: #ecfdf5;
+      color: #059669;
+      border: 1px solid #a7f3d0;
+    }
+
+    &.badge-unlinked {
+      background: #fffbeb;
+      color: #b45309;
+      border: 1px solid #fde68a;
+    }
+  }
+}
+
+.account-actions {
+  .btn-logout {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.5rem 1.25rem;
+    background: transparent;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    border-radius: var(--radius-sm, 12px);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    &:hover {
+      background: #fef2f2;
+      border-color: #f87171;
+    }
+  }
+}
+
+.account-details-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.85rem;
+
+  .info-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.65rem 0.9rem;
+    background: #f8fafc;
+    border-radius: var(--radius-xs, 8px);
+    border: 1px solid var(--border-subtle, #e5ecf3);
+
+    .info-label {
+      font-size: 0.75rem;
+      color: var(--text-muted, #64748b);
+      font-weight: 500;
+    }
+
+    .info-val {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text-title, #263342);
+
+      &.val-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.82rem;
+      }
+    }
+  }
+}
+
+.admin-quick-links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-subtle, #e5ecf3);
+
+  .quick-links-title {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--text-muted, #64748b);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .quick-links-row {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+
+    .quick-link-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      gap: 0.5rem;
+      padding: 0.55rem 1rem;
+      background: #f8fafc;
+      border: 1px solid var(--border-subtle, #e5ecf3);
+      border-radius: var(--radius-sm, 12px);
+      color: var(--text-title, #263342);
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 600;
+      transition: all 0.15s ease;
+
+      svg {
+        color: var(--primary, #8e5b69);
+      }
+
+      &:hover {
+        background: var(--primary-light, rgba(142, 91, 105, 0.08));
+        border-color: var(--primary, #8e5b69);
+        color: var(--primary, #8e5b69);
+      }
+    }
+  }
+}
+
+// 待審核提示卡片
+.pending-notice-card {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: var(--card-radius, 28px);
+  padding: 1.75rem 2rem;
+  display: flex;
+  gap: 1.25rem;
+  align-items: flex-start;
+
+  .notice-icon {
+    color: #b45309;
+    flex-shrink: 0;
+    padding-top: 0.2rem;
+  }
+
+  .notice-content {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+
+    .notice-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: #92400e;
+      margin: 0;
+    }
+
+    .notice-desc {
+      font-size: 0.92rem;
+      color: #78350f;
+      margin: 0;
+      line-height: 1.5;
+    }
+
+    .notice-actions {
+      margin-top: 0.5rem;
+
+      .btn-check-status {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0.5rem 1.25rem;
+        background: #b45309;
+        color: #ffffff;
+        border-radius: var(--radius-sm, 12px);
+        text-decoration: none;
+        font-size: 0.88rem;
+        font-weight: 600;
+        transition: background 0.15s ease;
+
+        &:hover {
+          background: #92400e;
+        }
+      }
+    }
+  }
+}
+
+// 教師/管理員身分提示卡片
+.role-info-card {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  border-radius: var(--card-radius, 28px);
+  padding: 1.5rem 2rem;
+
+  .role-info-title {
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--text-title, #263342);
+    margin: 0 0 0.4rem;
+  }
+
+  .role-info-desc {
+    font-size: 0.92rem;
+    color: var(--text-body, #475569);
+    margin: 0;
+    line-height: 1.5;
+  }
+}
+
+// KPI 統計卡片
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1.25rem;
+
+  .kpi-box {
+    background: var(--card-bg, #ffffff);
+    border-radius: var(--card-radius, 28px);
+    box-shadow: var(--card-shadow);
+    padding: 1.5rem;
+    border: 1px solid var(--border-subtle, #e5ecf3);
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .kpi-label {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--text-muted, #64748b);
+    letter-spacing: 0.02em;
+  }
+
+  .kpi-val {
+    font-size: 2.2rem;
+    font-weight: 800;
+    color: var(--text-title, #263342);
+
+    .unit {
+      font-size: 1rem;
+      font-weight: 500;
+      color: var(--text-muted, #64748b);
+      margin-left: 0.35rem;
+    }
+
+    &.val-date strong {
+      font-size: 1.45rem;
+    }
+  }
+
+  .kpi-note {
+    font-size: 0.78rem;
+    color: var(--text-body, #475569);
+
+    .text-warning {
+      color: #d97706;
+      font-weight: 600;
+    }
+
+    .warning-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+  }
+}
+
+// 規章卡片
+.rule-card {
+  background: #fdfafb;
+  border: 1px solid var(--primary-border, #d4b8c0);
+  border-radius: var(--radius-xl, 20px);
+  padding: 1.25rem 1.5rem;
+
+  .rule-title {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--primary, #8e5b69);
+    margin: 0 0 0.75rem;
+  }
+
+  .rule-list {
+    margin: 0;
+    padding-left: 1.2rem;
+    font-size: 0.88rem;
+    color: var(--text-body, #475569);
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    line-height: 1.5;
+  }
+}
+
+// 歷程紀錄卡片
+.history-card {
+  background: var(--card-bg, #ffffff);
+  border-radius: var(--card-radius, 28px);
+  box-shadow: var(--card-shadow);
+  padding: 1.5rem;
+  border: 1px solid var(--border-subtle, #e5ecf3);
+
+  .card-header {
+    margin-bottom: 1rem;
+  }
+
+  .card-title {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text-title, #263342);
+    margin: 0;
+  }
+}
+
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+
+  th {
+    text-align: left;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--text-muted, #64748b);
+    padding: 0.75rem 0.85rem;
+    border-bottom: 1px solid var(--border-subtle, #e5ecf3);
+  }
+
+  td {
+    padding: 0.85rem;
+    border-bottom: 1px solid #f1f5f9;
+    font-size: 0.88rem;
+    color: var(--text-body, #475569);
+    vertical-align: middle;
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--radius-pill, 9999px);
+    font-size: 0.78rem;
+    font-weight: 600;
+
+    &.badge-success {
+      background: #ecfdf5;
+      color: #065f46;
+    }
+
+    &.badge-leave {
+      background: #eff6ff;
+      color: #1e40af;
+    }
+
+    &.badge-danger {
+      background: #fef2f2;
+      color: #991b1b;
+    }
+
+    &.badge-muted {
+      background: #f1f5f9;
+      color: #64748b;
+    }
+  }
+
+  .empty-cell {
+    text-align: center;
+    padding: 2rem;
+    color: var(--text-muted, #64748b);
+  }
+}
+
+.poll-results-card {
+  background: var(--card-bg, #ffffff);
+  border-radius: var(--card-radius, 28px);
+  box-shadow: var(--card-shadow);
+  padding: 1.5rem;
+  border: 1px solid var(--border-subtle, #e5ecf3);
+
+  .card-header {
+    margin-bottom: 1rem;
+  }
+
+  .card-title {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text-title, #263342);
+  }
+
+  .card-sub {
+    margin: 0.35rem 0 0;
+    font-size: 0.875rem;
+    color: var(--text-muted, #64748b);
+  }
+}
+
+.course-poll-list {
+  display: grid;
+  gap: 1rem;
+}
+
+.course-poll-item {
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  border-radius: var(--radius-lg, 16px);
+  background: #fbfcfe;
+
+  .course-poll-title {
+    margin: 0 0 0.75rem;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-title, #263342);
+  }
+}
+
+.open-poll-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.open-poll-meta,
+.closed-poll-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.open-poll-name,
+.closed-poll-name {
+  font-size: 0.9rem;
+  color: var(--text-body, #475569);
+  overflow-wrap: anywhere;
+}
+
+.poll-kind-tag {
+  padding: 0.15rem 0.6rem;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--primary-light, #f7eef1);
+  color: var(--primary, #8e5b69);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+
+  &.closed {
+    background: #eef2f6;
+    color: var(--text-muted, #64748b);
+  }
+}
+
+.response-tag {
+  padding: 0.15rem 0.6rem;
+  border-radius: var(--radius-pill, 9999px);
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  color: var(--text-muted, #64748b);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+
+  &.responded {
+    border-color: var(--primary-border, #d4b8c0);
+    color: var(--primary, #8e5b69);
+  }
+}
+
+.poll-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min, 44px);
+  padding: 0 1rem;
+  border-radius: var(--btn-radius, 8px);
+  background: var(--primary, #8e5b69);
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+
+  &:hover {
+    background: var(--primary-hover, #784855);
+  }
+}
+
+.closed-poll-block .closed-poll-head {
+  margin-bottom: 0.5rem;
+}
+
+.result-slot-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.result-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  border-radius: var(--radius-md, 12px);
+  background: var(--card-bg, #ffffff);
+  font-size: 0.875rem;
+
+  .result-slot-time {
+    flex: 1 1 auto;
+    color: var(--text-body, #475569);
+  }
+
+  .result-slot-count {
+    color: var(--text-muted, #64748b);
+    font-weight: 600;
+  }
+
+  .confirmed-tag {
+    padding: 0.1rem 0.55rem;
+    border-radius: var(--radius-pill, 9999px);
+    background: var(--primary, #8e5b69);
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+
+  &.confirmed {
+    border-color: var(--primary-border, #d4b8c0);
+    background: var(--primary-light, #f7eef1);
+
+    .result-slot-time {
+      color: var(--text-title, #263342);
+      font-weight: 600;
+    }
+  }
+}
+
+@include iphone {
+  .poll-link-btn {
+    width: 100%;
+  }
+}
+
+@include iphone {
+  .student-portal-page {
+    padding: 1.25rem 1rem calc(var(--bottom-tabbar-height, 60px) + var(--safe-bottom, 0px) + 1.5rem);
+  }
+
+  .account-overview-card {
+    padding: 1.25rem 1rem;
+  }
+
+  .account-card-main {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1rem;
+
+    .account-actions {
+      width: 100%;
+
+      .btn-logout {
+        width: 100%;
+      }
+    }
+  }
+
+  .account-details-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pending-notice-card {
+    flex-direction: column;
+    padding: 1.25rem 1rem;
+  }
+
+  .kpi-grid {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+}

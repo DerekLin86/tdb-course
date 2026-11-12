@@ -35,7 +35,7 @@
 ## Interface Contracts
 
 ### Backend ↔ Frontend HTTP REST Contract
-All endpoints are rooted at `http://localhost:8000/api/v1` (or `/api`).
+All endpoints are rooted at `http://localhost:8010/api/v1` (or `/api`).
 CORS configured for `http://localhost:4200` with `allow_origins=["http://localhost:4200", "http://127.0.0.1:4200"]`, `allow_credentials=True`, `allow_methods=["*"]`, `allow_headers=["*"]`.
 
 #### 1. Students & Ticket Packs

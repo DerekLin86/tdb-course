@@ -1,6 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { SessionManagementComponent } from './session-management.component';
-import { BalletStateService } from '@libs/ballet/data-access';
+import { BalletStateService, User } from '@libs/ballet/data-access';
+
+const ADMIN_USER: User = { id: 'usr-admin', displayName: '管理員', role: 'admin', isLinked: true };
+const TEACHER_USER: User = { id: 'usr-teacher', displayName: '授課老師', role: 'teacher', isLinked: true };
 
 describe('SessionManagementComponent (期班課堂管理與學員名冊加入單元測試)', () => {
   let component: SessionManagementComponent;
@@ -187,6 +190,7 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
     it('資料有效時，應呼叫 state.addStudent 與 state.enrollStudentInCourse 並關閉彈窗', () => {
       const addSpy = spyOn(stateService, 'addStudent').and.callThrough();
       const enrollCourseSpy = spyOn(stateService, 'enrollStudentInCourse').and.callThrough();
+      component.authService.currentUser.set(ADMIN_USER);
 
       component.openEnrollModal();
       component.newQuickStudentName.set('芭蕾新手');
@@ -206,6 +210,56 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
       expect(createdStudent).toBeTruthy();
       expect(enrollCourseSpy).toHaveBeenCalledWith('course-1', createdStudent!.id);
       expect(component.showEnrollModal()).toBeFalse();
+    });
+  });
+
+  describe('5-1. 初始票卡方案僅限管理員 (Initial Pack Admin-only)', () => {
+    const packLabel = (): Element | undefined =>
+      Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.modal-body .form-group label'))
+        .find(l => l.textContent?.includes('初始票卡方案'));
+
+    it('admin 切換至建立新學員時應渲染初始票卡方案 .form-group，預設 10_class', () => {
+      component.authService.currentUser.set(ADMIN_USER);
+      component.openEnrollModal();
+      component.enrollMode.set('new');
+      fixture.detectChanges();
+
+      expect(packLabel()).toBeTruthy();
+      expect((fixture.nativeElement as HTMLElement).querySelectorAll('.modal-body .form-group').length).toBe(4);
+      expect(component.newQuickStudentPackType()).toBe('10_class');
+    });
+
+    it('teacher 切換至建立新學員時不渲染初始票卡方案 .form-group，其餘欄位保留', () => {
+      component.authService.currentUser.set(TEACHER_USER);
+      component.openEnrollModal();
+      component.enrollMode.set('new');
+      fixture.detectChanges();
+
+      const host = fixture.nativeElement as HTMLElement;
+      expect(packLabel()).toBeUndefined();
+      expect(host.querySelector('.modal-body select')).toBeNull();
+      expect(host.querySelectorAll('.modal-body .form-group').length).toBe(3);
+      expect(component.newQuickStudentPackType()).toBe('none');
+    });
+
+    it('teacher 即使 newQuickStudentPackType 被設為 10_class，送出時仍帶 initialPackType: none 且不建立票卡', () => {
+      component.authService.currentUser.set(TEACHER_USER);
+      const addSpy = spyOn(stateService, 'addStudent').and.callThrough();
+
+      component.openEnrollModal();
+      component.newQuickStudentName.set('老師新增學員');
+      component.newQuickStudentPhone.set('0955000111');
+      component.newQuickStudentPackType.set('10_class');
+      component.submitQuickCreateAndEnroll();
+
+      expect(addSpy).toHaveBeenCalledWith(jasmine.objectContaining({
+        name: '老師新增學員',
+        phone: '0955000111',
+        initialPackType: 'none'
+      }));
+      const created = stateService.students().find(s => s.phone === '0955000111')!;
+      expect(created).toBeTruthy();
+      expect(stateService.ticketPacks().some(p => p.studentId === created.id)).toBeFalse();
     });
   });
 

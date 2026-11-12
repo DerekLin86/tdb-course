@@ -4,6 +4,9 @@
   "scripts": {
     "ng": "nx",
     "start": "nx serve triple-d-ballet-class",
+    "start:api": "nx serve api",
+    "start:all": "nx run-many -t serve",
+    "dev": "nx run-many -t serve",
     "build": "NX_ISOLATE_PLUGINS=false nx build triple-d-ballet-class",
     "watch": "NX_ISOLATE_PLUGINS=false nx build triple-d-ballet-class --watch --configuration development",
     "test": "NX_ISOLATE_PLUGINS=false nx run-many -t test",

@@ -1,9 +1,15 @@
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
-import { BalletStateService } from './ballet-state.service';
+import { of, throwError, EMPTY, Subject } from 'rxjs';
+import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
+import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
+import { BalletStateService, SCHEDULE_POLL_CLOSED_MESSAGE } from './ballet-state.service';
 import { BalletApiService } from './ballet-api.service';
+import { AuthService } from './auth.service';
+import { SchedulePoll, StudentSchedulePoll, StudentCoursePollOverview, PollStatus } from '../types/schedule-poll.type';
+import { User } from '../types/user.type';
 import { StudentWithActivePack, TicketPack } from '../types/student.type';
 import { ClassSession, AttendanceRecord, StudentBatchImportItem } from '../types/attendance.type';
+import { TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
 
 describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機無網路相容性)', () => {
   let service: BalletStateService;
@@ -338,6 +344,36 @@ describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機�
     expect(service.ticketPacks().some(p => p.studentId === newStu.id)).toBeFalse();
   });
 
+  it('addStudent() 與 updateStudent() 應支援選填電話 (phone?: string) 與緊急聯絡人 (emergencyContact?: string)', () => {
+    // 1. 新增未填電話但有緊急聯絡人的學員
+    const stuWithoutPhone = service.addStudent({
+      name: '林無手機',
+      emergencyContact: '林媽媽 0911-000-111',
+      notes: '由家長代為聯絡'
+    });
+    expect(stuWithoutPhone.name).toBe('林無手機');
+    expect(stuWithoutPhone.phone).toBeUndefined();
+    expect(stuWithoutPhone.emergencyContact).toBe('林媽媽 0911-000-111');
+
+    // 2. 更新學員新增電話與修改緊急聯絡人
+    service.updateStudent(stuWithoutPhone.id, {
+      name: '林有手機',
+      phone: '0977-666-555',
+      emergencyContact: '林爸爸 0922-333-444'
+    });
+
+    const updated = service.students().find(s => s.id === stuWithoutPhone.id);
+    expect(updated?.name).toBe('林有手機');
+    expect(updated?.phone).toBe('0977-666-555');
+    expect(updated?.emergencyContact).toBe('林爸爸 0922-333-444');
+
+    // 3. updateStudentNotes 不應清空緊急聯絡人
+    service.updateStudentNotes(stuWithoutPhone.id, '最新備註');
+    const afterNotes = service.students().find(s => s.id === stuWithoutPhone.id);
+    expect(afterNotes?.notes).toBe('最新備註');
+    expect(afterNotes?.emergencyContact).toBe('林爸爸 0922-333-444');
+  });
+
   it('老師可建立全新學員並直接加入課堂名冊', () => {
     const session = service.createSession({
       title: '成人美姿週六班',
@@ -363,6 +399,19 @@ describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機�
     expect(attendance.length).toBe(1);
     expect(attendance[0].student.name).toBe('林雅婷');
     expect(attendance[0].activePack?.remainingCount).toBe(10);
+  });
+
+  it('adjustTicketPackCount() 無 API 時應僅本地更新且不標記同步中', () => {
+    service.ticketPacks.set([
+      { id: 'pack-local-adj', studentId: 'stu-1', type: '10_class', totalCount: 10, remainingCount: 3, purchaseDate: '2099-01-01', expiryDate: '2099-12-31', status: 'active' }
+    ]);
+
+    const res = service.adjustTicketPackCount('pack-local-adj', 1);
+
+    expect(res.success).toBeTrue();
+    expect(service.ticketPacks()[0].remainingCount).toBe(4);
+    expect(service.pendingPackAdjustIds().size).toBe(0);
+    expect(service.adjustTicketPackCount('pack-local-adj', 1).success).toBeTrue();
   });
 
   describe('【體驗課方案管理 (Trial Ticket Pack)】', () => {
@@ -590,6 +639,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
       'updateAttendanceStatus',
       'purchaseTicketPack',
       'extendTicketPack',
+      'adjustTicketPack',
       'cancelSessionDueToThreshold',
       'createSession',
       'createSessionsBatch',
@@ -653,6 +703,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
     mockApi.updateAttendanceStatus.and.returnValue(of(mockAttendance[0]));
     mockApi.purchaseTicketPack.and.returnValue(of(mockStudents[0].activePack!));
     mockApi.extendTicketPack.and.returnValue(of(mockStudents[0].activePack!));
+    mockApi.adjustTicketPack.and.returnValue(EMPTY);
     mockApi.cancelSessionDueToThreshold.and.returnValue(of({
       message: '課堂已取消',
       refundedCount: 1
@@ -1063,6 +1114,245 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
 
     service.refreshFromBackend();
     expect(service.ticketPacks()).toEqual([]);
+  });
+
+  describe('adjustTicketPackCount() 管理員單張票卡逐堂微調', () => {
+    const basePacks = (): TicketPack[] => [
+      { id: 'pack-adj-1', studentId: 'stu-adj', type: '10_class', totalCount: 10, remainingCount: 3, purchaseDate: '2099-01-01', expiryDate: '2099-12-31', status: 'active' },
+      { id: 'pack-adj-full', studentId: 'stu-adj', type: '5_class', totalCount: 5, remainingCount: 5, purchaseDate: '2099-01-02', expiryDate: '2099-12-31', status: 'active' },
+      { id: 'pack-adj-one', studentId: 'stu-adj', type: '5_class', totalCount: 5, remainingCount: 1, purchaseDate: '2099-01-03', expiryDate: '2099-12-31', status: 'active' },
+      { id: 'pack-adj-zero', studentId: 'stu-adj', type: '5_class', totalCount: 5, remainingCount: 0, purchaseDate: '2099-01-04', expiryDate: '2099-12-31', status: 'depleted' },
+      { id: 'pack-adj-zero-expired', studentId: 'stu-adj', type: '5_class', totalCount: 5, remainingCount: 0, purchaseDate: '2000-01-01', expiryDate: '2000-12-31', status: 'depleted' }
+    ];
+    const findPack = (id: string): TicketPack => service.ticketPacks().find(p => p.id === id)!;
+
+    beforeEach(() => {
+      mockApi.adjustTicketPack.and.returnValue(EMPTY);
+      service.ticketPacks.set(basePacks());
+      service.lastSyncError.set(null);
+      service.packAdjustError.set(null);
+      service.pendingPackAdjustIds.set(new Set());
+    });
+
+    it('+1 應遞增 remainingCount 與學員 totalRemainingCount，並呼叫 API adjustTicketPack', () => {
+      const before = service.getTotalRemainingCount('stu-adj');
+
+      const res = service.adjustTicketPackCount('pack-adj-1', 1);
+
+      expect(res.success).toBeTrue();
+      expect(findPack('pack-adj-1').remainingCount).toBe(4);
+      expect(findPack('pack-adj-1').totalCount).toBe(10);
+      expect(findPack('pack-adj-1').status).toBe('active');
+      expect(service.getTotalRemainingCount('stu-adj')).toBe(before + 1);
+      expect(mockApi.adjustTicketPack).toHaveBeenCalledWith('pack-adj-1', 1);
+    });
+
+    it('滿堂票卡 +1 應同步遞增 totalCount', () => {
+      service.adjustTicketPackCount('pack-adj-full', 1);
+
+      expect(findPack('pack-adj-full').remainingCount).toBe(6);
+      expect(findPack('pack-adj-full').totalCount).toBe(6);
+    });
+
+    it('-1 扣至 0 堂時 status 應轉為 depleted', () => {
+      const res = service.adjustTicketPackCount('pack-adj-one', -1);
+
+      expect(res.success).toBeTrue();
+      expect(findPack('pack-adj-one').remainingCount).toBe(0);
+      expect(findPack('pack-adj-one').totalCount).toBe(5);
+      expect(findPack('pack-adj-one').status).toBe('depleted');
+      expect(mockApi.adjustTicketPack).toHaveBeenCalledWith('pack-adj-one', -1);
+    });
+
+    it('remainingCount 為 0 時 -1 應回傳 success=false 且不發送 API', () => {
+      const res = service.adjustTicketPackCount('pack-adj-zero', -1);
+
+      expect(res.success).toBeFalse();
+      expect(findPack('pack-adj-zero').remainingCount).toBe(0);
+      expect(mockApi.adjustTicketPack).not.toHaveBeenCalled();
+    });
+
+    it('已耗盡票卡 +1：未過期轉為 active，已過期轉為 expired', () => {
+      service.adjustTicketPackCount('pack-adj-zero', 1);
+      service.adjustTicketPackCount('pack-adj-zero-expired', 1);
+
+      expect(findPack('pack-adj-zero').remainingCount).toBe(1);
+      expect(findPack('pack-adj-zero').status).toBe('active');
+      expect(findPack('pack-adj-zero-expired').remainingCount).toBe(1);
+      expect(findPack('pack-adj-zero-expired').status).toBe('expired');
+    });
+
+    it('查無票卡時應回傳 success=false 且不發送 API', () => {
+      const res = service.adjustTicketPackCount('pack-not-exist', 1);
+
+      expect(res.success).toBeFalse();
+      expect(mockApi.adjustTicketPack).not.toHaveBeenCalled();
+    });
+
+    it('API 成功時應以伺服器回傳之票卡覆寫本地狀態', () => {
+      const serverPack: TicketPack = { ...basePacks()[0], remainingCount: 4, pricePaid: 5000 };
+      mockApi.adjustTicketPack.and.returnValue(of(serverPack));
+
+      service.adjustTicketPackCount('pack-adj-1', 1);
+
+      expect(findPack('pack-adj-1')).toEqual(serverPack);
+      expect(service.lastSyncError()).toBeNull();
+    });
+
+    it('API 回傳 400 時僅回滾該張票卡（不覆寫期間其他票卡異動）並設定 lastSyncError', () => {
+      const response$ = new Subject<TicketPack>();
+      mockApi.adjustTicketPack.and.returnValue(response$);
+
+      service.adjustTicketPackCount('pack-adj-1', 1);
+      expect(findPack('pack-adj-1').remainingCount).toBe(4);
+
+      // 等待回應期間其他票卡發生異動
+      service.ticketPacks.set(service.ticketPacks().map(p => (p.id === 'pack-adj-full' ? { ...p, remainingCount: 2 } : p)));
+
+      response$.error(new HttpErrorResponse({ status: 400, statusText: 'Bad Request' }));
+
+      expect(findPack('pack-adj-1').remainingCount).toBe(3);
+      expect(findPack('pack-adj-1').totalCount).toBe(10);
+      expect(findPack('pack-adj-1').status).toBe('active');
+      expect(findPack('pack-adj-full').remainingCount).toBe(2);
+      expect(service.lastSyncError()).toBeTruthy();
+    });
+
+    it('API 回傳 403 / 404 / 500 時皆應回滾該張票卡', () => {
+      for (const status of [403, 404, 500]) {
+        service.ticketPacks.set(basePacks());
+        mockApi.adjustTicketPack.and.returnValue(throwError(() => new HttpErrorResponse({ status, statusText: 'Error' })));
+
+        service.adjustTicketPackCount('pack-adj-one', -1);
+
+        expect(findPack('pack-adj-one').remainingCount).toBe(1);
+        expect(findPack('pack-adj-one').status).toBe('active');
+      }
+      expect(service.lastSyncError()).toBeTruthy();
+    });
+
+    it('伺服器無法連線（status 0 / 503 或非 HTTP 錯誤）時應保留本地更新', () => {
+      const offlineErrors: unknown[] = [
+        new HttpErrorResponse({ status: 0, statusText: 'Unknown Error' }),
+        new HttpErrorResponse({ status: 503, statusText: 'Service Unavailable' }),
+        new Error('連線拒絕')
+      ];
+      for (const offlineErr of offlineErrors) {
+        service.ticketPacks.set(basePacks());
+        mockApi.adjustTicketPack.and.returnValue(throwError(() => offlineErr));
+
+        service.adjustTicketPackCount('pack-adj-1', 1);
+
+        expect(findPack('pack-adj-1').remainingCount).toBe(4);
+      }
+      expect(service.lastSyncError()).toBeTruthy();
+      expect(service.packAdjustError()).toBeNull();
+      expect(service.pendingPackAdjustIds().size).toBe(0);
+    });
+
+    it('同一張票卡同步中時，第二次調整應回傳 success=false 且不再呼叫 API；同步完成後可再次調整', () => {
+      const response$ = new Subject<TicketPack>();
+      mockApi.adjustTicketPack.and.returnValue(response$);
+
+      expect(service.adjustTicketPackCount('pack-adj-1', 1).success).toBeTrue();
+      expect(service.pendingPackAdjustIds().has('pack-adj-1')).toBeTrue();
+
+      const second = service.adjustTicketPackCount('pack-adj-1', -1);
+
+      expect(second.success).toBeFalse();
+      expect(second.message).toBe('此票卡正在同步中，請稍候');
+      expect(mockApi.adjustTicketPack).toHaveBeenCalledTimes(1);
+      expect(findPack('pack-adj-1').remainingCount).toBe(4);
+
+      response$.next({ ...basePacks()[0], remainingCount: 4 });
+      response$.complete();
+
+      expect(service.pendingPackAdjustIds().has('pack-adj-1')).toBeFalse();
+      mockApi.adjustTicketPack.and.returnValue(EMPTY);
+      expect(service.adjustTicketPackCount('pack-adj-1', -1).success).toBeTrue();
+      expect(mockApi.adjustTicketPack).toHaveBeenCalledTimes(2);
+    });
+
+    it('其他票卡同步中時不應阻擋本張票卡調整', () => {
+      mockApi.adjustTicketPack.and.returnValue(new Subject<TicketPack>());
+
+      service.adjustTicketPackCount('pack-adj-1', 1);
+      const res = service.adjustTicketPackCount('pack-adj-one', -1);
+
+      expect(res.success).toBeTrue();
+      expect(mockApi.adjustTicketPack).toHaveBeenCalledTimes(2);
+    });
+
+    it('API 回傳 400 時應反向套用本次調整量，保留期間同一張票卡之其他異動', () => {
+      const response$ = new Subject<TicketPack>();
+      mockApi.adjustTicketPack.and.returnValue(response$);
+
+      service.adjustTicketPackCount('pack-adj-1', 1);
+      expect(findPack('pack-adj-1').remainingCount).toBe(4);
+
+      // 同步期間同一張票卡被其他路徑（如簽到）扣 2 堂
+      service.ticketPacks.set(service.ticketPacks().map(p => (p.id === 'pack-adj-1' ? { ...p, remainingCount: 2 } : p)));
+
+      response$.error(new HttpErrorResponse({ status: 400, statusText: 'Bad Request' }));
+
+      expect(findPack('pack-adj-1').remainingCount).toBe(1);
+      expect(findPack('pack-adj-1').totalCount).toBe(10);
+      expect(findPack('pack-adj-1').status).toBe('active');
+      expect(service.pendingPackAdjustIds().has('pack-adj-1')).toBeFalse();
+    });
+
+    it('滿堂 +1 被拒時應一併還原本次遞增之 totalCount，並保留期間扣堂', () => {
+      const response$ = new Subject<TicketPack>();
+      mockApi.adjustTicketPack.and.returnValue(response$);
+
+      service.adjustTicketPackCount('pack-adj-full', 1);
+      expect(findPack('pack-adj-full').totalCount).toBe(6);
+
+      service.ticketPacks.set(service.ticketPacks().map(p => (p.id === 'pack-adj-full' ? { ...p, remainingCount: 5 } : p)));
+
+      response$.error(new HttpErrorResponse({ status: 400, statusText: 'Bad Request' }));
+
+      expect(findPack('pack-adj-full').remainingCount).toBe(4);
+      expect(findPack('pack-adj-full').totalCount).toBe(5);
+    });
+
+    it('反向套用時 remainingCount 不得低於 0，狀態依規則重算', () => {
+      const response$ = new Subject<TicketPack>();
+      mockApi.adjustTicketPack.and.returnValue(response$);
+
+      service.adjustTicketPackCount('pack-adj-1', 1);
+      service.ticketPacks.set(service.ticketPacks().map(p => (p.id === 'pack-adj-1' ? { ...p, remainingCount: 0, status: 'depleted' as const } : p)));
+
+      response$.error(new HttpErrorResponse({ status: 500, statusText: 'Server Error' }));
+
+      expect(findPack('pack-adj-1').remainingCount).toBe(0);
+      expect(findPack('pack-adj-1').status).toBe('depleted');
+    });
+
+    it('packAdjustError：400 時為伺服器 detail，無 detail 時為預設訊息，下一次調整時清除', () => {
+      const detail = '票卡剩餘堂數已為 0，無法再扣減';
+      mockApi.adjustTicketPack.and.returnValue(throwError(() => new HttpErrorResponse({ status: 400, statusText: 'Bad Request', error: { detail } })));
+
+      service.adjustTicketPackCount('pack-adj-one', -1);
+      expect(service.packAdjustError()).toBe(detail);
+
+      mockApi.adjustTicketPack.and.returnValue(throwError(() => new HttpErrorResponse({ status: 500, statusText: 'Server Error' })));
+      service.adjustTicketPackCount('pack-adj-one', -1);
+      expect(service.packAdjustError()).toBe('票卡堂數調整失敗，已還原');
+
+      mockApi.adjustTicketPack.and.returnValue(EMPTY);
+      service.adjustTicketPackCount('pack-adj-1', 1);
+      expect(service.packAdjustError()).toBeNull();
+    });
+
+    it('packAdjustError：API 成功時維持 null', () => {
+      mockApi.adjustTicketPack.and.returnValue(of({ ...basePacks()[0], remainingCount: 4 }));
+
+      service.adjustTicketPackCount('pack-adj-1', 1);
+
+      expect(service.packAdjustError()).toBeNull();
+      expect(service.pendingPackAdjustIds().size).toBe(0);
+    });
   });
 });
 
@@ -1628,6 +1918,443 @@ describe('【多堂課課程關聯、全期財務損益與學員出勤進度】'
 
       const resultEmptyItems = service.batchImportStudentsToCourse('course-2', []);
       expect(resultEmptyItems).toEqual([]);
+    });
+  });
+});
+
+describe('BalletStateService (時段意願調查 API 整合)', () => {
+  const baseUrl = 'http://localhost:8010/api/v1';
+  const pollsUrl = `${baseUrl}/schedule-polls`;
+  let service: BalletStateService;
+  let auth: AuthService;
+  let httpMock: HttpTestingController;
+
+  const teacher: User = { id: 'usr-teacher-1', displayName: '王老師', role: 'teacher', isLinked: true };
+  const student: User = { id: 'usr-student-1', displayName: '陳秀琴', role: 'student', isLinked: true, studentId: 'stu-1' };
+
+  const staffPoll = (id: string, status: PollStatus = 'open'): SchedulePoll => ({
+    id, courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班', title: `調查 ${id}`, description: '',
+    startDate: '2026-12-01', endDate: '2026-12-31', minThreshold: 2, status,
+    selectedSlotIds: status === 'closed' ? [`${id}-s1`] : [],
+    selectedSlotId: status === 'closed' ? `${id}-s1` : null, totalVoters: 2,
+    slots: [
+      { id: `${id}-s1`, pollId: id, date: '2026-12-05', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30',
+        venueName: 'A 廳', voteCount: 2, voterNames: ['陳秀琴', '王美玲'], voterStudentIds: ['stu-1', 'stu-2'], meetsThreshold: true },
+      { id: `${id}-s2`, pollId: id, date: '2026-12-06', dayOfWeek: '週日', startTime: '10:30', endTime: '12:00',
+        venueName: 'A 廳', voteCount: 0, voterNames: [], voterStudentIds: [], meetsThreshold: false }
+    ]
+  });
+
+  const studentPoll = (id: string, status: PollStatus = 'open'): StudentSchedulePoll => ({
+    id, courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班', title: `調查 ${id}`, description: '',
+    startDate: '2026-12-01', endDate: '2026-12-31', minThreshold: 2, status,
+    selectedSlotIds: status === 'closed' ? [`${id}-s1`] : [],
+    selectedSlotId: status === 'closed' ? `${id}-s1` : null, totalVoters: 2,
+    mySlotIds: [`${id}-s1`], hasResponded: true, myComment: '',
+    slots: [
+      { id: `${id}-s1`, pollId: id, date: '2026-12-05', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30',
+        venueName: 'A 廳', voteCount: 2, meetsThreshold: true },
+      { id: `${id}-s2`, pollId: id, date: '2026-12-06', dayOfWeek: '週日', startTime: '10:30', endTime: '12:00',
+        venueName: 'A 廳', voteCount: 0, meetsThreshold: false }
+    ]
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    });
+    httpMock = TestBed.inject(HttpTestingController);
+    auth = TestBed.inject(AuthService);
+    service = TestBed.inject(BalletStateService);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('不再內建 mock 調查：初始清單為空、selectedPollId 為空字串，未登入不發出請求', () => {
+    expect(service.schedulePolls()).toEqual([]);
+    expect(service.studentPolls()).toEqual([]);
+    expect(service.selectedPollId()).toBe('');
+    expect('getDefaultSchedulePolls' in service).toBeFalse();
+    httpMock.expectNone(pollsUrl);
+  });
+
+  it('教務身分 loadSchedulePolls() 應填入 schedulePolls 並預設選取第一筆', () => {
+    auth.currentUser.set(teacher);
+    service.loadSchedulePolls();
+    httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a'), staffPoll('poll-b')]);
+
+    expect(service.schedulePolls().length).toBe(2);
+    expect(service.studentPolls()).toEqual([]);
+    expect(service.selectedPollId()).toBe('poll-a');
+    expect(service.currentPollSummary()?.rankedSlots[0].id).toBe('poll-a-s1');
+    expect(service.pollsLoading()).toBeFalse();
+  });
+
+  it('學員身分 loadSchedulePolls() 應填入 studentPolls，currentPollSummary 不取用學員資料', () => {
+    auth.currentUser.set(student);
+    service.loadSchedulePolls();
+    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a')]);
+
+    expect(service.studentPolls().length).toBe(1);
+    expect(service.schedulePolls()).toEqual([]);
+    expect(service.currentStudentPoll()?.mySlotIds).toEqual(['poll-a-s1']);
+    expect(service.currentPollSummary()).toBeNull();
+  });
+
+  it('currentPollSummary 遇學員結構資料（缺 voter 欄位）時不拋錯', () => {
+    service.schedulePolls.set([studentPoll('poll-a') as unknown as SchedulePoll]);
+    service.selectPoll('poll-a');
+    expect(() => service.currentPollSummary()).not.toThrow();
+    expect(service.currentPollSummary()?.rankedSlots.length).toBe(2);
+  });
+
+  it('selectedPollId 保留已預選且存在之 ?pollId=，不存在時改選第一筆', () => {
+    auth.currentUser.set(student);
+    service.selectPoll('poll-b');
+    service.loadSchedulePolls();
+    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a'), studentPoll('poll-b')]);
+    expect(service.selectedPollId()).toBe('poll-b');
+
+    service.selectPoll('poll-missing');
+    service.loadSchedulePolls();
+    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a')]);
+    expect(service.selectedPollId()).toBe('poll-a');
+  });
+
+  it('schedulePolls 不寫入 localStorage', () => {
+    auth.currentUser.set(teacher);
+    service.loadSchedulePolls();
+    httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a')]);
+    TestBed.flushEffects();
+
+    const saved = JSON.parse(localStorage.getItem('triple_d_ballet_state_v1') || '{}');
+    expect(saved.students).toBeDefined();
+    expect('schedulePolls' in saved).toBeFalse();
+  });
+
+  it('createSchedulePoll() 應 POST 含 courseId，成功後置頂、選取並回報結果', () => {
+    auth.currentUser.set(teacher);
+    service.createSchedulePoll({
+      courseId: 'course-1', title: '新調查', startDate: '2026-12-01', endDate: '2026-12-31',
+      slots: [{ date: '2026-12-05', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30' }]
+    });
+    const req = httpMock.expectOne(pollsUrl);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body.courseId).toBe('course-1');
+    req.flush(staffPoll('poll-new'));
+
+    expect(service.schedulePolls()[0].id).toBe('poll-new');
+    expect(service.selectedPollId()).toBe('poll-new');
+    expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'create', type: 'success', pollId: 'poll-new' }));
+  });
+
+  it('學員 submitPollVote() 成功時以回應取代 studentPolls 中之調查', () => {
+    auth.currentUser.set(student);
+    service.loadSchedulePolls();
+    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a')]);
+
+    service.submitPollVote('poll-a', { studentName: '陳秀琴', slotIds: ['poll-a-s2'] });
+    httpMock.expectOne(`${pollsUrl}/poll-a/vote`).flush({ ...studentPoll('poll-a'), mySlotIds: ['poll-a-s2'] });
+
+    expect(service.currentStudentPoll()?.mySlotIds).toEqual(['poll-a-s2']);
+    expect(service.pollActionResult()?.type).toBe('success');
+  });
+
+  it('學員 submitPollVote() 遇 409 應回報「此調查已截止，無法再修改」並重新載入', () => {
+    auth.currentUser.set(student);
+    service.loadSchedulePolls();
+    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a')]);
+
+    service.submitPollVote('poll-a', { studentName: '陳秀琴', slotIds: ['poll-a-s2'] });
+    httpMock.expectOne(`${pollsUrl}/poll-a/vote`).flush(
+      { detail: '此調查已截止，無法再進行投票' },
+      { status: 409, statusText: 'Conflict' }
+    );
+
+    expect(SCHEDULE_POLL_CLOSED_MESSAGE).toBe('此調查已截止，無法再修改');
+    expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ type: 'error', message: SCHEDULE_POLL_CLOSED_MESSAGE }));
+    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a', 'closed')]);
+    expect(service.currentStudentPoll()?.status).toBe('closed');
+  });
+
+  it('closeSchedulePoll() 應 PATCH /close 並以回應更新 schedulePolls', () => {
+    auth.currentUser.set(teacher);
+    service.loadSchedulePolls();
+    httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a')]);
+
+    service.closeSchedulePoll('poll-a', 'poll-a-s1');
+    const req = httpMock.expectOne(`${pollsUrl}/poll-a/close`);
+    expect(req.request.method).toBe('PATCH');
+    expect(req.request.body).toEqual({ selectedSlotIds: ['poll-a-s1'] });
+    req.flush(staffPoll('poll-a', 'closed'));
+
+    expect(service.currentPoll()?.status).toBe('closed');
+    expect(service.pollActionResult()?.action).toBe('close');
+  });
+
+  it('closeSchedulePoll() 傳入多個時段時應送出 selectedSlotIds，currentPollSummary 回傳全部確認時段', () => {
+    auth.currentUser.set(teacher);
+    service.loadSchedulePolls();
+    httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a')]);
+
+    service.closeSchedulePoll('poll-a', ['poll-a-s1', 'poll-a-s2']);
+    const req = httpMock.expectOne(`${pollsUrl}/poll-a/close`);
+    expect(req.request.body).toEqual({ selectedSlotIds: ['poll-a-s1', 'poll-a-s2'] });
+    req.flush({ ...staffPoll('poll-a', 'closed'), selectedSlotIds: ['poll-a-s1', 'poll-a-s2'], selectedSlotId: 'poll-a-s1' });
+
+    expect(service.currentPollSummary()?.selectedSlotIds).toEqual(['poll-a-s1', 'poll-a-s2']);
+    expect(service.currentPollSummary()?.selectedSlotId).toBe('poll-a-s1');
+    expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'close', type: 'success' }));
+  });
+
+  it('closeSchedulePoll() 未選定任何時段時應送出空陣列', () => {
+    auth.currentUser.set(teacher);
+    service.closeSchedulePoll('poll-a', []);
+    const req = httpMock.expectOne(`${pollsUrl}/poll-a/close`);
+    expect(req.request.body).toEqual({ selectedSlotIds: [] });
+    req.flush({ ...staffPoll('poll-a', 'closed'), selectedSlotIds: [], selectedSlotId: null });
+  });
+
+  it('currentPollSummary 對舊資料（僅 selectedSlotId）回退為單筆 selectedSlotIds', () => {
+    const legacy: SchedulePoll = { ...staffPoll('poll-a', 'closed'), selectedSlotId: 'poll-a-s2' };
+    delete legacy.selectedSlotIds;
+    service.schedulePolls.set([legacy]);
+    service.selectPoll('poll-a');
+    expect(service.currentPollSummary()?.selectedSlotIds).toEqual(['poll-a-s2']);
+    expect(service.currentPollSummary()?.selectedSlotId).toBe('poll-a-s2');
+  });
+
+  it('createSchedulePoll() 遇 409 時段衝突應顯示後端 detail（含課程與調查名稱）', () => {
+    auth.currentUser.set(teacher);
+    const detail = '時段衝突：2026-12-05 14:00-15:30 與課程「成人優雅芭蕾美姿體雕班」已結案調查「調查 poll-x」的正式開課時段（14:00-15:30）重疊';
+    service.createSchedulePoll({
+      courseId: 'course-1', title: '新調查', startDate: '2026-12-01', endDate: '2026-12-31',
+      slots: [{ date: '2026-12-05', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30' }]
+    });
+    httpMock.expectOne(pollsUrl).flush({ detail }, { status: 409, statusText: 'Conflict' });
+
+    expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'create', type: 'error', message: detail }));
+  });
+
+  it('closeSchedulePoll() 遇 409 時段衝突應顯示後端 detail；無 detail 時維持截止訊息', () => {
+    auth.currentUser.set(teacher);
+    const detail = '選定的開課時段彼此衝突：2026-12-05 14:00-15:30 與 15:00-16:00 時段重疊';
+    service.closeSchedulePoll('poll-a', ['poll-a-s1', 'poll-a-s2']);
+    httpMock.expectOne(`${pollsUrl}/poll-a/close`).flush({ detail }, { status: 409, statusText: 'Conflict' });
+    expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'close', type: 'error', message: detail }));
+
+    service.closeSchedulePoll('poll-a', ['poll-a-s1']);
+    httpMock.expectOne(`${pollsUrl}/poll-a/close`).flush(null, { status: 409, statusText: 'Conflict' });
+    expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'close', type: 'error', message: SCHEDULE_POLL_CLOSED_MESSAGE }));
+  });
+
+  it('角色切換後遲到之教務回應應被丟棄，兩份清單皆不採用', () => {
+    auth.currentUser.set(teacher);
+    service.loadSchedulePolls();
+    const staleReq = httpMock.expectOne(pollsUrl);
+
+    auth.currentUser.set(student);
+    staleReq.flush([staffPoll('poll-a')]);
+
+    expect(service.schedulePolls()).toEqual([]);
+    expect(service.studentPolls()).toEqual([]);
+  });
+
+  it('切換為學員並重新載入後，遲到之教務回應不得覆寫學員資料', () => {
+    auth.currentUser.set(teacher);
+    service.loadSchedulePolls();
+    auth.currentUser.set(student);
+    service.loadSchedulePolls();
+
+    const [staleReq, freshReq] = httpMock.match(pollsUrl);
+    freshReq.flush([studentPoll('poll-s')]);
+    staleReq.flush([staffPoll('poll-a')]);
+
+    expect(service.schedulePolls()).toEqual([]);
+    expect(service.studentPolls().map(p => p.id)).toEqual(['poll-s']);
+    expect(service.pollsLoading()).toBeFalse();
+  });
+
+  it('refreshFromBackend() 不再載入調查（由頁面元件負責）', () => {
+    auth.currentUser.set(teacher);
+    service.refreshFromBackend();
+    httpMock.expectNone(pollsUrl);
+  });
+
+  it('loadMyCoursePolls() 應 GET /me/latest 並填入 myCoursePolls', () => {
+    auth.currentUser.set(student);
+    const overview: StudentCoursePollOverview[] = [
+      { courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班', openPoll: studentPoll('poll-a'), latestClosedPoll: null }
+    ];
+    service.loadMyCoursePolls();
+    httpMock.expectOne(`${pollsUrl}/me/latest`).flush(overview);
+    expect(service.myCoursePolls()).toEqual(overview);
+  });
+});
+
+describe('BalletStateService (師資檔案 API 整合)', () => {
+  const apiUrl = 'http://localhost:8010/api/v1';
+  const profilesUrl = `${apiUrl}/teacher-profiles`;
+  const serverError = { status: 500, statusText: 'Internal Server Error' };
+  let service: BalletStateService;
+  let httpMock: HttpTestingController;
+
+  const blank = (id: string, userId: string, name: string): TeacherProfile => ({
+    id, userId, name, englishName: '', title: '', quote: '', bio: '', avatarInitials: '',
+    yearsOfExperience: 0, totalStudentsTaught: 0, credentials: [], specialties: [],
+    philosophyPoints: [], timeline: [], showcaseClasses: [], studioLocation: '', contactNote: ''
+  });
+
+  // 建構子 refreshFromBackend() 之 forkJoin 請求（courses / students / sessions）；空 sessions 不觸發 attendance 請求
+  function flushBackendSync(): void {
+    httpMock.expectOne(`${apiUrl}/courses`).flush([]);
+    httpMock.expectOne(`${apiUrl}/students`).flush([]);
+    httpMock.expectOne(`${apiUrl}/sessions`).flush([]);
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    httpMock = TestBed.inject(HttpTestingController);
+    service = TestBed.inject(BalletStateService);
+    flushBackendSync();
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+    localStorage.clear();
+  });
+
+  it('載入完成前 teacherProfilesReady 為 false，且 refreshFromBackend 不載入師資檔案', () => {
+    expect(service.teacherProfilesReady()).toBeFalse();
+    service.refreshFromBackend();
+    httpMock.expectNone(profilesUrl);
+    flushBackendSync();
+  });
+
+  it('localStorage 狀態不再包含 teacherProfile，且已移除 updateTeacherProfile', () => {
+    TestBed.flushEffects();
+    const saved = JSON.parse(localStorage.getItem('triple_d_ballet_state_v1') || '{}');
+    expect('teacherProfile' in saved).toBeFalse();
+    expect('teacherProfiles' in saved).toBeFalse();
+    expect('updateTeacherProfile' in service).toBeFalse();
+  });
+
+  it('訪客載入：不呼叫 /me，設定清單並選取第一筆', () => {
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectNone(`${profilesUrl}/me`);
+    httpMock.expectOne(profilesUrl).flush([blank('teacher-1', 'usr-teacher', '林映璇'), blank('tp-usr-teacher-2', 'usr-teacher-2', '陳雅筑')]);
+    expect(service.teacherProfiles().map(p => p.id)).toEqual(['teacher-1', 'tp-usr-teacher-2']);
+    expect(service.teacherProfile().id).toBe('teacher-1');
+    expect(service.teacherProfilesReady()).toBeTrue();
+  });
+
+  it('教師載入：先 GET /me 再取清單，並預設選取本人檔案', () => {
+    service.loadTeacherProfiles({ id: 'usr-teacher-2', role: 'teacher' }).subscribe();
+    httpMock.expectOne(`${profilesUrl}/me`).flush(blank('tp-usr-teacher-2', 'usr-teacher-2', '陳雅筑'));
+    httpMock.expectOne(profilesUrl).flush([blank('teacher-1', 'usr-teacher', '林映璇'), blank('tp-usr-teacher-2', 'usr-teacher-2', '陳雅筑')]);
+    expect(service.selectedTeacherProfileId()).toBe('tp-usr-teacher-2');
+  });
+
+  it('後端回傳空陣列時清空清單，不保留硬編碼 teacher-1', () => {
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).flush([]);
+    expect(service.teacherProfiles()).toEqual([]);
+    expect(service.selectedTeacherProfileId()).toBe('');
+    expect(service.teacherProfile().id).toBe('');
+  });
+
+  it('網路錯誤時保留現有清單（首次即為離線回退預設檔案）並標記 ready', () => {
+    const warnSpy = spyOn(console, 'warn');
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).error(new ProgressEvent('error'));
+    expect(service.teacherProfile().id).toBe('teacher-1');
+    expect(service.teacherProfilesReady()).toBeTrue();
+
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).flush([blank('tp-usr-teacher-2', 'usr-teacher-2', '陳雅筑')]);
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).error(new ProgressEvent('error'));
+    expect(service.teacherProfiles().map(p => p.id)).toEqual(['tp-usr-teacher-2']);
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('首次載入遇 503（伺服器無法連線）時保留內建離線回退檔案', () => {
+    spyOn(console, 'warn');
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).flush(null, { status: 503, statusText: 'Service Unavailable' });
+    expect(service.teacherProfile().id).toBe('teacher-1');
+    expect(service.teacherProfilesReady()).toBeTrue();
+  });
+
+  it('首次載入遇 500 時清空清單以顯示空狀態（不回退預設檔案），並標記 ready', () => {
+    const warnSpy = spyOn(console, 'warn');
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).flush({ detail: 'Internal Server Error' }, serverError);
+    expect(service.teacherProfiles()).toEqual([]);
+    expect(service.selectedTeacherProfileId()).toBe('');
+    expect(service.teacherProfile().id).toBe('');
+    expect(service.teacherProfilesReady()).toBeTrue();
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('曾成功載入後再遇 500 時保留現有清單', () => {
+    spyOn(console, 'warn');
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).flush([blank('tp-usr-teacher-2', 'usr-teacher-2', '陳雅筑')]);
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).flush({ detail: 'Internal Server Error' }, serverError);
+    expect(service.teacherProfiles().map(p => p.id)).toEqual(['tp-usr-teacher-2']);
+    expect(service.teacherProfilesReady()).toBeTrue();
+  });
+
+  it('selectTeacherProfile() 切換 teacherProfile computed', () => {
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).flush([blank('teacher-1', 'usr-teacher', '林映璇'), blank('tp-usr-teacher-2', 'usr-teacher-2', '陳雅筑')]);
+    service.selectTeacherProfile('tp-usr-teacher-2');
+    expect(service.teacherProfile().name).toBe('陳雅筑');
+  });
+
+  it('saveTeacherProfile() 應 PUT 並以回應覆寫對應項目', () => {
+    const { id, userId, name, englishName, ...rest } = service.getDefaultTeacherProfile();
+    const payload: UpdateTeacherProfilePayload = { ...rest, quote: '新座右銘' };
+    service.saveTeacherProfile('teacher-1', payload).subscribe();
+    const req = httpMock.expectOne(`${profilesUrl}/teacher-1`);
+    expect(req.request.method).toBe('PUT');
+    expect(req.request.body).toEqual(payload);
+    req.flush({ ...service.getDefaultTeacherProfile(), quote: '新座右銘' });
+    expect(service.teacherProfile().quote).toBe('新座右銘');
+  });
+});
+
+describe('BalletStateService (師資檔案離線模式)', () => {
+  let service: BalletStateService;
+
+  beforeEach(() => {
+    localStorage.clear();
+    TestBed.configureTestingModule({});
+    service = TestBed.inject(BalletStateService);
+  });
+
+  afterEach(() => localStorage.clear());
+
+  it('無 HttpClient 時同步以預設檔案完成載入並選取教師本人', (done) => {
+    service.loadTeacherProfiles({ id: 'usr-teacher', role: 'teacher' }).subscribe(list => {
+      expect(list.map(p => p.id)).toEqual(['teacher-1']);
+      expect(service.teacherProfilesReady()).toBeTrue();
+      done();
+    });
+  });
+
+  it('離線儲存未帶 name 時保留原姓名', (done) => {
+    const { id, userId, name, englishName, ...rest } = service.getDefaultTeacherProfile();
+    service.saveTeacherProfile('teacher-1', { ...rest, title: '藝術總監' }).subscribe(updated => {
+      expect(updated.name).toBe('林映璇');
+      expect(service.teacherProfile().title).toBe('藝術總監');
+      done();
     });
   });
 });

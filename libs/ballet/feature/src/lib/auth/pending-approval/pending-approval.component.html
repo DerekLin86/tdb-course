@@ -1,0 +1,45 @@
+<main class="pending-approval-page">
+  <div class="pending-card">
+    <div class="icon-circle">
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"></circle>
+        <polyline points="12 6 12 12 16 14"></polyline>
+      </svg>
+    </div>
+
+    <span class="badge-status">審核中 · PENDING VERIFICATION</span>
+    <h1 class="card-title">LINE 帳號待審核綁定</h1>
+    <p class="card-desc">
+      親愛的 <strong>{{ currentUser()?.displayName }}</strong> 您好，您的 LINE 帳號已註冊成功，目前尚未連結至芭蕾教室的學員票卡檔案。
+    </p>
+
+    <div class="instruction-box">
+      <p>請通知授課老師或負責人於後台完成身份綁定後，即可查閱您的個人票卡堂數與預約出勤歷程。</p>
+    </div>
+
+    @if (message()) {
+      <div class="status-msg">
+        {{ message() }}
+      </div>
+    }
+
+    <div class="btn-group">
+      <button
+        type="button"
+        class="btn-refresh"
+        [disabled]="checking()"
+        (click)="refreshStatus()"
+      >
+        {{ checking() ? '檢查中...' : '重新整理審核狀態' }}
+      </button>
+
+      <button
+        type="button"
+        class="btn-logout"
+        (click)="logout()"
+      >
+        返回簽到台 / 登出
+      </button>
+    </div>
+  </div>
+</main>

@@ -5,7 +5,7 @@ Adversarial stress-test suite for Milestone 1:
 3. Ticket pack FIFO deductions across students with multiple active packs, depleted packs, and expired pack extension.
 """
 from datetime import date, timedelta
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +13,8 @@ from database import Session, select
 from models.session import ClassSession
 from models.student import Student, TicketPack
 from models.attendance import AttendanceRecord
+from models.user import User
+from services.auth_service import AuthService
 from services.ticket_service import TicketService
 from services.attendance_service import AttendanceService
 from main import app
@@ -548,6 +550,14 @@ def test_ticket_pack_cross_pack_refund_anomaly(
     assert pack_b.status == "active"
 
 
+def _admin_headers(db_session: Session) -> Dict[str, str]:
+    """Persist an admin account and return its Bearer header (ticket-pack writes are admin-only)."""
+    admin = User(id="usr-admin", display_name="系統管理員", role="admin", is_linked=1)
+    db_session.add(admin)
+    db_session.commit()
+    return {"Authorization": f"Bearer {AuthService.create_access_token(admin)}"}
+
+
 def test_ticket_pack_expired_pack_extension_reactivation(
     client: TestClient, db_session: Session, seed_student: Student
 ):
@@ -570,7 +580,9 @@ def test_ticket_pack_expired_pack_extension_reactivation(
     assert active is None or active.id != "pack-exp-1"
 
     # Extend pack by 30 days
-    resp = client.patch(f"/api/v1/ticket-packs/{pack.id}/extend", json={"extraDays": 30})
+    resp = client.patch(
+        f"/api/v1/ticket-packs/{pack.id}/extend", json={"extraDays": 30}, headers=_admin_headers(db_session)
+    )
     assert resp.status_code == 200
     data = resp.json()
 
@@ -599,7 +611,9 @@ def test_ticket_pack_depleted_pack_extension_remains_depleted(
     db_session.add(pack)
     db_session.commit()
 
-    resp = client.patch(f"/api/v1/ticket-packs/{pack.id}/extend", json={"extraDays": 30})
+    resp = client.patch(
+        f"/api/v1/ticket-packs/{pack.id}/extend", json={"extraDays": 30}, headers=_admin_headers(db_session)
+    )
     assert resp.status_code == 200
     data = resp.json()
     assert data["remainingCount"] == 0

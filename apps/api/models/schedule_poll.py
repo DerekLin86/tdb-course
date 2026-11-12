@@ -9,13 +9,20 @@ class SchedulePoll(Base):
     __tablename__ = "schedule_polls"
 
     id = Column(String(), primary_key=True, index=True)
+    # Nullable at DB level so the SQLite auto-ALTER can add it; legacy rows stay NULL.
+    # Required on create via SchedulePollCreate.course_id.
+    course_id = Column(String(), nullable=True, index=True, foreign_key="courses.id")
     title = Column(String(), nullable=False)
     description = Column(Text(), nullable=True, default="")
     start_date = Column(String(), nullable=False)
     end_date = Column(String(), nullable=False)
-    min_threshold = Column(Integer(), nullable=False, default=4)
+    min_threshold = Column(Integer(), nullable=True, default=0)
     status = Column(String(), nullable=False, default="open")  # "open" | "closed"
+    # Deprecated single-slot field kept in sync (= first confirmed slot) for legacy readers.
     selected_slot_id = Column(String(), nullable=True, default=None)
+    # JSON list of confirmed slot ids, e.g. '["slot-1","slot-2"]'. NULL on legacy rows;
+    # "[]" means the poll was closed without confirming any slot.
+    selected_slot_ids = Column(Text(), nullable=True, default=None)
     created_at = Column(
         DateTime(),
         default=lambda: datetime.now().isoformat(),

@@ -35,10 +35,10 @@ triple-d-ballet-class/
 │   ├── api/                         # 後端應用 (Python FastAPI + SQLite)
 │   │   ├── main.py                  # FastAPI 主程式、CORS、Routers 掛載
 │   │   ├── database.py              # Dev/Prod WAL 資料庫連線、環境解析與生產防護 (seed/reset guardrails)
-│   │   ├── models/                  # SQLAlchemy / SQLite 資料模型
+│   │   ├── models/                  # SQLAlchemy / SQLite 資料模型 (user, enrollment, session, attendance)
 │   │   ├── schemas/                 # Pydantic v2 CamelCase 序列化合約
-│   │   ├── routers/                 # RESTful 端點 (students, sessions, attendance, system)
-│   │   ├── services/                # 業務邏輯 (24h 請假、堂數扣抵、場租損益、簽名存根)
+│   │   ├── routers/                 # RESTful 端點 (students, sessions, attendance, auth, users, teacher_profiles, system)
+│   │   ├── services/                # 業務邏輯 (24h 請假、堂數扣抵、場租損益、簽名存根、LINE 認證)
 │   │   ├── tests/                   # Pytest 自動化整合與對抗性測試
 │   │   └── project.json             # Nx 專案目標 (api:test)
 │   └── triple-d-ballet-class/       # 前端應用外殼 (Shell Application)
@@ -46,7 +46,8 @@ triple-d-ballet-class/
 │       │   ├── app/
 │       │   │   ├── app.component.ts/.html/.scss
 │       │   │   ├── app.routes.ts    # 路由定義 (Lazy load @libs/ballet/feature)
-│       │   │   └── app.config.ts    # provideHttpClient(withFetch())
+│       │   │   ├── app.config.ts    # provideHttpClient(withFetch())
+│       │   │   └── guards/          # 路由守衛 (authGuard, adminGuard, teacherGuard, linkedStudentGuard)
 │       │   ├── styles.scss          # 全域 Design Tokens 與主題變數
 │       │   └── main.ts
 │       └── project.json
@@ -55,17 +56,20 @@ triple-d-ballet-class/
 │   │   ├── data-access/             # [type:data-access, scope:ballet]
 │   │   │   ├── src/
 │   │   │   │   ├── lib/
-│   │   │   │   │   ├── types/       # 全域資料合約 (Student, Attendance, Signature, Api)
-│   │   │   │   │   └── services/    # BalletStateService, BalletApiService
+│   │   │   │   │   ├── types/       # 全域資料合約 (Student, Attendance, Signature, User, Api)
+│   │   │   │   │   └── services/    # BalletStateService, BalletApiService, AuthService
 │   │   │   │   └── index.ts         # 唯一對外導出進入點 (@libs/ballet/data-access)
 │   │   │   └── project.json
 │   │   └── feature/                 # [type:feature, scope:ballet]
 │   │       ├── src/
 │   │       │   ├── lib/
 │   │       │   │   ├── kiosk/       # iPad 簽到台元件 (模式 A 手寫簽名)
-│   │       │   │   └── admin/       # 老師端管理元件
+│   │       │   │   ├── auth/        # LINE 登入授權回呼 (AuthCallback)
+│   │       │   │   ├── student/     # 學員專屬頁面 (StudentPortal)
+│   │       │   │   └── admin/       # 老師與管理端元件
 │   │       │   │       ├── session-management/  # 課程管理與場租損益監控
-│   │       │   │       └── student-management/  # 學生名冊與票卡效期歷程
+│   │       │   │       ├── student-management/  # 學生名冊與票卡效期歷程
+│   │       │   │       └── user-management/     # 使用者審核與權限角色管理
 │   │       │   └── index.ts         # 唯一對外導出進入點 (@libs/ballet/feature)
 │   │       └── project.json
 │   └── shared/
@@ -73,8 +77,9 @@ triple-d-ballet-class/
 │           ├── src/
 │           │   ├── lib/
 │           │   │   └── components/
-│           │   │       ├── navbar/          # TDB 極簡導覽列與即時時鐘
-│           │   │       └── signature-pad/   # 貝茲曲線高平滑手寫簽名板
+│           │   │       ├── navbar/            # TDB 極簡導覽列與即時時鐘
+│           │   │       ├── signature-pad/     # 貝茲曲線高平滑手寫簽名板
+│           │   │       └── dev-role-switcher/ # 開發除錯角色切換器
 │           │   └── index.ts         # 唯一對外導出進入點 (@libs/shared/ui)
 │           └── project.json
 ├── nx.json                          # Nx 設定 (defaultBase: main, useDaemonProcess: false)
@@ -123,7 +128,17 @@ triple-d-ballet-class/
 
 ---
 
-## 4. Verification & Quality Gates
+## 4. Local Development & Verification Gates
+
+### 4.1 本地開發服務指令 (Development Servers)
+
+| 指令 | 說明 |
+| :--- | :--- |
+| `npm start` | 啟動前端 Angular 應用 (`nx serve triple-d-ballet-class`，port 4200) |
+| `npm run start:api` | 啟動後端 FastAPI dev 服務 (`nx serve api`，port 8010) |
+| `npm run start:all` / `npm run dev` | 透過 Nx `run-many` 同步啟動前後端 dev 服務 (`nx run-many -t serve`) |
+
+### 4.2 品質驗證閘門 (Quality Gates)
 
 所有程式碼變更在提交或合併前，均須通過以下本地驗證指令：
 
@@ -143,25 +158,42 @@ npm run validate:pr
 | :--- | :--- |
 | **全域 Design Tokens & 樣式** | [`apps/triple-d-ballet-class/src/styles.scss`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/triple-d-ballet-class/src/styles.scss) |
 | **路由設定** | [`apps/triple-d-ballet-class/src/app/app.routes.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/triple-d-ballet-class/src/app/app.routes.ts) |
+| **路由守衛 (Auth & Role Guards)** | [`apps/triple-d-ballet-class/src/app/guards/auth.guard.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/triple-d-ballet-class/src/app/guards/auth.guard.ts) |
 | **學員與票卡型別** | [`libs/ballet/data-access/src/lib/types/student.type.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/types/student.type.ts) |
+| **使用者與角色型別 (User Types)** | [`libs/ballet/data-access/src/lib/types/user.type.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/types/user.type.ts) |
 | **出勤、課堂與損益型別** | [`libs/ballet/data-access/src/lib/types/attendance.type.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/types/attendance.type.ts) |
 | **手寫簽名板設定型別** | [`libs/ballet/data-access/src/lib/types/signature-pad.type.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/types/signature-pad.type.ts) |
 | **API 介面資料型別合約** | [`libs/ballet/data-access/src/lib/types/api.type.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/types/api.type.ts) |
 | **狀態流與業務核心服務** | [`libs/ballet/data-access/src/lib/services/ballet-state.service.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-state.service.ts) |
+| **前端認證狀態服務 (AuthService)** | [`libs/ballet/data-access/src/lib/services/auth.service.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/auth.service.ts) |
 | **前端 HTTP API Client** | [`libs/ballet/data-access/src/lib/services/ballet-api.service.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-api.service.ts) |
 | **資料存取層狀態單元測試** | [`libs/ballet/data-access/src/lib/services/ballet-state.service.spec.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-state.service.spec.ts) |
 | **資料存取層 API 單元測試** | [`libs/ballet/data-access/src/lib/services/ballet-api.service.spec.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-api.service.spec.ts) |
 | **手寫簽名板 UI 元件** | [`libs/shared/ui/src/lib/components/signature-pad/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/signature-pad/) |
 | **簽名板元件單元測試** | [`libs/shared/ui/src/lib/components/signature-pad/signature-pad.component.spec.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/signature-pad/signature-pad.component.spec.ts) |
 | **TDB 極簡導覽列 UI** | [`libs/shared/ui/src/lib/components/navbar/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/navbar/) |
+| **開發模式角色切換器 UI (Dev Role Switcher)** | [`libs/shared/ui/src/lib/components/dev-role-switcher/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/dev-role-switcher/) |
 | **教室門口 iPad 簽到台** | [`libs/ballet/feature/src/lib/kiosk/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/kiosk/) |
+| **學員個人專區與帳號中心 (Student Portal & Account)** | [`libs/ballet/feature/src/lib/student/student-portal/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/student/student-portal/) |
+| **會員登入頁面 (Login Page)** | [`libs/ballet/feature/src/lib/auth/login/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/auth/login/) |
+| **LINE 授權回呼跳轉頁** | [`libs/ballet/feature/src/lib/auth/auth-callback/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/auth/auth-callback/) |
 | **老師端課程管理** | [`libs/ballet/feature/src/lib/admin/session-management/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/admin/session-management/) |
 | **老師端學生管理** | [`libs/ballet/feature/src/lib/admin/student-management/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/admin/student-management/) |
+| **後台使用者與權限管理 (User Management)** | [`libs/ballet/feature/src/lib/admin/user-management/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/admin/user-management/) |
+| **師資介紹與檔案編輯 (Teacher Profile：多師資切換、角色權限編輯)** | [`libs/ballet/feature/src/lib/teacher-profile/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/teacher-profile/) |
 | **後端 FastAPI 主程式** | [`apps/api/main.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/main.py) |
 | **後端 SQLite 資料庫連線與環境防護** | [`apps/api/database.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/database.py) |
+| **使用者與 LINE 帳號資料模型 (User Model)** | [`apps/api/models/user.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/models/user.py) |
 | **期班學員註冊關聯模型** | [`apps/api/models/course_enrollment.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/models/course_enrollment.py) |
+| **師資檔案資料模型與預設檔案 (`build_default_teacher_profile`)** | [`apps/api/models/teacher_profile.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/models/teacher_profile.py) |
+| **使用者 Pydantic Schema** | [`apps/api/schemas/user.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/schemas/user.py) |
 | **期班學員註冊 Pydantic Schema** | [`apps/api/schemas/course_enrollment.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/schemas/course_enrollment.py) |
+| **認證與授權端點 (Auth Router)** | [`apps/api/routers/auth.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/routers/auth.py) |
+| **使用者管理端點 (Users Router)** | [`apps/api/routers/users.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/routers/users.py) |
+| **師資檔案端點 (Teacher Profiles Router：公開讀取、教師 /me 惰性建立、角色鎖定更新)** | [`apps/api/routers/teacher_profiles.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/routers/teacher_profiles.py) |
 | **後端 RESTful 路由群組** | [`apps/api/routers/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/routers/) |
+| **後端認證與 Token 服務 (Auth Service)** | [`apps/api/services/auth_service.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/auth_service.py) |
+| **師資檔案業務服務 (清單、/me 惰性建立、教師姓名鎖定更新)** | [`apps/api/services/teacher_profile_service.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/teacher_profile_service.py) |
 | **後端業務邏輯服務** | [`apps/api/services/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/) |
 | **後端 Pytest 整合測試** | [`apps/api/tests/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/tests/) |
 
@@ -245,4 +277,8 @@ Triple Dream Ballet 專案針對教室 iPad 現場與學員/老師手機端實�
    - 不修改亦不刪除任何既有 `attendance_records` 資料行。
    - 所有歷史手寫簽名 Base64 圖檔、請假申請理由、扣堂紀錄與時間戳記 100% 完整保留。
    - 若學員自期班移出名冊，僅清理尚未履約之 `registered`（待簽到）課堂，已簽名出席或請假之歷史紀錄永不遺失。
+3. **師資檔案冪等回填 (`backfill_teacher_profiles`)**：
+   - 位於 `apps/api/database.py`，系統啟動時由 `init_db()` 自動執行；以 `build_default_teacher_profile()` 建立預設（林映璇 / Cynthia Lin，id `teacher-1`）檔案。
+   - 回填目標（D7）：若存在角色為 `teacher` 之 `usr-teacher` 則指派給該使用者；否則僅在「恰好一位」教師使用者時指派給該教師；零位或兩位以上教師一律不插入（前台顯示空狀態）。
+   - 冪等保證：目標使用者已擁有檔案或 id `teacher-1` 已被使用時跳過，重複執行不新增任何資料行。
 

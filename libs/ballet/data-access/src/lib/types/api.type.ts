@@ -68,6 +68,13 @@ export interface TicketPackExtendRequest {
   extraDays: number;
 }
 
+/** 管理員單張票卡逐堂微調量：僅允許 +1 或 -1 */
+export type TicketPackAdjustDelta = 1 | -1;
+
+export interface AdjustTicketPackPayload {
+  delta: TicketPackAdjustDelta;
+}
+
 export interface SystemResetResponse {
   message: string;
   studentsCount: number;

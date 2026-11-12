@@ -1,10 +1,10 @@
 import { Injectable, Optional, InjectionToken, Inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, of, throwError } from 'rxjs';
 
 export const BALLET_API_BASE_URL = new InjectionToken<string>('BALLET_API_BASE_URL', {
   providedIn: 'root',
-  factory: () => 'http://localhost:8000/api/v1'
+  factory: () => 'http://localhost:8010/api/v1'
 });
 import {
   Student,
@@ -14,6 +14,8 @@ import {
   TicketPack,
   PurchaseTicketPackParams,
   ExtendTicketPackParams,
+  TicketPackAdjustDelta,
+  AdjustTicketPackPayload,
   ClassSession,
   CreateClassSessionParams,
   BatchCreateClassSessionsParams,
@@ -39,7 +41,11 @@ import {
   CreateSchedulePollParams,
   SubmitPollVoteParams,
   CloseSchedulePollParams,
-  SchedulePollSummary
+  SchedulePollSummary,
+  StudentSchedulePoll,
+  StudentCoursePollOverview,
+  TeacherProfile,
+  UpdateTeacherProfilePayload
 } from '../types';
 
 @Injectable({
@@ -52,7 +58,7 @@ export class BalletApiService {
     @Optional() private readonly http?: HttpClient,
     @Optional() @Inject(BALLET_API_BASE_URL) baseUrl?: string
   ) {
-    this.baseUrl = baseUrl || 'http://localhost:8000/api/v1';
+    this.baseUrl = baseUrl || 'http://localhost:8010/api/v1';
   }
 
   get isAvailable(): boolean {
@@ -94,6 +100,12 @@ export class BalletApiService {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
     const body = typeof payload === 'number' ? { extraDays: payload } : payload;
     return this.http.patch<TicketPack>(`${this.baseUrl}/ticket-packs/${packId}/extend`, body);
+  }
+
+  adjustTicketPack(packId: string, delta: TicketPackAdjustDelta): Observable<TicketPack> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    const body: AdjustTicketPackPayload = { delta };
+    return this.http.patch<TicketPack>(`${this.baseUrl}/ticket-packs/${packId}/adjust`, body);
   }
 
   // 2. Class Sessions & Financials
@@ -234,9 +246,24 @@ export class BalletApiService {
   }
 
   // 4. Schedule Polls API
-  getSchedulePolls(): Observable<SchedulePoll[]> {
+  // 同一 URL 依呼叫者角色回傳不同結構，故依結構拆分型別化方法（不使用 union 回傳）
+
+  /** 教務（admin / teacher）視角：含登記名冊 */
+  getSchedulePolls(courseId?: string): Observable<SchedulePoll[]> {
     if (!this.http) return of([]);
-    return this.http.get<SchedulePoll[]>(`${this.baseUrl}/schedule-polls`);
+    return this.http.get<SchedulePoll[]>(`${this.baseUrl}/schedule-polls`, { params: this.pollListParams(courseId) });
+  }
+
+  /** 學員視角：僅已報名課程，含本人作答，不含其他學員身分 */
+  getStudentSchedulePolls(courseId?: string): Observable<StudentSchedulePoll[]> {
+    if (!this.http) return of([]);
+    return this.http.get<StudentSchedulePoll[]>(`${this.baseUrl}/schedule-polls`, { params: this.pollListParams(courseId) });
+  }
+
+  /** 學員專區：每門已報名課程之最新進行中與最新已截止調查（僅學員） */
+  getMyLatestPolls(): Observable<StudentCoursePollOverview[]> {
+    if (!this.http) return of([]);
+    return this.http.get<StudentCoursePollOverview[]>(`${this.baseUrl}/schedule-polls/me/latest`);
   }
 
   getSchedulePollById(pollId: string): Observable<SchedulePoll> {
@@ -254,6 +281,11 @@ export class BalletApiService {
     return this.http.post<SchedulePoll>(`${this.baseUrl}/schedule-polls/${pollId}/vote`, payload);
   }
 
+  submitStudentPollVote(pollId: string, payload: SubmitPollVoteParams): Observable<StudentSchedulePoll> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.post<StudentSchedulePoll>(`${this.baseUrl}/schedule-polls/${pollId}/vote`, payload);
+  }
+
   getSchedulePollSummary(pollId: string): Observable<SchedulePollSummary> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
     return this.http.get<SchedulePollSummary>(`${this.baseUrl}/schedule-polls/${pollId}/summary`);
@@ -264,9 +296,35 @@ export class BalletApiService {
     return this.http.patch<SchedulePoll>(`${this.baseUrl}/schedule-polls/${pollId}/close`, payload);
   }
 
-  // 5. System Utility
+  // 5. Teacher Profiles API
+  getTeacherProfiles(): Observable<TeacherProfile[]> {
+    if (!this.http) return of([]);
+    return this.http.get<TeacherProfile[]>(`${this.baseUrl}/teacher-profiles`);
+  }
+
+  /** 教師本人檔案（不存在時由後端惰性建立；僅限教師角色） */
+  getMyTeacherProfile(): Observable<TeacherProfile> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.get<TeacherProfile>(`${this.baseUrl}/teacher-profiles/me`);
+  }
+
+  getTeacherProfile(profileId: string): Observable<TeacherProfile> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.get<TeacherProfile>(`${this.baseUrl}/teacher-profiles/${profileId}`);
+  }
+
+  updateTeacherProfile(profileId: string, payload: UpdateTeacherProfilePayload): Observable<TeacherProfile> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.put<TeacherProfile>(`${this.baseUrl}/teacher-profiles/${profileId}`, payload);
+  }
+
+  // 6. System Utility
   resetSystem(): Observable<SystemResetResponse> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
     return this.http.post<SystemResetResponse>(`${this.baseUrl}/system/reset`, {});
+  }
+
+  private pollListParams(courseId?: string): HttpParams | undefined {
+    return courseId ? new HttpParams().set('course_id', courseId) : undefined;
   }
 }

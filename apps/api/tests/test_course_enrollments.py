@@ -2,6 +2,8 @@
 Pytest integration tests for course-level student enrollment, idempotent backfill,
 and session attendance inheritance.
 """
+from typing import Dict, Optional
+import uuid
 import pytest
 from fastapi.testclient import TestClient
 from main import app
@@ -9,8 +11,10 @@ from database import SessionLocal, init_db, backfill_course_enrollments, engine
 from models.course import Course
 from models.course_enrollment import CourseEnrollment
 from models.session import ClassSession
-from models.student import Student
+from models.student import Student, TicketPack
 from models.attendance import AttendanceRecord
+from models.user import User
+from services.auth_service import AuthService
 from services.ticket_service import TicketService
 
 
@@ -18,6 +22,16 @@ from services.ticket_service import TicketService
 def setup_db():
     init_db(seed=True, force_seed=True)
     yield
+
+
+def _seeded_user_headers(user_id: Optional[str]) -> Dict[str, str]:
+    """Bearer header for a seeded account (usr-admin / usr-teacher); empty for anonymous."""
+    if user_id is None:
+        return {}
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        assert user is not None
+        return {"Authorization": f"Bearer {AuthService.create_access_token(user)}"}
 
 
 def test_backfill_course_enrollments_idempotency():
@@ -219,7 +233,11 @@ def test_batch_import_students_into_course():
         ],
         "enrolledAt": "2026-10-20",
     }
-    resp = client.post("/api/v1/courses/course-2/students/batch-import", json=payload)
+    resp = client.post(
+        "/api/v1/courses/course-2/students/batch-import",
+        json=payload,
+        headers=_seeded_user_headers("usr-admin"),
+    )
     assert resp.status_code == 201
     data = resp.json()
     assert data["courseId"] == "course-2"
@@ -259,3 +277,42 @@ def test_batch_import_students_into_course():
                 assert att is not None
                 assert att.status == "registered"
                 assert att.deducted_count == 0
+
+
+@pytest.mark.parametrize("caller_id", ["usr-teacher", None])
+def test_batch_import_by_non_admin_enrolls_without_ticket_pack(caller_id: Optional[str]):
+    """Teacher or anonymous batch-import still creates and enrolls new students, but provisions no pack."""
+    new_phone = f"0977-{uuid.uuid4().hex[:6]}"
+    payload = {
+        "students": [
+            {
+                "name": "非管理員匯入新生",
+                "phone": new_phone,
+                "initialPackType": "10_class",
+            },
+        ],
+        "enrolledAt": "2026-10-20",
+    }
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/courses/course-2/students/batch-import",
+        json=payload,
+        headers=_seeded_user_headers(caller_id),
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["createdStudentsCount"] == 1
+    assert data["enrolledCount"] == 1
+
+    with SessionLocal() as db:
+        new_stu = db.query(Student).filter(Student.phone == new_phone).first()
+        assert new_stu is not None
+        assert TicketService.get_active_pack(db, new_stu.id) is None
+        assert db.query(TicketPack).filter(TicketPack.student_id == new_stu.id).count() == 0
+
+        enr = db.query(CourseEnrollment).filter(
+            CourseEnrollment.course_id == "course-2",
+            CourseEnrollment.student_id == new_stu.id,
+        ).first()
+        assert enr is not None
+        assert enr.status == "active"

@@ -8,12 +8,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from database import init_db
+from routers.auth import router as auth_router
+from routers.users import router as users_router
 from routers.students import router as students_router
 from routers.sessions import router as sessions_router
 from routers.attendance import router as attendance_router
 from routers.system import router as system_router
 from routers.courses import router as courses_router
 from routers.schedule_polls import router as schedule_polls_router
+from routers.teacher_profiles import router as teacher_profiles_router
 
 
 @asynccontextmanager
@@ -38,12 +41,14 @@ app = FastAPI(
 )
 
 # CORS Configuration
-# Enables Angular frontend at http://localhost:4200 and http://127.0.0.1:4200
+# Enables Angular frontend at http://localhost:4200 and http://127.0.0.1:4200 / 4300
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:4200",
         "http://127.0.0.1:4200",
+        "http://localhost:4300",
+        "http://127.0.0.1:4300",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -51,20 +56,26 @@ app.add_middleware(
 )
 
 # Mount Routers under /api/v1 (Canonical REST routes)
+app.include_router(auth_router, prefix="/api/v1")
+app.include_router(users_router, prefix="/api/v1")
 app.include_router(students_router, prefix="/api/v1")
 app.include_router(sessions_router, prefix="/api/v1")
 app.include_router(attendance_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")
 app.include_router(courses_router, prefix="/api/v1")
 app.include_router(schedule_polls_router, prefix="/api/v1")
+app.include_router(teacher_profiles_router, prefix="/api/v1")
 
 # Also mount under /api for client convenience
+app.include_router(auth_router, prefix="/api")
+app.include_router(users_router, prefix="/api")
 app.include_router(students_router, prefix="/api")
 app.include_router(sessions_router, prefix="/api")
 app.include_router(attendance_router, prefix="/api")
 app.include_router(system_router, prefix="/api")
 app.include_router(courses_router, prefix="/api")
 app.include_router(schedule_polls_router, prefix="/api")
+app.include_router(teacher_profiles_router, prefix="/api")
 
 
 @app.get("/", tags=["Health"])
@@ -79,4 +90,4 @@ def health_check():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=8010, reload=True)

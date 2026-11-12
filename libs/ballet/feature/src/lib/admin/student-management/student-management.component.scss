@@ -792,6 +792,17 @@
       }
     }
 
+    .pack-adjust-error {
+      margin: 0 0 0.75rem;
+      padding: 0.6rem 0.9rem;
+      border: 1px solid var(--primary-border, #d4b8c0);
+      border-radius: var(--radius-md, 12px);
+      background: var(--primary-light, #f7eef1);
+      color: var(--primary, #8e5b69);
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+
     .table-responsive {
       width: 100%;
       max-width: 100%;
@@ -855,6 +866,82 @@
         text-align: center;
         padding: 2rem;
         color: #94a3b8;
+      }
+
+      // 方案名稱 / 總堂數 / 剩餘堂數不換行（表格外層 .table-responsive 負責水平捲動）
+      th,
+      .col-pack-type,
+      .col-pack-total,
+      .col-pack-remaining {
+        white-space: nowrap;
+      }
+
+      .pack-cell-remaining {
+        display: inline-flex;
+        align-items: center;
+      }
+
+      // 管理員逐堂微調：單列膠囊步進器 [− | N 堂 | +]
+      .pack-adjust-controls {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: nowrap;
+        padding: 0 0.125rem;
+        border: 1px solid var(--primary-border, #d4b8c0);
+        border-radius: var(--radius-pill, 9999px);
+        background: var(--card-bg, #ffffff);
+
+        .pack-remaining-value {
+          min-width: 3.25rem;
+          padding: 0 0.25rem;
+          text-align: center;
+          font-variant-numeric: tabular-nums;
+          color: var(--text-title, #263342);
+        }
+      }
+
+      .btn-pack-adjust {
+        flex-shrink: 0;
+        width: var(--touch-target-min, 44px);
+        height: var(--touch-target-min, 44px);
+        padding: 0;
+        border: none;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--primary, #8e5b69);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: background 0.15s ease, opacity 0.15s ease;
+
+        .pack-adjust-icon {
+          display: block;
+          width: 16px;
+          height: 16px;
+        }
+
+        // 僅支援滑鼠懸停之裝置套用 hover，避免 iOS 觸控後玫瑰底色殘留
+        @media (hover: hover) {
+          &:hover:not(:disabled) {
+            background: var(--primary-light, #f7eef1);
+          }
+        }
+
+        // 觸控點擊回饋
+        &:active:not(:disabled) {
+          background: var(--primary-light, #f7eef1);
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--primary, #8e5b69);
+          outline-offset: -2px;
+        }
+
+        &:disabled {
+          opacity: 0.35;
+          cursor: not-allowed;
+        }
       }
     }
   }

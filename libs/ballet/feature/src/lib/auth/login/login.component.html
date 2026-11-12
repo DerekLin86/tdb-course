@@ -1,0 +1,128 @@
+<main class="login-page">
+  <div class="login-card-container">
+    @if (!auth.isAuthenticated()) {
+      <div class="login-card">
+        <header class="card-header">
+          <div class="brand-badge">TRIPLE-D BALLET · 會員登入</div>
+          <h1 class="login-title">歡迎登入芭蕾課堂</h1>
+          <p class="login-subtitle">
+            使用 LINE 官方帳號快速登入，隨時查詢您的課堂點數、出勤紀錄與開課通知。
+          </p>
+        </header>
+
+        @if (errorMessage()) {
+          <div class="alert-error" role="alert">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="8" x2="12" y2="12"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+            <span>{{ errorMessage() }}</span>
+          </div>
+        }
+
+        <div class="action-section">
+          <button
+            type="button"
+            class="btn-line-login"
+            (click)="handleLineLogin()"
+            [disabled]="isLoggingIn()"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.627-.63h2.386c.349 0 .63.285.63.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.066.51.25l2.443 3.321V8.108c0-.345.282-.63.631-.63.345 0 .631.285.631.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.627-.63.349 0 .631.285.631.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.281.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314"/>
+            </svg>
+            <span>{{ isLoggingIn() ? '登入驗證中...' : '使用 LINE 帳號登入' }}</span>
+          </button>
+        </div>
+
+        <section class="benefits-section">
+          <h2 class="benefits-title">登入專屬功能</h2>
+          <ul class="benefits-list">
+            <li>
+              <span class="bullet-dot"></span>
+              <span><strong>課堂點數與票卡</strong>：即時查閱剩餘堂數與 14 天到期警示。</span>
+            </li>
+            <li>
+              <span class="bullet-dot"></span>
+              <span><strong>出席簽到歷程</strong>：調閱課堂手寫簽名存根與出勤紀錄。</span>
+            </li>
+            <li>
+              <span class="bullet-dot"></span>
+              <span><strong>自主請假便利</strong>：開課前 24 小時線上請假，免扣課堂點數。</span>
+            </li>
+          </ul>
+        </section>
+
+        <section class="dev-login-section">
+          <div class="dev-divider">
+            <span>開發快速登入 (Dev Mode)</span>
+          </div>
+          <div class="dev-btn-group">
+            <button
+              type="button"
+              class="btn-dev"
+              (click)="handleDevLogin('student', true)"
+            >
+              學員 (已綁定)
+            </button>
+            <button
+              type="button"
+              class="btn-dev"
+              (click)="handleDevLogin('student', false)"
+            >
+              學員 (審核中)
+            </button>
+            <button
+              type="button"
+              class="btn-dev"
+              (click)="handleDevLogin('teacher')"
+            >
+              授課教師
+            </button>
+            <button
+              type="button"
+              class="btn-dev"
+              (click)="handleDevLogin('admin')"
+            >
+              系統管理員
+            </button>
+          </div>
+        </section>
+      </div>
+    } @else {
+      <div class="login-card already-logged-in">
+        <header class="card-header">
+          <div class="brand-badge badge-active">已登入</div>
+          <h1 class="login-title">您好，{{ auth.currentUser()?.displayName }}</h1>
+          <p class="login-subtitle">
+            您目前已以 <strong>{{ auth.currentRole() }}</strong> 身分登入系統。
+          </p>
+        </header>
+
+        <div class="action-grid">
+          <button
+            type="button"
+            class="btn-primary-action"
+            (click)="goToProfile()"
+          >
+            檢視個人專區
+          </button>
+          <button
+            type="button"
+            class="btn-secondary-action"
+            (click)="goToKiosk()"
+          >
+            前往 iPad 簽到台
+          </button>
+          <button
+            type="button"
+            class="btn-logout-action"
+            (click)="handleLogout()"
+          >
+            登出目前帳號
+          </button>
+        </div>
+      </div>
+    }
+  </div>
+</main>
