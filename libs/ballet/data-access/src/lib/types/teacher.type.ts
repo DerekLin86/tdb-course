@@ -45,3 +45,9 @@ export interface TeacherProfile {
 /** PUT /teacher-profiles/{id} 請求本體；name / englishName 僅管理員可帶入 */
 export type UpdateTeacherProfilePayload = Omit<TeacherProfile, 'id' | 'userId' | 'name' | 'englishName'> &
   Partial<Pick<TeacherProfile, 'name' | 'englishName'>>;
+
+/** POST /teacher-profiles 請求本體（僅管理員）；後端同時建立教師占位帳號與檔案 */
+export interface CreateTeacherProfilePayload {
+  name: string;
+  englishName?: string;
+}

@@ -11,59 +11,95 @@
       <h1 class="page-heading">師資與教學理念</h1>
       <p class="page-subtitle">Triple Dream Ballet 創辦人與首席導師專屬介紹</p>
     </div>
-
-    @if (canEdit()) {
-    <div class="header-actions">
-      @if (!isEditing()) {
-        <button
-          type="button"
-          class="btn-edit-toggle"
-          (click)="startEditing()"
-          aria-label="編輯導師個人資料"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
-          </svg>
-          <span>編輯資料</span>
-        </button>
-      } @else {
-        <button
-          type="button"
-          class="btn-cancel-edit"
-          (click)="cancelEditing()"
-          aria-label="取消編輯"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-          <span>結束編輯</span>
-        </button>
-      }
-    </div>
-    }
   </header>
 
-  <!-- Teacher Selector (only when more than one profile exists) -->
-  @if (!isLoading() && hasMultipleTeachers()) {
-    <nav class="teacher-selector-bar" aria-label="師資檔案切換">
-      @for (profile of profiles(); track profile.id) {
-        <button
-          type="button"
-          class="teacher-tab-btn"
-          [class.active]="profile.id === teacher().id"
-          [attr.aria-pressed]="profile.id === teacher().id"
-          (click)="selectTeacher(profile.id)"
-        >
-          <span class="teacher-tab-name">{{ profile.name }}</span>
-          @if (profile.englishName) {
-            <span class="teacher-tab-en">{{ profile.englishName }}</span>
+  <!-- Teacher Layout: roster (multiple profiles, or admin for add-teacher; not rendered otherwise) + main column -->
+  <div class="teacher-layout" [class.has-roster]="showRoster()">
+    @if (showRoster()) {
+      <aside class="teacher-roster" aria-label="師資名單">
+        <div class="roster-header">
+          <h2 class="roster-title">師資名單</h2>
+          @if (auth.isAdmin()) {
+            <button
+              type="button"
+              class="btn-add-teacher"
+              [disabled]="isEditing() || isSubmittingCreate()"
+              (click)="openCreateModal()"
+              aria-label="新增師資"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              <span>新增師資</span>
+            </button>
           }
-        </button>
-      }
-    </nav>
-  }
+        </div>
+        @if (hasProfile()) {
+          <button
+            type="button"
+            class="roster-toggle"
+            [attr.aria-expanded]="isRosterOpen()"
+            aria-controls="teacher-roster-panel"
+            [attr.aria-label]="'切換師資，目前為 ' + teacher().name"
+            [disabled]="isEditing()"
+            (click)="toggleRoster()"
+          >
+            <span class="roster-avatar" aria-hidden="true">{{ teacher().avatarInitials || teacher().name.charAt(0) }}</span>
+            <span class="roster-toggle-name">{{ teacher().name }}</span>
+            <svg class="roster-toggle-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          @if (isEditing()) {
+            <p class="roster-lock-hint">編輯中無法切換師資，請先儲存或結束編輯</p>
+          }
+          <div id="teacher-roster-panel" class="roster-panel" [class.is-open]="isRosterOpen()">
+            @if (hasMultipleTeachers()) {
+              <input
+                type="search"
+                class="form-input roster-search"
+                aria-label="搜尋師資"
+                placeholder="搜尋姓名…"
+                [value]="rosterQuery()"
+                (input)="rosterQuery.set(eventValue($event))"
+              />
+            }
+            @if (filteredProfiles().length > 0) {
+              <ul class="roster-list">
+                @for (profile of filteredProfiles(); track profile.id) {
+                  <li>
+                    <button
+                      type="button"
+                      class="roster-item-btn"
+                      [class.active]="profile.id === teacher().id"
+                      [attr.aria-current]="profile.id === teacher().id ? 'true' : null"
+                      [disabled]="isEditing()"
+                      (click)="selectTeacher(profile.id)"
+                    >
+                      <span class="roster-avatar" aria-hidden="true">{{ profile.avatarInitials || profile.name.charAt(0) }}</span>
+                      <span class="roster-item-text">
+                        <span class="roster-item-name">{{ profile.name }}</span>
+                        @if (profile.englishName) {
+                          <span class="roster-item-en">{{ profile.englishName }}</span>
+                        }
+                        @if (profile.title) {
+                          <span class="roster-item-title">{{ profile.title }}</span>
+                        }
+                      </span>
+                    </button>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="roster-empty-hint">找不到符合的師資</p>
+            }
+          </div>
+        }
+      </aside>
+    }
 
+    <div class="teacher-main">
   <!-- Success Notification Banner -->
   @if (saveSuccessMessage()) {
     <div class="alert-success-banner" role="status">
@@ -89,6 +125,7 @@
 
   <!-- Interactive Edit Card -->
   @if (canEdit() && isEditing()) {
+    <div class="edit-mode-bar">
     <div class="edit-tab-bar" role="tablist" aria-label="編輯與預覽切換" (keydown)="onEditTabKeydown($event)">
       <button
         type="button"
@@ -112,6 +149,19 @@
         [attr.aria-controls]="editTab() === 'preview' ? 'teacher-edit-panel-preview' : null"
         (click)="selectEditTab('preview')"
       >預覽</button>
+    </div>
+      <button
+        type="button"
+        class="btn-cancel-edit"
+        (click)="cancelEditing()"
+        aria-label="取消編輯"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+        <span>結束編輯</span>
+      </button>
     </div>
 
     @if (editTab() === 'edit') {
@@ -412,6 +462,84 @@
       <ng-container [ngTemplateOutlet]="profileCards" />
     }
   }
+    </div>
+  </div>
+
+  <!-- Create Teacher Modal (admin only) -->
+  @if (auth.isAdmin() && isCreateModalOpen()) {
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="createTeacherTitle"
+      (click)="closeCreateModal()"
+      (keydown.escape)="closeCreateModal()"
+    >
+      <div class="create-teacher-modal" (click)="$event.stopPropagation()">
+        <header class="modal-header">
+          <span class="modal-prefix">NEW TEACHER · 新增師資</span>
+          <h3 id="createTeacherTitle" class="modal-title">建立教師專屬檔案</h3>
+        </header>
+
+        @if (createErrorMessage()) {
+          <div class="alert-error-banner" role="alert">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="8" x2="12" y2="12"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+            <span>{{ createErrorMessage() }}</span>
+          </div>
+        }
+
+        <div class="form-group">
+          <label for="newTeacherName" class="form-label">
+            <span>教師中文姓名</span>
+            <span class="label-required">*</span>
+          </label>
+          <input
+            #newTeacherNameInput
+            id="newTeacherName"
+            type="text"
+            class="form-input"
+            maxlength="50"
+            required
+            aria-required="true"
+            [value]="newTeacherName()"
+            (input)="newTeacherName.set(eventValue($event))"
+            placeholder="例如：陳雅筑"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="newTeacherEnglishName" class="form-label">
+            <span>英文姓名（選填）</span>
+          </label>
+          <input
+            id="newTeacherEnglishName"
+            type="text"
+            class="form-input"
+            maxlength="100"
+            [value]="newTeacherEnglishName()"
+            (input)="newTeacherEnglishName.set(eventValue($event))"
+            placeholder="例如：Ya-Chu Chen"
+          />
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn-cancel" [disabled]="isSubmittingCreate()" (click)="closeCreateModal()">取消</button>
+          <button
+            type="button"
+            class="btn-submit"
+            [disabled]="isSubmittingCreate() || !newTeacherName().trim()"
+            (click)="submitCreateTeacher()"
+          >
+            {{ isSubmittingCreate() ? '建立中...' : '確認新增' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  }
 </main>
 
 <!-- Profile cards: rendered from profileView() (saved data, or the draft while editing) -->
@@ -449,6 +577,22 @@
             </div>
           }
         </div>
+
+        @if (canEdit() && !isEditing()) {
+          <div class="hero-actions">
+            <button
+              type="button"
+              class="btn-edit-toggle"
+              (click)="startEditing()"
+              aria-label="編輯導師個人資料"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+              </svg>
+              <span>編輯資料</span>
+            </button>
+          </div>
+        }
       </div>
 
       @if (profileView().quote) {

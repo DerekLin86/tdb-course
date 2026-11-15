@@ -2,6 +2,7 @@
 Business logic for per-teacher profiles: listing, lazy creation (/me), and role-locked updates.
 """
 import json
+import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -16,6 +17,7 @@ from models.teacher_profile import (
 from models.user import User
 from schemas.teacher_profile import (
     ClassShowcaseItemSchema,
+    TeacherProfileCreateRequest,
     TeacherProfileResponse,
     TeacherProfileUpdateRequest,
 )
@@ -148,6 +150,39 @@ class TeacherProfileService:
         db.commit()
         db.refresh(profile)
         return TeacherProfileService.to_response(profile)
+
+    @staticmethod
+    def create_teacher_profile(
+        db: Session,
+        payload: TeacherProfileCreateRequest,
+    ) -> TeacherProfileResponse:
+        """Admin gate is enforced by the router. Creates a placeholder teacher User and its profile in one commit."""
+        # Full uuid4 hex: commit() upserts ON CONFLICT(id), so a short id could overwrite an existing user.
+        user_id = f"usr-{uuid.uuid4().hex}"
+        new_user = User(
+            id=user_id,
+            line_user_id=None,
+            display_name=payload.name,
+            role="teacher",
+            is_linked=0,
+            student_id=None,
+        )
+        new_profile = TeacherProfileModel(
+            id=f"tp-{user_id}",
+            user_id=user_id,
+            name=payload.name,
+            english_name=payload.english_name,
+            avatar_initials=derive_avatar_initials(payload.english_name or payload.name),
+        )
+        db.add(new_user)
+        db.add(new_profile)
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        db.refresh(new_profile)
+        return TeacherProfileService.to_response(new_profile)
 
     @staticmethod
     def update_profile(

@@ -33,12 +33,15 @@
 7. **離線回退只限「無法連線」**：以 API 為準的狀態若有內建預設資料，只有伺服器無法連線（非 `HttpErrorResponse`，或 status 為 0/502/503/504）時才顯示預設值；其他錯誤（4xx、500）顯示空狀態或錯誤訊息，不得以預設資料掩蓋。兩條分支各需一個 spec。
 8. **訂閱必須拆除**：`effect()` 內發起的訂閱以 `onCleanup(() => sub.unsubscribe())` 收尾，effect 只追蹤觸發條件（其餘讀取包在 `untracked(...)`）；元件方法內的訂閱使用 `takeUntilDestroyed(this.destroyRef)`。使用 `HttpTestingController` 的 spec 須於 `afterEach` 呼叫 `httpMock.verify()`。
 9. **樂觀更新回滾**：樂觀更新於 4xx/500 失敗時，以反向 delta 套用至「目前」狀態，不得還原呼叫前快照（整陣列或單筆皆同），以免覆蓋非同步期間的其他異動；同一筆資料請求進行中時停用其操作按鈕。失敗須在畫面上顯示錯誤（如 `role="alert"`），只寫入未被任何範本讀取的 signal（如 `lastSyncError`）視同靜默還原。spec 須斷言並行異動被保留、錯誤訊息出現於 DOM。
+10. **彈窗無障礙與樣式作用域**：新增 `role="dialog" aria-modal="true"` 彈窗時，開啟後以 `afterNextRender` 將焦點移至第一個輸入框（`(keydown.escape)` 綁在未聚焦容器上不會觸發），必填輸入加 `required` 與 `aria-required="true"`。彈窗沿用的既有 class（`.form-group`、`.form-label`、`.label-required`、`.btn-cancel`）須先 grep SCSS 確認未巢狀於其他父層（如 `.edit-card-section`），否則於彈窗作用域補規則；design token 不得自帶與 `styles.scss` 不同的 fallback（如 `var(--btn-radius, 9999px)`，實為 8px）。spec 須斷言開啟後焦點在該輸入框、Escape 關閉彈窗。
 
 ### Backend (`apps/api`) 規範
 1. **自製 SQLite ORM，非 SQLAlchemy**：`apps/api/database.py` 為自製 ORM。`Column(col_type, primary_key, nullable, default, unique, index, onupdate, foreign_key)` 的外鍵一律用關鍵字 `foreign_key=ForeignKey(...)`（位置參數會落入 `primary_key`），型別用 `String()`/`Text()`/`Integer()` 實例；`SelectQuery` 沒有 `.delete()`，只能 `Session.delete(instance)`；`create_all` 不產生 FK DDL；`commit()` 會 upsert 整個 identity map（含 query 讀出後被修改的物件）。引用任何 ORM API 前，先 grep `database.py` 確認方法存在。
 2. **既有資料庫遷移走 backfill**：`init_db()` 只在 `force_seed` 或 Student 為空時呼叫 `seed_mock_data(db)`，且 production 在 seed 前即 return。既有資料的搬移須寫成 `database.py` 內冪等的 `backfill_*`，於 production return 前以 try/except 呼叫，commit 失敗時 `rollback()`（參考 `backfill_course_enrollments`）；seed 不得覆寫 backfill 已指派的資料，並以測試證明。
 3. **整數欄位設上限**：Pydantic 整數欄位除 `ge` 外須設合理 `le`，避免超出 SQLite 64-bit 整數而在 commit 時拋 `OverflowError`（500）；補一個 422 測試。
 4. **權限收斂須盤點全部寫入路徑**：任務限制「誰能變更 X」時，計畫須以 grep 列出所有會寫入 X 的路徑並附 `file:line`：API 端點（含 batch/import 等間接建立）、呼叫這些端點的前端 state 方法、其 UI 入口與路由 guard。每條路徑標明「鎖定」或「明列排除」；task.md 未涵蓋的路徑須於計畫核准前提請使用者決定，並為每條鎖定路徑補非授權角色的負向測試。
+5. **新建主鍵須防碰撞並可回滾**：`Session.commit()` 以 `INSERT ... ON CONFLICT(id) DO UPDATE` 寫入（`database.py:480-484`），新資料主鍵碰撞會靜默覆寫既有列而不報錯。新 id 一律用完整 `uuid.uuid4().hex`（不得截斷如 `[:8]`），或 `add` 前斷言 `db.get(Model, id) is None`；同一請求新增多筆時，`commit()` 包 `try/except: db.rollback(); raise`。
+6. **字串欄位以 `StringConstraints` 驗證**：建立請求中須去空白的字串欄位用 `Annotated[str, StringConstraints(strip_whitespace=True, min_length=…, max_length=…)]`，選填者以 `= ""` 預設；不得用 `Optional[str]` 搭配自訂 `.strip()` validator（`null` 會在 validator 拋錯成 500，且 `max_length` 先於 strip 檢查）。範例見 `apps/api/schemas/teacher_profile.py:11-12`；補 `null`、純空白、超長各一個 422 測試。
 
 ---
 

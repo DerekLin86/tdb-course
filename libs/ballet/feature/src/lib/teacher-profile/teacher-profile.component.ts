@@ -1,4 +1,17 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+  viewChild
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule, DOCUMENT } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -8,6 +21,7 @@ import {
   BalletStateService,
   CareerMilestone,
   ClassShowcaseItem,
+  CreateTeacherProfilePayload,
   TeacherPhilosophyPoint,
   TeacherProfile,
   UpdateTeacherProfilePayload
@@ -16,6 +30,7 @@ import {
 const SAVE_SUCCESS_MESSAGE = '師資資料已成功更新並完成儲存';
 const SAVE_FAILED_MESSAGE = '儲存師資資料失敗，請稍後再試';
 const NAME_REQUIRED_MESSAGE = '請輸入教師姓名';
+const CREATE_FAILED_MESSAGE = '新增師資失敗，請稍後再試';
 
 function replaceAt<T>(list: readonly T[], index: number, value: T): T[] {
   return list.map((item, i) => (i === index ? value : item));
@@ -38,6 +53,12 @@ function toSaveErrorMessage(err: unknown): string {
   return typeof detail === 'string' && detail.trim() ? detail : SAVE_FAILED_MESSAGE;
 }
 
+/** 新增師資錯誤訊息：字串 detail 原樣顯示；Pydantic 422 陣列 detail 或其他錯誤一律顯示中文預設訊息 */
+function toCreateErrorMessage(err: unknown): string {
+  const detail = (err as { error?: { detail?: unknown } } | null)?.error?.detail;
+  return typeof detail === 'string' && detail.trim() ? detail.trim() : CREATE_FAILED_MESSAGE;
+}
+
 @Component({
   selector: 'app-teacher-profile',
   standalone: true,
@@ -51,6 +72,7 @@ export class TeacherProfileComponent {
   protected readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
 
   readonly profiles = this.state.teacherProfiles;
   readonly teacher = this.state.teacherProfile;
@@ -58,6 +80,23 @@ export class TeacherProfileComponent {
   readonly isLoading = computed<boolean>(() => !this.state.teacherProfilesReady());
   readonly hasProfile = computed<boolean>(() => this.profiles().length > 0);
   readonly hasMultipleTeachers = computed<boolean>(() => this.profiles().length > 1);
+
+  // 師資名單：多位老師時供切換；管理員一律顯示（承載新增師資）
+  readonly rosterQuery = signal('');
+  /** 窄螢幕名單展開狀態 */
+  readonly isRosterOpen = signal(false);
+  readonly showRoster = computed<boolean>(
+    () => !this.isLoading() && (this.hasMultipleTeachers() || this.auth.isAdmin())
+  );
+  /** 依姓名或英文姓名篩選（去空白、不分大小寫）；空查詢或不足兩位老師（無搜尋框）時回傳全部 */
+  readonly filteredProfiles = computed<TeacherProfile[]>(() => {
+    const list = this.profiles();
+    const query = this.rosterQuery().trim().toLowerCase();
+    if (!query || list.length < 2) return list;
+    return list.filter(
+      p => p.name.toLowerCase().includes(query) || p.englishName.toLowerCase().includes(query)
+    );
+  });
 
   readonly isOwnProfile = computed<boolean>(() => {
     const user = this.auth.currentUser();
@@ -102,6 +141,14 @@ export class TeacherProfileComponent {
   // 儲存狀態通知
   readonly saveSuccessMessage = signal<string | null>(null);
   readonly saveErrorMessage = signal<string | null>(null);
+
+  // 新增師資彈窗（僅管理員）
+  readonly isCreateModalOpen = signal(false);
+  readonly isSubmittingCreate = signal(false);
+  readonly newTeacherName = signal('');
+  readonly newTeacherEnglishName = signal('');
+  readonly createErrorMessage = signal<string | null>(null);
+  private readonly newTeacherNameInput = viewChild<ElementRef<HTMLInputElement>>('newTeacherNameInput');
 
   /** 草稿正規化結果（不含 name / englishName），儲存與預覽共用 */
   readonly draftPayload = computed<UpdateTeacherProfilePayload>(() => ({
@@ -173,9 +220,16 @@ export class TeacherProfileComponent {
   }
 
   selectTeacher(profileId: string): void {
-    this.isEditing.set(false);
+    // 編輯中禁止切換，避免靜默捨棄草稿
+    if (this.isEditing()) return;
+    this.isRosterOpen.set(false);
     this.clearMessages();
     this.state.selectTeacherProfile(profileId);
+  }
+
+  /** 窄螢幕名單展開 / 收合 */
+  toggleRoster(): void {
+    this.isRosterOpen.update(open => !open);
   }
 
   startEditing(): void {
@@ -199,6 +253,7 @@ export class TeacherProfileComponent {
     this.draftShowcaseClasses.set(current.showcaseClasses.map(c => ({ ...c, focusPoints: [...c.focusPoints] })));
     this.clearMessages();
     this.editTab.set('edit');
+    this.isRosterOpen.set(false);
     this.isEditing.set(true);
   }
 
@@ -262,6 +317,46 @@ export class TeacherProfileComponent {
       error: (err: unknown) => {
         this.isSaving.set(false);
         this.saveErrorMessage.set(toSaveErrorMessage(err));
+      }
+    });
+  }
+
+  openCreateModal(): void {
+    if (!this.auth.isAdmin() || this.isEditing() || this.isSubmittingCreate()) return;
+    this.resetCreateForm();
+    this.isCreateModalOpen.set(true);
+    // 彈窗渲染後將焦點移入姓名欄位，使 Escape 與鍵盤操作立即作用於彈窗
+    afterNextRender(() => this.newTeacherNameInput()?.nativeElement.focus(), { injector: this.injector });
+  }
+
+  closeCreateModal(): void {
+    if (this.isSubmittingCreate()) return;
+    this.isCreateModalOpen.set(false);
+    this.resetCreateForm();
+  }
+
+  /** 送出新增師資：成功後關閉彈窗，新檔案已由 state 設為選取，直接進入編輯模式 */
+  submitCreateTeacher(): void {
+    if (this.isSubmittingCreate()) return;
+    const name = this.newTeacherName().trim();
+    if (!name) {
+      this.createErrorMessage.set(NAME_REQUIRED_MESSAGE);
+      return;
+    }
+    const payload: CreateTeacherProfilePayload = { name, englishName: this.newTeacherEnglishName().trim() };
+
+    this.isSubmittingCreate.set(true);
+    this.createErrorMessage.set(null);
+    this.state.createTeacherProfile(payload).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => {
+        this.isSubmittingCreate.set(false);
+        this.isCreateModalOpen.set(false);
+        this.resetCreateForm();
+        this.startEditing();
+      },
+      error: (err: unknown) => {
+        this.isSubmittingCreate.set(false);
+        this.createErrorMessage.set(toCreateErrorMessage(err));
       }
     });
   }
@@ -364,6 +459,12 @@ export class TeacherProfileComponent {
 
   eventValue(event: Event): string {
     return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
+  }
+
+  private resetCreateForm(): void {
+    this.newTeacherName.set('');
+    this.newTeacherEnglishName.set('');
+    this.createErrorMessage.set(null);
   }
 
   private clearMessages(): void {

@@ -88,8 +88,8 @@ describe('TeacherProfileComponent (師資介紹與教學理念單元測試)', ()
       expect(nativeEl.textContent).toContain('敦南日光舞蹈排練室');
     });
 
-    it('僅一位老師時不渲染 .teacher-selector-bar，且離線模式不顯示載入卡片', () => {
-      expect(fixture.nativeElement.querySelector('.teacher-selector-bar')).toBeNull();
+    it('僅一位老師時不渲染師資名單列，且離線模式不顯示載入卡片', () => {
+      expect(fixture.nativeElement.querySelector('.teacher-roster .roster-item-btn')).toBeNull();
       expect(fixture.nativeElement.querySelector('.loading-profile-card')).toBeNull();
     });
   });
@@ -100,8 +100,8 @@ describe('TeacherProfileComponent (師資介紹與教學理念單元測試)', ()
       fixture.detectChanges();
     });
 
-    it('導師身分應渲染編輯按鈕容器 .header-actions', () => {
-      const headerActions = fixture.nativeElement.querySelector('.header-actions');
+    it('導師身分應渲染編輯按鈕 .btn-edit-toggle', () => {
+      const headerActions = fixture.nativeElement.querySelector('.btn-edit-toggle');
       expect(headerActions).not.toBeNull();
     });
 
@@ -172,8 +172,8 @@ describe('TeacherProfileComponent (師資介紹與教學理念單元測試)', ()
           fixture.detectChanges();
         });
 
-        it('不應渲染編輯按鈕容器 .header-actions', () => {
-          const headerActions = fixture.nativeElement.querySelector('.header-actions');
+        it('不應渲染編輯操作容器 .hero-actions', () => {
+          const headerActions = fixture.nativeElement.querySelector('.hero-actions');
           expect(headerActions).toBeNull();
         });
 
@@ -220,7 +220,7 @@ describe('TeacherProfileComponent (師資介紹與教學理念單元測試)', ()
 
         expect(component.canEdit()).toBe(c.canEdit);
         expect(component.canEditName()).toBe(c.canEditName);
-        expect(!!fixture.nativeElement.querySelector('.header-actions')).toBe(c.canEdit);
+        expect(!!fixture.nativeElement.querySelector('.btn-edit-toggle')).toBe(c.canEdit);
 
         component.startEditing();
         fixture.detectChanges();
@@ -615,7 +615,7 @@ describe('TeacherProfileComponent (後端載入狀態與多師資)', () => {
     render(admin);
     expect(el('.loading-profile-card')).not.toBeNull();
     [
-      '.hero-profile-card', '.empty-profile-card', '.teacher-selector-bar', '.header-actions',
+      '.hero-profile-card', '.empty-profile-card', '.teacher-roster', '.btn-edit-toggle',
       '.edit-card-section', '.credentials-badge-list', '.philosophy-grid', '.timeline-container', '.classes-grid'
     ].forEach(selector => expect(el(selector)).withContext(selector).toBeNull());
     expect(text()).not.toContain('林映璇');
@@ -633,8 +633,8 @@ describe('TeacherProfileComponent (後端載入狀態與多師資)', () => {
 
     expect(el('.empty-profile-card')).not.toBeNull();
     expect(el('.hero-profile-card')).toBeNull();
-    expect(el('.header-actions')).toBeNull();
-    expect(el('.teacher-selector-bar')).toBeNull();
+    expect(el('.btn-edit-toggle')).toBeNull();
+    expect(el('.roster-item-btn')).toBeNull();
     expect(component.canEdit()).toBeFalse();
     expect(text()).not.toContain('林映璇');
   });
@@ -660,22 +660,22 @@ describe('TeacherProfileComponent (後端載入狀態與多師資)', () => {
     expect(el('.loading-profile-card')).toBeNull();
     expect(el('.empty-profile-card')).not.toBeNull();
     expect(el('.hero-profile-card')).toBeNull();
-    expect(el('.header-actions')).toBeNull();
+    expect(el('.btn-edit-toggle')).toBeNull();
     expect(text()).not.toContain('林映璇');
   });
 
-  it('管理員於多位老師時可透過 .teacher-selector-bar 切換並編輯任一檔案', () => {
+  it('管理員於多位老師時可透過師資名單切換並編輯任一檔案', () => {
     render(admin);
     httpMock.expectOne(PROFILES_URL).flush([seeded, second]);
     fixture.detectChanges();
 
-    const tabs = fixture.nativeElement.querySelectorAll('.teacher-selector-bar .teacher-tab-btn');
+    const tabs = fixture.nativeElement.querySelectorAll('.teacher-roster .roster-item-btn');
     expect(tabs.length).toBe(2);
     (tabs[1] as HTMLButtonElement).click();
     fixture.detectChanges();
 
     expect(component.teacher().id).toBe('tp-usr-teacher-2');
-    expect(el('.header-actions')).not.toBeNull();
+    expect(el('.btn-edit-toggle')).not.toBeNull();
     expect(component.canEditName()).toBeTrue();
   });
 
@@ -686,12 +686,12 @@ describe('TeacherProfileComponent (後端載入狀態與多師資)', () => {
     fixture.detectChanges();
 
     expect(component.teacher().id).toBe('tp-usr-teacher-2');
-    expect(el('.header-actions')).not.toBeNull();
+    expect(el('.btn-edit-toggle')).not.toBeNull();
 
     component.selectTeacher('teacher-1');
     fixture.detectChanges();
     expect(component.canEdit()).toBeFalse();
-    expect(el('.header-actions')).toBeNull();
+    expect(el('.btn-edit-toggle')).toBeNull();
     expect(el('.edit-card-section')).toBeNull();
   });
 
@@ -701,7 +701,7 @@ describe('TeacherProfileComponent (後端載入狀態與多師資)', () => {
     fixture.detectChanges();
 
     [
-      '.teacher-selector-bar', '.credentials-badge-list', '.specialties-block', '.philosophy-grid',
+      '.teacher-roster .roster-item-btn', '.credentials-badge-list', '.specialties-block', '.philosophy-grid',
       '.timeline-container', '.classes-grid', '.quote-container', '.bio-narrative', '.teacher-title',
       '.teacher-en-name', '.studio-info-card', '.info-block'
     ].forEach(selector => expect(el(selector)).withContext(selector).toBeNull());
@@ -787,5 +787,374 @@ describe('TeacherProfileComponent (後端載入狀態與多師資)', () => {
 
     expect(component.isEditing()).toBeTrue();
     expect(el('.alert-error-banner')?.textContent).toContain('權限不足');
+  });
+
+  it('管理員切換至 tp-usr-teacher-2 後編輯姓名與英文姓名，PUT 至該檔案並更新畫面', () => {
+    render(admin);
+    httpMock.expectOne(PROFILES_URL).flush([seeded, second]);
+    fixture.detectChanges();
+
+    const tabs = fixture.nativeElement.querySelectorAll('.teacher-roster .roster-item-btn');
+    (tabs[1] as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(component.teacher().id).toBe('tp-usr-teacher-2');
+
+    component.startEditing();
+    component.draftName.set('陳雅筑 Updated');
+    component.draftEnglishName.set('Ya-Chu C.');
+    component.saveProfile();
+
+    const req = httpMock.expectOne(`${PROFILES_URL}/tp-usr-teacher-2`);
+    expect(req.request.method).toBe('PUT');
+    expect(req.request.body.name).toBe('陳雅筑 Updated');
+    expect(req.request.body.englishName).toBe('Ya-Chu C.');
+    req.flush({ ...second, name: '陳雅筑 Updated', englishName: 'Ya-Chu C.' });
+    fixture.detectChanges();
+
+    expect(component.isEditing()).toBeFalse();
+    expect(component.teacher().id).toBe('tp-usr-teacher-2');
+    expect(component.teacher().name).toBe('陳雅筑 Updated');
+    expect(text()).toContain('陳雅筑 Updated');
+    expect(text()).toContain('Ya-Chu C.');
+    expect(component.profiles().find(p => p.id === seeded.id)?.name).toBe('林映璇');
+  });
+
+  describe('師資名單（AC4 角色可視度與不留空容器）', () => {
+    // 教師角色先 flush /me 再 flush 清單（同 :684-685 慣例）
+    function flushProfiles(user: User | null, list: TeacherProfile[]): void {
+      if (user?.role === 'teacher') httpMock.expectOne(`${PROFILES_URL}/me`).flush(seeded);
+      httpMock.expectOne(PROFILES_URL).flush(list);
+      fixture.detectChanges();
+    }
+
+    function rosterRows(): HTMLButtonElement[] {
+      return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.teacher-roster .roster-item-btn'));
+    }
+
+    it('管理員且僅一位老師：.teacher-roster 含單一名單列與 .btn-add-teacher，無搜尋框', () => {
+      render(admin);
+      flushProfiles(admin, [seeded]);
+
+      expect(el('.teacher-roster')).not.toBeNull();
+      expect(rosterRows().length).toBe(1);
+      expect(el('.teacher-roster .btn-add-teacher')).not.toBeNull();
+      expect(el('.roster-search')).toBeNull();
+    });
+
+    it('管理員且多位老師：.teacher-roster 同時含名單、搜尋框與 .btn-add-teacher', () => {
+      render(admin);
+      flushProfiles(admin, [seeded, second]);
+
+      expect(el('.teacher-roster .roster-list')).not.toBeNull();
+      expect(rosterRows().length).toBe(2);
+      expect(el('.teacher-roster .roster-search')).not.toBeNull();
+      expect(el('.teacher-roster .btn-add-teacher')).not.toBeNull();
+    });
+
+    const nonAdmins: { label: string; user: User | null }[] = [
+      { label: '教師', user: createUser('teacher', '林映璇') },
+      { label: '學員', user: createUser('student', '學員測試') },
+      { label: '訪客', user: null }
+    ];
+
+    nonAdmins.forEach(({ label, user }) => {
+      it(`${label}且多位老師：.teacher-roster 僅含名單，無 .btn-add-teacher`, () => {
+        render(user);
+        flushProfiles(user, [seeded, second]);
+
+        expect(rosterRows().length).toBe(2);
+        expect(el('.btn-add-teacher')).toBeNull();
+      });
+
+      it(`${label}且僅一位老師：不渲染 .teacher-roster 空容器`, () => {
+        render(user);
+        flushProfiles(user, [seeded]);
+
+        expect(el('.teacher-roster')).toBeNull();
+        expect(el('.btn-add-teacher')).toBeNull();
+      });
+    });
+
+    it('管理員編輯中 .btn-add-teacher 為 disabled，避免草稿遺失', () => {
+      render(admin);
+      flushProfiles(admin, [seeded]);
+      expect((el('.btn-add-teacher') as HTMLButtonElement).disabled).toBeFalse();
+
+      component.startEditing();
+      fixture.detectChanges();
+      expect((el('.btn-add-teacher') as HTMLButtonElement).disabled).toBeTrue();
+    });
+
+    describe('師資名單與情境操作（新增）', () => {
+      it('頁首僅含標題區塊，不含任何按鈕（管理員）', () => {
+        render(admin);
+        flushProfiles(admin, [seeded, second]);
+
+        expect(el('.page-header-row')).not.toBeNull();
+        expect(el('.page-header-row button')).toBeNull();
+      });
+
+      it('.btn-edit-toggle 位於 .hero-profile-card 內；編輯中之預覽分頁不渲染 .hero-actions', () => {
+        render(admin);
+        flushProfiles(admin, [seeded]);
+        expect(el('.hero-profile-card .hero-actions .btn-edit-toggle')).not.toBeNull();
+
+        (el('.btn-edit-toggle') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        (el('#teacher-edit-tab-preview') as HTMLButtonElement).click();
+        fixture.detectChanges();
+
+        expect(component.isEditing()).toBeTrue();
+        expect(el('.preview-tabpanel .hero-profile-card')).not.toBeNull();
+        expect(el('.hero-actions')).toBeNull();
+      });
+
+      it('學員檢視時不渲染 .hero-actions 空容器', () => {
+        const student = createUser('student', '學員測試');
+        render(student);
+        flushProfiles(student, [seeded, second]);
+
+        expect(el('.hero-profile-card')).not.toBeNull();
+        expect(el('.hero-actions')).toBeNull();
+      });
+
+      it('編輯中 .edit-mode-bar 含分頁列與 .btn-cancel-edit，點擊後結束編輯', () => {
+        render(admin);
+        flushProfiles(admin, [seeded]);
+        expect(el('.edit-mode-bar')).toBeNull();
+
+        component.startEditing();
+        fixture.detectChanges();
+        expect(el('.edit-mode-bar .edit-tab-bar[role="tablist"]')).not.toBeNull();
+        const cancel = el('.edit-mode-bar .btn-cancel-edit') as HTMLButtonElement;
+        expect(cancel).not.toBeNull();
+
+        cancel.click();
+        fixture.detectChanges();
+        expect(component.isEditing()).toBeFalse();
+        expect(el('.edit-mode-bar')).toBeNull();
+        expect(el('.hero-actions .btn-edit-toggle')).not.toBeNull();
+      });
+
+      it('選取之名單列帶 aria-current="true"，其餘列無此屬性', () => {
+        render(admin);
+        flushProfiles(admin, [seeded, second]);
+        expect(component.teacher().id).toBe(seeded.id);
+
+        let rows = rosterRows();
+        expect(rows[0].getAttribute('aria-current')).toBe('true');
+        expect(rows[1].hasAttribute('aria-current')).toBeFalse();
+
+        rows[1].click();
+        fixture.detectChanges();
+        rows = rosterRows();
+        expect(component.teacher().id).toBe(second.id);
+        expect(rows[0].hasAttribute('aria-current')).toBeFalse();
+        expect(rows[1].getAttribute('aria-current')).toBe('true');
+      });
+
+      it('搜尋依姓名與英文姓名（不分大小寫）篩選；無符合時顯示 .roster-empty-hint 且不渲染 .roster-list', () => {
+        render(admin);
+        flushProfiles(admin, [seeded, second]);
+        const search = el('.roster-search') as HTMLInputElement;
+        const typeQuery = (value: string): void => {
+          search.value = value;
+          search.dispatchEvent(new Event('input'));
+          fixture.detectChanges();
+        };
+        const names = (): string[] =>
+          Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.roster-item-name')).map(n => (n.textContent ?? '').trim());
+
+        typeQuery('陳雅');
+        expect(names()).toEqual(['陳雅筑']);
+
+        typeQuery('  cYnThIa ');
+        expect(names()).toEqual(['林映璇']);
+
+        typeQuery('不存在的老師');
+        expect(el('.roster-list')).toBeNull();
+        expect(el('.roster-empty-hint')?.textContent).toContain('找不到符合的師資');
+
+        typeQuery('');
+        expect(names().length).toBe(2);
+        expect(el('.roster-empty-hint')).toBeNull();
+      });
+
+      it('編輯中名單列與 .roster-toggle 皆停用，selectTeacher 不切換且保留草稿；startEditing 收合名單', () => {
+        render(admin);
+        flushProfiles(admin, [seeded, second]);
+        component.toggleRoster();
+        expect(component.isRosterOpen()).toBeTrue();
+
+        component.startEditing();
+        component.draftQuote.set('尚未儲存的草稿');
+        fixture.detectChanges();
+
+        expect(component.isRosterOpen()).toBeFalse();
+        const rows = rosterRows();
+        expect(rows.length).toBe(2);
+        rows.forEach(row => expect(row.disabled).toBeTrue());
+        expect((el('.roster-toggle') as HTMLButtonElement).disabled).toBeTrue();
+        expect(el('.roster-lock-hint')).not.toBeNull();
+        expect(el('#teacher-roster-panel .roster-lock-hint')).toBeNull();
+        expect(el('.roster-toggle + .roster-lock-hint')).not.toBeNull();
+
+        component.selectTeacher(second.id);
+        fixture.detectChanges();
+        expect(component.teacher().id).toBe(seeded.id);
+        expect(component.isEditing()).toBeTrue();
+        expect(component.draftQuote()).toBe('尚未儲存的草稿');
+      });
+
+      it('.roster-toggle 點擊切換 aria-expanded；選取師資後重設為 false', () => {
+        render(admin);
+        flushProfiles(admin, [seeded, second]);
+        const toggle = el('.roster-toggle') as HTMLButtonElement;
+        expect(toggle.getAttribute('aria-expanded')).toBe('false');
+        expect(toggle.getAttribute('aria-controls')).toBe('teacher-roster-panel');
+        expect(toggle.getAttribute('aria-label')).toBe('切換師資，目前為 林映璇');
+
+        toggle.click();
+        fixture.detectChanges();
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+        expect(el('#teacher-roster-panel.is-open')).not.toBeNull();
+
+        toggle.click();
+        fixture.detectChanges();
+        expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+        toggle.click();
+        fixture.detectChanges();
+        rosterRows()[1].click();
+        fixture.detectChanges();
+        expect(component.teacher().id).toBe(second.id);
+        expect(el('.roster-toggle')?.getAttribute('aria-expanded')).toBe('false');
+        expect(el('.roster-toggle')?.getAttribute('aria-label')).toBe('切換師資，目前為 陳雅筑');
+        expect(el('#teacher-roster-panel.is-open')).toBeNull();
+      });
+
+      it('管理員且無任何師資：.teacher-roster 僅含 .btn-add-teacher，無名單、搜尋框與切換鈕', () => {
+        render(admin);
+        flushProfiles(admin, []);
+
+        expect(el('.empty-profile-card')).not.toBeNull();
+        expect(el('.teacher-roster .btn-add-teacher')).not.toBeNull();
+        ['.roster-toggle', '#teacher-roster-panel', '.roster-search', '.roster-list', '.roster-empty-hint']
+          .forEach(selector => expect(el(selector)).withContext(selector).toBeNull());
+      });
+    });
+  });
+
+  describe('新增師資彈窗（AC5 建立流程、AC7 訂閱銷毀）', () => {
+    const created: TeacherProfile = { ...blankProfile('tp-usr-new00001', 'usr-new00001', '王怡君'), englishName: 'Yi-Chun Wang' };
+
+    function submitButton(): HTMLButtonElement {
+      return el('.create-teacher-modal .btn-submit') as HTMLButtonElement;
+    }
+
+    function setInput(selector: string, value: string): void {
+      const input = el(selector) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+    }
+
+    // 管理員單一師資 → 開啟彈窗 → 填寫 → 送出；回傳前斷言送出中按鈕停用
+    function openAndSubmit(name: string, englishName: string): void {
+      render(admin);
+      httpMock.expectOne(PROFILES_URL).flush([seeded]);
+      fixture.detectChanges();
+
+      (el('.btn-add-teacher') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(el('.modal-backdrop[role="dialog"]')).not.toBeNull();
+
+      setInput('#newTeacherName', name);
+      setInput('#newTeacherEnglishName', englishName);
+      fixture.detectChanges();
+      expect(submitButton().disabled).toBeFalse();
+
+      submitButton().click();
+      fixture.detectChanges();
+      expect(submitButton().disabled).toBeTrue();
+    }
+
+    it('201 後關閉彈窗、選取新檔案並直接進入編輯模式', () => {
+      openAndSubmit(' 王怡君 ', 'Yi-Chun Wang');
+
+      const req = httpMock.expectOne(PROFILES_URL);
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body).toEqual({ name: '王怡君', englishName: 'Yi-Chun Wang' });
+      req.flush(created, { status: 201, statusText: 'Created' });
+      fixture.detectChanges();
+
+      expect(el('.modal-backdrop')).toBeNull();
+      expect(component.profiles().length).toBe(2);
+      expect(component.teacher().id).toBe('tp-usr-new00001');
+      expect(component.isEditing()).toBeTrue();
+      expect(component.draftName()).toBe('王怡君');
+      expect(fixture.nativeElement.querySelectorAll('.teacher-roster .roster-item-btn').length).toBe(2);
+    });
+
+    [
+      { label: '422 字串 detail', body: { detail: '姓名長度過長' }, status: 422, statusText: 'Unprocessable Entity', message: '姓名長度過長' },
+      {
+        label: '422 Pydantic 陣列 detail',
+        body: { detail: [{ msg: 'String should have at most 50 characters' }] },
+        status: 422,
+        statusText: 'Unprocessable Entity',
+        message: '新增師資失敗，請稍後再試'
+      },
+      { label: '500', body: { detail: 'Internal Server Error' }, status: 500, statusText: 'Internal Server Error', message: 'Internal Server Error' }
+    ].forEach(({ label, body, status, statusText, message }) => {
+      it(`後端 ${label} 時於彈窗顯示 role="alert"、清單不變並重新啟用送出鈕`, () => {
+        openAndSubmit('王怡君', '');
+
+        httpMock.expectOne(PROFILES_URL).flush(body, { status, statusText });
+        fixture.detectChanges();
+
+        const alert = el('.create-teacher-modal [role="alert"]');
+        expect(alert).not.toBeNull();
+        expect(alert?.textContent).toContain(message);
+        expect(alert?.textContent).not.toContain('String should');
+        expect(component.profiles().length).toBe(1);
+        expect(component.teacher().id).toBe(seeded.id);
+        expect(component.isEditing()).toBeFalse();
+        expect(submitButton().disabled).toBeFalse();
+      });
+    });
+
+    it('元件銷毀時取消進行中的建立請求（takeUntilDestroyed），不附加檔案', () => {
+      openAndSubmit('王怡君', '');
+      const req = httpMock.expectOne(PROFILES_URL);
+
+      fixture.destroy();
+
+      expect(req.cancelled).toBeTrue();
+      expect(component.profiles().length).toBe(1);
+    });
+
+    it('開啟彈窗後焦點移至 #newTeacherName，按 Escape 關閉彈窗', async () => {
+      render(admin);
+      httpMock.expectOne(PROFILES_URL).flush([seeded]);
+      // 將 fixture 視圖納入 ApplicationRef.tick：點擊後的 zone tick 先渲染彈窗再執行 afterNextRender
+      fixture.autoDetectChanges();
+
+      (el('.btn-add-teacher') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const nameInput = el('#newTeacherName') as HTMLInputElement;
+      expect(nameInput).not.toBeNull();
+      expect(nameInput.required).toBeTrue();
+      expect(nameInput.getAttribute('aria-required')).toBe('true');
+      expect(document.activeElement).toBe(nameInput);
+
+      nameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(el('.modal-backdrop')).toBeNull();
+      expect(component.isCreateModalOpen()).toBeFalse();
+    });
   });
 });

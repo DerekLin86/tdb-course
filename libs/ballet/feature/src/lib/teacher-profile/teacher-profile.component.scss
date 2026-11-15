@@ -50,48 +50,6 @@
   }
 }
 
-.header-actions {
-  display: flex;
-  align-items: center;
-
-  .btn-edit-toggle,
-  .btn-cancel-edit {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.5rem 1rem;
-    border-radius: var(--radius-md, 12px);
-    font-size: 0.875rem;
-    font-weight: 600;
-    min-height: var(--touch-target-min, 44px);
-    cursor: pointer;
-    transition: all 0.2s ease;
-  }
-
-  .btn-edit-toggle {
-    background: var(--card-bg, #ffffff);
-    color: var(--primary, #8e5b69);
-    border: 1.5px solid var(--primary-border, #d4b8c0);
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
-
-    &:hover {
-      background: var(--primary-light, #f7eef1);
-      border-color: var(--primary, #8e5b69);
-    }
-  }
-
-  .btn-cancel-edit {
-    background: #f1f5f9;
-    color: #475569;
-    border: 1px solid #cbd5e1;
-
-    &:hover {
-      background: #e2e8f0;
-      color: #1e293b;
-    }
-  }
-}
-
 .alert-success-banner {
   display: flex;
   align-items: center;
@@ -908,16 +866,6 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 1rem;
-
-    .header-actions {
-      width: 100%;
-
-      .btn-edit-toggle,
-      .btn-cancel-edit {
-        width: 100%;
-        justify-content: center;
-      }
-    }
   }
 
   .hero-profile-card {
@@ -999,61 +947,8 @@
 }
 
 // ---------------------------------------------------------------------------
-// Teacher selector, error banner, loading / empty states
+// Error banner, loading / empty states
 // ---------------------------------------------------------------------------
-.teacher-selector-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  width: fit-content;
-  max-width: 100%;
-  padding: 0.4rem;
-  border-radius: var(--radius-xl, 20px);
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid var(--border-subtle, #e5ecf3);
-  box-shadow: 0 2px 10px rgba(45, 62, 80, 0.04);
-
-  .teacher-tab-btn {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.4rem;
-    padding: 0.5rem 1rem;
-    min-height: var(--touch-target-min, 44px);
-    border: 1px solid transparent;
-    border-radius: var(--radius-pill, 9999px);
-    background: transparent;
-    color: var(--text-body, #475569);
-    font-size: 0.9rem;
-    font-weight: 600;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
-
-    &:hover {
-      background: var(--primary-light, #f7eef1);
-      color: var(--primary, #8e5b69);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--primary-border, #d4b8c0);
-      outline-offset: 2px;
-    }
-
-    &.active {
-      background: var(--card-bg, #ffffff);
-      color: var(--primary, #8e5b69);
-      border-color: var(--primary-border, #d4b8c0);
-      box-shadow: 0 4px 12px rgba(142, 91, 105, 0.12);
-    }
-
-    .teacher-tab-en {
-      font-size: 0.775rem;
-      font-weight: 500;
-      color: var(--text-muted, #64748b);
-    }
-  }
-}
-
 .alert-error-banner {
   display: flex;
   align-items: center;
@@ -1309,14 +1204,539 @@
 }
 
 @include iphone {
-  .teacher-selector-bar {
-    width: 100%;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-
   .edit-card-section .form-grid-2 {
     grid-template-columns: 1fr;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Teacher roster (sidebar on desktop, collapsible picker below), contextual
+// edit actions and create-teacher modal
+// ---------------------------------------------------------------------------
+.teacher-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+
+  @include desktop {
+    &.has-roster {
+      display: grid;
+      grid-template-columns: 264px minmax(0, 1fr);
+      gap: 1.75rem;
+      align-items: start;
+    }
+  }
+}
+
+.teacher-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+  min-width: 0;
+}
+
+.teacher-roster {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-lg);
+  border-radius: var(--card-radius);
+  border: 1px solid var(--border-subtle);
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+
+  .roster-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xs);
+  }
+
+  .roster-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-title);
+    letter-spacing: 0.02em;
+  }
+
+  .btn-add-teacher {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: 0.55rem 1.1rem;
+    min-height: var(--touch-target-min);
+    border: 1px solid var(--primary-border);
+    border-radius: var(--btn-radius);
+    background: var(--card-bg);
+    color: var(--primary);
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+
+    &:hover:not(:disabled) {
+      background: var(--primary-light);
+      color: var(--primary-hover);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--primary-border);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+  }
+
+  .roster-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--primary-light);
+    color: var(--primary);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  .roster-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    width: 100%;
+    min-height: var(--touch-target-min);
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--card-bg);
+    color: var(--text-title);
+    font-family: inherit;
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.2s ease, border-color 0.2s ease;
+
+    .roster-toggle-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .roster-toggle-chevron {
+      flex-shrink: 0;
+      color: var(--text-muted);
+      transition: transform 0.2s ease;
+    }
+
+    &[aria-expanded='true'] .roster-toggle-chevron {
+      transform: rotate(180deg);
+    }
+
+    &:hover:not(:disabled) {
+      background: var(--primary-light);
+      border-color: var(--primary-border);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--primary-border);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    @include desktop {
+      display: none;
+    }
+  }
+
+  .roster-panel {
+    display: none;
+    flex-direction: column;
+    gap: var(--space-sm);
+
+    &.is-open {
+      display: flex;
+    }
+
+    @include desktop {
+      display: flex;
+    }
+  }
+
+  .roster-search {
+    width: 100%;
+    min-height: var(--input-height-base);
+    padding: 0.55rem 0.9rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--btn-radius);
+    background: var(--card-bg);
+    color: var(--text-title);
+    font-family: inherit;
+    font-size: 1rem; // >= 16px avoids iOS Safari focus zoom
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+
+    &::placeholder {
+      color: var(--text-muted);
+    }
+
+    &:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px var(--primary-light);
+    }
+  }
+
+  .roster-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xxs);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    @include desktop {
+      max-height: calc(100vh - 14rem);
+      overflow-y: auto;
+    }
+  }
+
+  .roster-item-btn {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    width: 100%;
+    min-height: var(--touch-target-min);
+    padding: var(--space-xs) var(--space-sm);
+    border: none;
+    border-radius: var(--radius-md);
+    background: transparent;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.2s ease;
+
+    &:hover:not(:disabled) {
+      background: var(--primary-light);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--primary-border);
+      outline-offset: 2px;
+    }
+
+    &.active {
+      background: var(--primary-light);
+
+      &::before {
+        content: '';
+        position: absolute;
+        top: var(--space-xs);
+        bottom: var(--space-xs);
+        left: 0;
+        width: 3px;
+        border-radius: var(--radius-pill);
+        background: var(--primary);
+      }
+    }
+
+    &:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+  }
+
+  .roster-item-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+
+  .roster-item-name {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--text-title);
+  }
+
+  .roster-item-en,
+  .roster-item-title {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .roster-empty-hint,
+  .roster-lock-hint {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+  }
+
+  .roster-empty-hint {
+    padding: var(--space-sm) var(--space-xs);
+    text-align: center;
+  }
+}
+
+.hero-actions {
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-left: auto;
+}
+
+.edit-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+
+  .edit-tab-bar {
+    align-self: center;
+  }
+}
+
+.hero-actions .btn-edit-toggle,
+.edit-mode-bar .btn-cancel-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-md, 12px);
+  font-size: 0.875rem;
+  font-weight: 600;
+  min-height: var(--touch-target-min, 44px);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.hero-actions .btn-edit-toggle {
+  background: var(--card-bg, #ffffff);
+  color: var(--primary, #8e5b69);
+  border: 1.5px solid var(--primary-border, #d4b8c0);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
+
+  &:hover {
+    background: var(--primary-light, #f7eef1);
+    border-color: var(--primary, #8e5b69);
+  }
+}
+
+.edit-mode-bar .btn-cancel-edit {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+
+  &:hover {
+    background: #e2e8f0;
+    color: #1e293b;
+  }
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-md);
+  background: rgba(38, 51, 66, 0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.create-teacher-modal {
+  width: 100%;
+  max-width: 440px;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding: var(--space-xl);
+  border-radius: var(--card-radius);
+  border: 1px solid var(--border-subtle);
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+
+  .modal-header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xxs);
+  }
+
+  .modal-prefix {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: var(--primary);
+  }
+
+  .modal-title {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text-title);
+  }
+
+  .alert-error-banner {
+    box-shadow: none;
+  }
+
+  .form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .form-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-title);
+  }
+
+  .label-required {
+    margin-left: 0.2rem;
+    color: var(--primary);
+  }
+
+  .form-input {
+    width: 100%;
+    min-height: var(--input-height-base);
+    padding: 0.65rem 0.85rem;
+    border: 1.5px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--card-bg);
+    color: var(--text-title);
+    font-family: inherit;
+    font-size: 1rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px var(--primary-light);
+    }
+  }
+
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+    padding-top: var(--space-xs);
+  }
+
+  .btn-cancel,
+  .btn-submit {
+    min-height: var(--touch-target-min);
+    padding: 0.6rem 1.15rem;
+    border-radius: var(--btn-radius);
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+
+    &:focus-visible {
+      outline: 2px solid var(--primary-border);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+  }
+
+  .btn-cancel {
+    border: 1px solid var(--border-subtle);
+    background: var(--card-bg);
+    color: var(--text-body);
+
+    &:hover:not(:disabled) {
+      border-color: var(--primary-border);
+      color: var(--text-title);
+    }
+  }
+
+  .btn-submit {
+    border: 1px solid var(--primary);
+    background: var(--primary);
+    color: var(--card-bg);
+
+    &:hover:not(:disabled) {
+      border-color: var(--primary-hover);
+      background: var(--primary-hover);
+    }
+  }
+}
+
+@include iphone {
+  .teacher-layout {
+    gap: 1.25rem;
+  }
+
+  .teacher-roster {
+    padding: var(--space-md);
+  }
+
+  .hero-actions {
+    width: 100%;
+    margin-left: 0;
+
+    .btn-edit-toggle {
+      width: 100%;
+      justify-content: center;
+    }
+  }
+
+  .edit-mode-bar {
+    flex-direction: column;
+    align-items: stretch;
+
+    .edit-tab-bar {
+      align-self: stretch;
+    }
+
+    .btn-cancel-edit {
+      width: 100%;
+      justify-content: center;
+    }
+  }
+
+  .create-teacher-modal {
+    padding: var(--space-lg);
+    border-radius: var(--radius-2xl);
+
+    .modal-actions {
+      flex-direction: column-reverse;
+
+      .btn-cancel,
+      .btn-submit {
+        width: 100%;
+      }
+    }
   }
 }

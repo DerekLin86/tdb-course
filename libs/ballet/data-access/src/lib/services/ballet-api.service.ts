@@ -45,7 +45,8 @@ import {
   StudentSchedulePoll,
   StudentCoursePollOverview,
   TeacherProfile,
-  UpdateTeacherProfilePayload
+  UpdateTeacherProfilePayload,
+  CreateTeacherProfilePayload
 } from '../types';
 
 @Injectable({
@@ -316,6 +317,12 @@ export class BalletApiService {
   updateTeacherProfile(profileId: string, payload: UpdateTeacherProfilePayload): Observable<TeacherProfile> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
     return this.http.put<TeacherProfile>(`${this.baseUrl}/teacher-profiles/${profileId}`, payload);
+  }
+
+  /** 管理員新增師資（後端同時建立教師占位帳號與檔案，回應 201） */
+  createTeacherProfile(payload: CreateTeacherProfilePayload): Observable<TeacherProfile> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.post<TeacherProfile>(`${this.baseUrl}/teacher-profiles`, payload);
   }
 
   // 6. System Utility

@@ -9,7 +9,7 @@ import { SchedulePoll, StudentSchedulePoll, StudentCoursePollOverview, PollStatu
 import { User } from '../types/user.type';
 import { StudentWithActivePack, TicketPack } from '../types/student.type';
 import { ClassSession, AttendanceRecord, StudentBatchImportItem } from '../types/attendance.type';
-import { TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
+import { CreateTeacherProfilePayload, TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
 
 describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機無網路相容性)', () => {
   let service: BalletStateService;
@@ -2328,6 +2328,43 @@ describe('BalletStateService (師資檔案 API 整合)', () => {
     req.flush({ ...service.getDefaultTeacherProfile(), quote: '新座右銘' });
     expect(service.teacherProfile().quote).toBe('新座右銘');
   });
+
+  it('createTeacherProfile() 應 POST，於 201 後附加至 teacherProfiles 並設為 selectedTeacherProfileId', () => {
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).flush([blank('teacher-1', 'usr-teacher', '林映璇')]);
+
+    const payload: CreateTeacherProfilePayload = { name: '陳雅筑', englishName: 'Ya-Chu Chen' };
+    const created: TeacherProfile = { ...blank('tp-usr-new', 'usr-new', '陳雅筑'), englishName: 'Ya-Chu Chen' };
+    let result: TeacherProfile | undefined;
+    service.createTeacherProfile(payload).subscribe(p => (result = p));
+
+    const req = httpMock.expectOne(profilesUrl);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual(payload);
+    expect(service.teacherProfiles().length).toBe(1);
+    req.flush(created, { status: 201, statusText: 'Created' });
+
+    expect(result).toEqual(created);
+    expect(service.teacherProfiles().map(p => p.id)).toEqual(['teacher-1', 'tp-usr-new']);
+    expect(service.selectedTeacherProfileId()).toBe('tp-usr-new');
+    expect(service.teacherProfile().name).toBe('陳雅筑');
+  });
+
+  it('createTeacherProfile() 後端 500 時不附加檔案亦不變更選取', () => {
+    service.loadTeacherProfiles(null).subscribe();
+    httpMock.expectOne(profilesUrl).flush([blank('teacher-1', 'usr-teacher', '林映璇')]);
+
+    let status = 0;
+    service.createTeacherProfile({ name: '陳雅筑' }).subscribe({
+      next: () => fail('應該拋出錯誤'),
+      error: (err: HttpErrorResponse) => (status = err.status)
+    });
+    httpMock.expectOne(profilesUrl).flush({ detail: 'Internal Server Error' }, serverError);
+
+    expect(status).toBe(500);
+    expect(service.teacherProfiles().map(p => p.id)).toEqual(['teacher-1']);
+    expect(service.selectedTeacherProfileId()).toBe('teacher-1');
+  });
 });
 
 describe('BalletStateService (師資檔案離線模式)', () => {
@@ -2355,6 +2392,18 @@ describe('BalletStateService (師資檔案離線模式)', () => {
       expect(updated.name).toBe('林映璇');
       expect(service.teacherProfile().title).toBe('藝術總監');
       done();
+    });
+  });
+
+  it('無 HttpClient 時 createTeacherProfile() 回傳錯誤且不產生本機假檔案', (done) => {
+    const before = service.teacherProfiles();
+    service.createTeacherProfile({ name: '陳雅筑' }).subscribe({
+      next: () => fail('應該拋出錯誤'),
+      error: (err: Error) => {
+        expect(err.message).toBe('無法連線至伺服器');
+        expect(service.teacherProfiles()).toEqual(before);
+        done();
+      }
     });
   });
 });

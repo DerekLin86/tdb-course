@@ -23,7 +23,7 @@ import {
   DeleteCourseResponse,
 } from '../types/api.type';
 import { SchedulePoll, StudentSchedulePoll, StudentCoursePollOverview } from '../types/schedule-poll.type';
-import { TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
+import { CreateTeacherProfilePayload, TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
 
 describe('BalletApiService', () => {
   let service: BalletApiService;
@@ -711,6 +711,16 @@ describe('BalletApiService', () => {
       expect('name' in req.request.body).toBeFalse();
       req.flush({ ...profile, quote: '新座右銘' });
     });
+
+    it('createTeacherProfile() 應發送 POST 請求至 /teacher-profiles 並帶入 payload', () => {
+      const payload: CreateTeacherProfilePayload = { name: '陳雅筑', englishName: 'Ya-Chu Chen' };
+      const created: TeacherProfile = { ...profile, id: 'tp-usr-new', userId: 'usr-new', name: '陳雅筑', englishName: 'Ya-Chu Chen' };
+      service.createTeacherProfile(payload).subscribe(p => expect(p).toEqual(created));
+      const req = httpMock.expectOne(`${baseUrl}/teacher-profiles`);
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body).toEqual(payload);
+      req.flush(created, { status: 201, statusText: 'Created' });
+    });
   });
 
   describe('System Utility Endpoints', () => {
@@ -781,6 +791,16 @@ describe('BalletApiService (HttpClient 未注入時)', () => {
           done();
         }
       });
+    });
+  });
+
+  it('當 HttpClient 未提供時，createTeacherProfile 應拋出錯誤', (done) => {
+    service.createTeacherProfile({ name: '陳雅筑' }).subscribe({
+      next: () => fail('應該拋出錯誤'),
+      error: (err) => {
+        expect(err.message).toBe('HttpClient not available');
+        done();
+      }
     });
   });
 

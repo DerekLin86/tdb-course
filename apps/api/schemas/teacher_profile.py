@@ -3,11 +3,13 @@ Pydantic v2 schemas for teacher profiles (camelCase contract = TS TeacherProfile
 """
 from typing import Annotated, List, Optional
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from .base import CamelModel
 
 NonNegativeInt = Annotated[int, Field(ge=0, le=1_000_000)]
+TeacherNameStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+EnglishNameStr = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 
 
 class TeacherPhilosophyPointSchema(CamelModel):
@@ -48,6 +50,13 @@ class TeacherProfileResponse(CamelModel):
     showcase_classes: List[ClassShowcaseItemSchema] = Field(default_factory=list)
     studio_location: str
     contact_note: str
+
+
+class TeacherProfileCreateRequest(CamelModel):
+    """POST body (admin only). Whitespace is stripped before length checks; blank name or null englishName -> 422."""
+
+    name: TeacherNameStr
+    english_name: EnglishNameStr = ""
 
 
 class TeacherProfileUpdateRequest(CamelModel):

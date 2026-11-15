@@ -3,7 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, forkJoin, of, catchError, switchMap, tap, throwError } from 'rxjs';
 import { Student, TicketPack, StudentWithActivePack, TicketPackType, CreateStudentParams, UpdateStudentParams } from '../types/student.type';
 import { TicketPackAdjustDelta } from '../types/api.type';
-import { TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
+import { CreateTeacherProfilePayload, TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
 import {
   SchedulePoll,
   StudentSchedulePoll,
@@ -2482,6 +2482,22 @@ export class BalletStateService {
     };
     this.replaceTeacherProfile(updated);
     return of(updated);
+  }
+
+  /**
+   * 管理員新增師資：僅於後端回應 201 後附加至清單並設為選取；
+   * 建立操作不製造本機假資料（AC5 no phantom profile），API 不可用時直接回傳錯誤。
+   */
+  createTeacherProfile(payload: CreateTeacherProfilePayload): Observable<TeacherProfile> {
+    if (this.api?.isAvailable) {
+      return this.api.createTeacherProfile(payload).pipe(
+        tap(created => {
+          this._teacherProfiles.update(list => [...list, created]);
+          this._selectedTeacherProfileId.set(created.id);
+        })
+      );
+    }
+    return throwError(() => new Error('無法連線至伺服器'));
   }
 
   private applyTeacherProfiles(list: TeacherProfile[], currentUser?: { id: string; role: string } | null): void {

@@ -2,6 +2,7 @@
 Teacher profile API: public reads, /me lazy creation, auth matrix, name lock, validation,
 list trimming, and the D7 backfill rule.
 """
+import re
 from typing import Dict
 
 import pytest
@@ -358,3 +359,66 @@ def test_backfill_skips_teacher_that_already_has_profile(db_session: Session):
     db_session.commit()
     assert backfill_teacher_profiles(db_session.engine) == 0
     assert _profile_owners(db_session) == {"usr-teacher": "tp-usr-teacher"}
+
+
+# ---------- POST create (admin only) ----------
+
+def test_admin_create_teacher_profile_success(client: TestClient, users, db_session: Session):
+    resp = client.post(
+        BASE, json={"name": "陳雅筑", "englishName": "Ya-Chu Chen"}, headers=_auth(users["admin"])
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert set(body) == CONTRACT_KEYS
+    assert body["name"] == "陳雅筑"
+    assert body["englishName"] == "Ya-Chu Chen"
+    assert body["avatarInitials"] == "YC"
+    assert re.fullmatch(r"tp-usr-[0-9a-f]{32}", body["id"])
+    assert body["userId"] == body["id"][len("tp-"):]
+
+    # Read through SQL (not the identity map) so the assertion proves the users row was persisted.
+    user = db_session.query(User).filter(User.id == body["userId"]).first()
+    assert user is not None
+    assert user.role == "teacher"
+    assert user.line_user_id is None
+    assert user.display_name == "陳雅筑"
+    assert db_session.get(TeacherProfileModel, body["id"]).user_id == body["userId"]
+
+    ids = [p["id"] for p in client.get(BASE).json()]
+    assert ids == ["teacher-1", body["id"]]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"name": "   "},
+        {"englishName": "Ya-Chu Chen"},
+        {"name": "A" * 51},
+        {"name": "陳雅筑", "englishName": None},
+        {"name": "陳雅筑", "englishName": "A" * 101},
+    ],
+    ids=["blank-name", "missing-name", "name-too-long", "null-english-name", "english-name-too-long"],
+)
+def test_create_teacher_profile_validation(client: TestClient, users, payload):
+    resp = client.post(BASE, json=payload, headers=_auth(users["admin"]))
+    assert resp.status_code == 422
+    assert [p["id"] for p in client.get(BASE).json()] == ["teacher-1"]
+
+
+def test_create_teacher_profile_blank_english_name_stored_empty(client: TestClient, users):
+    resp = client.post(
+        BASE, json={"name": "  陳雅筑  ", "englishName": "   "}, headers=_auth(users["admin"])
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["name"] == "陳雅筑"
+    assert body["englishName"] == ""
+    assert body["avatarInitials"] == "陳雅"
+
+
+def test_create_teacher_profile_rbac_rejections(client: TestClient, users):
+    payload = {"name": "陳雅筑"}
+    assert client.post(BASE, json=payload).status_code == 401
+    assert client.post(BASE, json=payload, headers=_auth(users["student"])).status_code == 403
+    assert client.post(BASE, json=payload, headers=_auth(users["teacher"])).status_code == 403
+    assert [p["id"] for p in client.get(BASE).json()] == ["teacher-1"]
