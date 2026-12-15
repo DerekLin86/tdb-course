@@ -14,6 +14,9 @@ services:
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
       # 選填：首位以 LINE 登入的管理員 userId（U 開頭 33 字元）。該帳號首次登入時自動成為管理員；已存在的帳號不會被升級
       - INITIAL_ADMIN_LINE_ID=${INITIAL_ADMIN_LINE_ID:-}
+      # LINE 登入必填：LINE Developers Console 中 LINE Login channel 的 Channel ID 與 Channel secret（僅存放於 NAS 的 .env）
+      - LINE_CHANNEL_ID=${LINE_CHANNEL_ID:-}
+      - LINE_CHANNEL_SECRET=${LINE_CHANNEL_SECRET:-}
       # 選填：啟動時自動建立／更新的管理員帳號密碼（密碼至少 8 字元；僅存放於 NAS 的 .env，切勿提交至版本庫）
       - ADMIN_USERNAME=${ADMIN_USERNAME:-}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}

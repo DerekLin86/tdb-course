@@ -114,6 +114,32 @@ describe('AuthService', () => {
       req.flush(mockRes);
     });
 
+    it('loginWithLine 未指定 redirect_uri 時應使用目前網站的 /auth/callback', () => {
+      service.loginWithLine().subscribe();
+
+      const req = httpMock.expectOne(req =>
+        req.url === `${baseUrl}/auth/line/url` &&
+        req.params.get('redirect_uri') === `${window.location.origin}/auth/callback`
+      );
+      req.flush({ authUrl: 'https://access.line.me/oauth2/v2.1/authorize', state: 's' });
+    });
+
+    it('handleCallback 未指定 redirectUri 時應帶入目前網站的 /auth/callback', () => {
+      service.handleCallback({ code: 'auth-code', state: 'csrf-123' }).subscribe();
+
+      const req = httpMock.expectOne(`${baseUrl}/auth/line/callback`);
+      expect(req.request.body).toEqual({
+        code: 'auth-code',
+        state: 'csrf-123',
+        redirectUri: `${window.location.origin}/auth/callback`
+      });
+      req.flush({
+        accessToken: 'jwt',
+        tokenType: 'bearer',
+        user: { id: 'u', displayName: 'U', role: 'student', isLinked: false }
+      });
+    });
+
     it('handleCallback 應發送 POST 並在成功時寫入 session 與 signals', () => {
       const mockUser: User = {
         id: 'usr-line-1',

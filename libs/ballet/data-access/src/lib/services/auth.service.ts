@@ -102,7 +102,8 @@ export class AuthService {
       });
     }
     let params = new HttpParams();
-    if (redirectUri) params = params.set('redirect_uri', redirectUri);
+    const lineRedirectUri = redirectUri ?? this.defaultLineRedirectUri();
+    if (lineRedirectUri) params = params.set('redirect_uri', lineRedirectUri);
     if (state) params = params.set('state', state);
 
     return this.http.get<LineAuthUrlResponse>(`${this.baseUrl}/auth/line/url`, { params });
@@ -125,11 +126,28 @@ export class AuthService {
       return of(mockRes);
     }
 
-    return this.http.post<AuthTokenResponse>(`${this.baseUrl}/auth/line/callback`, params).pipe(
+    const body: AuthCallbackParams = {
+      ...params,
+      redirectUri: params.redirectUri ?? this.defaultLineRedirectUri()
+    };
+
+    return this.http.post<AuthTokenResponse>(`${this.baseUrl}/auth/line/callback`, body).pipe(
       tap(res => {
         this.saveSession(res.accessToken, res.user);
       })
     );
+  }
+
+  /**
+   * LINE 登入回呼網址：使用目前網站的網址（例如 NAS 上的 http://192.168.68.69:8080），
+   * 讓 LINE 授權完成後導回實際部署的站台，而非預設的 localhost。
+   * 此網址必須登錄於 LINE Developers Console 的 Callback URL。
+   */
+  private defaultLineRedirectUri(): string | undefined {
+    if (typeof window === 'undefined' || !window.location?.origin) {
+      return undefined;
+    }
+    return `${window.location.origin}/auth/callback`;
   }
 
   private createMockDevSession(payload: DevLoginParams): AuthTokenResponse {
