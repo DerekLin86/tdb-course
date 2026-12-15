@@ -417,7 +417,7 @@ def test_bulk_500kb_signatures_roster_serialization(
             total_count=10,
             remaining_count=10,
             purchase_date="2026-08-01",
-            expiry_date="2026-11-15",
+            expiry_date=(datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d"),
             status="active",
             price_paid=5000,
         )

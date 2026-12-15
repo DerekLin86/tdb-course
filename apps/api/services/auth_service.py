@@ -22,9 +22,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from database import Session, get_db, is_production
 from models.user import User
+from services.password_service import DUMMY_PASSWORD_HASH, verify_password
 
 
-JWT_SECRET = os.getenv("JWT_SECRET", "triple-d-ballet-dev-secret-key-change-in-production")
+DEFAULT_JWT_SECRET = "triple-d-ballet-dev-secret-key-change-in-production"
+MIN_PRODUCTION_JWT_SECRET_LENGTH = 32
+JWT_SECRET = os.getenv("JWT_SECRET", DEFAULT_JWT_SECRET)
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRATION_HOURS = int(os.getenv("JWT_EXPIRATION_HOURS", "72"))
 
@@ -33,6 +36,19 @@ LINE_CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET", "mock-channel-secret")
 INITIAL_ADMIN_LINE_ID = os.getenv("INITIAL_ADMIN_LINE_ID", "U_demo_admin")
 
 oauth2_scheme = HTTPBearer(auto_error=False)
+
+
+def assert_production_config() -> None:
+    """Refuse to start in production with the default or a short (< 32 characters) JWT secret."""
+    if not is_production():
+        return
+    # Surrounding whitespace adds no strength: judge the stripped value. Signing is unchanged.
+    secret = JWT_SECRET.strip()
+    if secret == DEFAULT_JWT_SECRET or len(secret) < MIN_PRODUCTION_JWT_SECRET_LENGTH:
+        raise RuntimeError(
+            "正式環境必須設定至少 32 字元且非預設值的 JWT_SECRET "
+            "(JWT_SECRET must be a non-default value of at least 32 characters in production)"
+        )
 
 
 def _base64url_encode(data: bytes) -> str:
@@ -217,6 +233,20 @@ class AuthService:
             "display_name": profile_data.get("displayName", "LINE User"),
             "avatar_url": profile_data.get("pictureUrl"),
         }
+
+    @staticmethod
+    def authenticate_with_password(db: Session, username: str, password: str) -> Optional[User]:
+        """Return the user owning this username when the password matches, otherwise None.
+        Always performs one PBKDF2 verification (against a dummy hash when the user is unknown
+        or has no password) so the response time does not reveal which usernames exist.
+        Picks the lowest id, the same row database.backfill_admin_account maintains.
+        """
+        user = db.query(User).filter(User.username == username).order_by(User.id).first()
+        stored_hash = user.password_hash if user is not None else None
+        password_ok = verify_password(password, stored_hash or DUMMY_PASSWORD_HASH)
+        if user is None or not stored_hash or not password_ok:
+            return None
+        return user
 
     @staticmethod
     def get_or_create_line_user(

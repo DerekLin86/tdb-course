@@ -15,6 +15,9 @@ class User(Base):
     role = Column(String(), nullable=False, default="student")  # 'admin', 'teacher', 'student'
     is_linked = Column(Integer(), nullable=False, default=0)    # 0 = False, 1 = True
     student_id = Column(String(), foreign_key=ForeignKey("students.id", ondelete="SET NULL"), nullable=True, unique=True)
+    # Password login (admin bootstrap). Written only by database.backfill_admin_account; never serialized.
+    username = Column(String(), nullable=True)
+    password_hash = Column(String(), nullable=True)
     created_at = Column(DateTime(), default=lambda: datetime.now().isoformat(), nullable=False)
     updated_at = Column(DateTime(), default=lambda: datetime.now().isoformat(), nullable=False)
 

@@ -10,6 +10,13 @@ services:
       # 正式環境資料庫：生產環境專用資料庫檔案 (triple_d_ballet.prod.db)，保護真實業務資料並限制破壞性重置
       - DATABASE_URL=sqlite:////app/data/triple_d_ballet.prod.db
       - PYTHONUNBUFFERED=1
+      # 必填：JWT 簽章金鑰（至少 32 字元）。未設定時 docker compose 會拒絕啟動，後端亦會拒絕以預設金鑰於正式環境啟動
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
+      # 選填：首位以 LINE 登入的管理員 userId（U 開頭 33 字元）。該帳號首次登入時自動成為管理員；已存在的帳號不會被升級
+      - INITIAL_ADMIN_LINE_ID=${INITIAL_ADMIN_LINE_ID:-}
+      # 選填：啟動時自動建立／更新的管理員帳號密碼（密碼至少 8 字元；僅存放於 NAS 的 .env，切勿提交至版本庫）
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
     volumes:
       # 持久化資料庫路徑：存放 SQLite 資料庫檔案（NAS 建議掛載 /volume1/docker/triple-d-ballet/data）
       - ${DATA_VOLUME_PATH:-./data}:/app/data

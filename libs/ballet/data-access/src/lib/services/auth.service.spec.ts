@@ -248,6 +248,65 @@ describe('AuthService', () => {
     });
   });
 
+  describe('Password Login', () => {
+    it('loginWithPassword 應 POST /auth/login 並在成功時寫入 session signals 與 LocalStorage', () => {
+      const adminUser: User = {
+        id: 'usr-admin-pw',
+        displayName: '系統管理員',
+        role: 'admin',
+        isLinked: true
+      };
+      const mockRes: AuthTokenResponse = {
+        accessToken: 'jwt-password-token',
+        tokenType: 'bearer',
+        user: adminUser
+      };
+      let response: AuthTokenResponse | undefined;
+
+      service.loginWithPassword({ username: 'test-admin', password: 'not-a-real-password' }).subscribe(res => {
+        response = res;
+      });
+
+      const req = httpMock.expectOne(`${baseUrl}/auth/login`);
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body).toEqual({ username: 'test-admin', password: 'not-a-real-password' });
+      req.flush(mockRes);
+
+      expect(response).toEqual(mockRes);
+      expect(service.token()).toBe('jwt-password-token');
+      expect(service.currentUser()).toEqual(adminUser);
+      expect(service.isAuthenticated()).toBeTrue();
+      expect(service.isAdmin()).toBeTrue();
+      expect(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe('jwt-password-token');
+      expect(JSON.parse(localStorage.getItem(AUTH_USER_STORAGE_KEY) ?? 'null')).toEqual(adminUser);
+    });
+
+    it('loginWithPassword 收到 401 時應拋出錯誤且不建立 session（無 mock 回退）', () => {
+      let response: AuthTokenResponse | undefined;
+      let errorStatus: number | undefined;
+
+      service.loginWithPassword({ username: 'test-admin', password: 'wrong-test-password' }).subscribe({
+        next: res => {
+          response = res;
+        },
+        error: err => {
+          errorStatus = err.status;
+        }
+      });
+
+      const req = httpMock.expectOne(`${baseUrl}/auth/login`);
+      req.flush({ detail: '帳號或密碼錯誤' }, { status: 401, statusText: 'Unauthorized' });
+
+      expect(response).toBeUndefined();
+      expect(errorStatus).toBe(401);
+      expect(service.isAuthenticated()).toBeFalse();
+      expect(service.token()).toBeNull();
+      expect(service.currentUser()).toBeNull();
+      expect(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull();
+      expect(localStorage.getItem(AUTH_USER_STORAGE_KEY)).toBeNull();
+    });
+  });
+
   describe('Session Management & Logout', () => {
     it('logout 應清空 session signals 與 LocalStorage', () => {
       // Setup logged-in state

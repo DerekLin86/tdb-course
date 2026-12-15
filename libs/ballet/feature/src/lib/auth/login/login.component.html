@@ -35,6 +35,55 @@
           </button>
         </div>
 
+        <section class="password-login-section" aria-labelledby="password-login-heading">
+          <h2 class="password-login-divider" id="password-login-heading">或使用帳號密碼登入</h2>
+          <form class="password-login-form" (submit)="handlePasswordLogin($event)">
+            <div class="field-group">
+              <label class="field-label" for="login-username">帳號</label>
+              <input
+                #usernameInput
+                id="login-username"
+                class="field-input"
+                type="text"
+                name="username"
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="64"
+                required
+                aria-required="true"
+                [value]="username()"
+                (input)="onUsernameInput($event)"
+                (change)="onUsernameInput($event)"
+              />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="login-password">密碼</label>
+              <input
+                #passwordInput
+                id="login-password"
+                class="field-input"
+                type="password"
+                name="password"
+                autocomplete="current-password"
+                maxlength="128"
+                required
+                aria-required="true"
+                [value]="password()"
+                (input)="onPasswordInput($event)"
+                (change)="onPasswordInput($event)"
+              />
+            </div>
+            <button
+              type="submit"
+              class="btn-password-login"
+              [disabled]="isPasswordLoggingIn()"
+            >
+              {{ isPasswordLoggingIn() ? '登入中...' : '登入' }}
+            </button>
+          </form>
+        </section>
+
         <section class="benefits-section">
           <h2 class="benefits-title">登入專屬功能</h2>
           <ul class="benefits-list">
@@ -53,41 +102,43 @@
           </ul>
         </section>
 
-        <section class="dev-login-section">
-          <div class="dev-divider">
-            <span>開發快速登入 (Dev Mode)</span>
-          </div>
-          <div class="dev-btn-group">
-            <button
-              type="button"
-              class="btn-dev"
-              (click)="handleDevLogin('student', true)"
-            >
-              學員 (已綁定)
-            </button>
-            <button
-              type="button"
-              class="btn-dev"
-              (click)="handleDevLogin('student', false)"
-            >
-              學員 (審核中)
-            </button>
-            <button
-              type="button"
-              class="btn-dev"
-              (click)="handleDevLogin('teacher')"
-            >
-              授課教師
-            </button>
-            <button
-              type="button"
-              class="btn-dev"
-              (click)="handleDevLogin('admin')"
-            >
-              系統管理員
-            </button>
-          </div>
-        </section>
+        @if (showDevLogin()) {
+          <section class="dev-login-section">
+            <div class="dev-divider">
+              <span>開發快速登入 (Dev Mode)</span>
+            </div>
+            <div class="dev-btn-group">
+              <button
+                type="button"
+                class="btn-dev"
+                (click)="handleDevLogin('student', true)"
+              >
+                學員 (已綁定)
+              </button>
+              <button
+                type="button"
+                class="btn-dev"
+                (click)="handleDevLogin('student', false)"
+              >
+                學員 (審核中)
+              </button>
+              <button
+                type="button"
+                class="btn-dev"
+                (click)="handleDevLogin('teacher')"
+              >
+                授課教師
+              </button>
+              <button
+                type="button"
+                class="btn-dev"
+                (click)="handleDevLogin('admin')"
+              >
+                系統管理員
+              </button>
+            </div>
+          </section>
+        }
       </div>
     } @else {
       <div class="login-card already-logged-in">

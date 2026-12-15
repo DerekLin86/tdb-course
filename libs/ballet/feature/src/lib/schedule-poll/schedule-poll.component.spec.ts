@@ -244,6 +244,44 @@ describe('SchedulePollComponent', () => {
     expect(component.selectedPollId()).toBe('poll-new');
   });
 
+  it('建立彈窗以 basic-info-section 與 form-row-basic 分組，且 14 個合約欄位各恰有一個 label', () => {
+    const el = loginAs(TEACHER);
+    component.openCreateModal();
+    fixture.detectChanges();
+
+    const controlIds = (root: Element | null): string[] =>
+      Array.from(root?.querySelectorAll('input, select, textarea') ?? []).map(control => control.id);
+    const basicIds = [
+      'newPollTitleInput', 'newPollCourseSelect', 'newPollStartDateInput', 'newPollEndDateInput', 'newPollDescTextarea'
+    ];
+
+    const basicRow = el.querySelector('.modal-body .form-row-basic');
+    expect(basicRow).not.toBeNull();
+    expect(controlIds(basicRow)).toEqual(['newPollTitleInput', 'newPollCourseSelect']);
+
+    const basicSection = el.querySelector('.modal-body .basic-info-section');
+    expect(basicSection).not.toBeNull();
+    expect(basicSection?.contains(basicRow)).toBeTrue();
+    expect(controlIds(basicSection)).toEqual(basicIds);
+    expect(basicSection?.querySelector('.recurring-section')).toBeNull();
+    expect(basicSection?.querySelector('.slots-management-section')).toBeNull();
+
+    expect(el.querySelector('.modal-body .form-row-dates')).not.toBeNull();
+    expect(el.querySelector('.modal-body .recurring-form-grid')).not.toBeNull();
+    expect(el.querySelector('.modal-body .slot-card-fields')).not.toBeNull();
+
+    const contractIds = [
+      ...basicIds,
+      'recurringStartDateInput', 'recurringStartTimeInput', 'recurringEndTimeInput', 'recurringWeeksInput',
+      'recurringVenueInput', 'slotDate_0', 'slotStart_0', 'slotEnd_0', 'slotVenue_0'
+    ];
+    expect(contractIds.length).toBe(14);
+    contractIds.forEach(id => {
+      expect(el.querySelectorAll(`.modal-body [id="${id}"]`).length).withContext(`#${id}`).toBe(1);
+      expect(el.querySelectorAll(`label[for="${id}"]`).length).withContext(`label[for="${id}"]`).toBe(1);
+    });
+  });
+
   it('教務無任何調查時顯示空狀態與發起按鈕', () => {
     api.getSchedulePolls.and.returnValue(of([]));
     const el = loginAs(TEACHER);

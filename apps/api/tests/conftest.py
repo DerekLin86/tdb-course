@@ -29,6 +29,15 @@ test_engine = create_engine(
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 
 
+@pytest.fixture(autouse=True)
+def _clear_admin_bootstrap_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keeps ADMIN_USERNAME / ADMIN_PASSWORD from the shell out of every test.
+    The client fixture runs the app lifespan, whose init_db() targets the real engine, not test_engine.
+    """
+    monkeypatch.delenv("ADMIN_USERNAME", raising=False)
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+
+
 @pytest.fixture(scope="function")
 def db_session() -> Generator[Session, None, None]:
     """Creates a fresh in-memory database session for each test function."""

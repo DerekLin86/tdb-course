@@ -6,13 +6,14 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Generator, Generic, List, Optional, Set, Type, TypeVar, Union
 
 
 def get_environment() -> str:
-    return os.getenv("ENVIRONMENT", "development").lower()
+    return os.getenv("ENVIRONMENT", "development").strip().lower()
 
 
 def is_production() -> bool:
@@ -697,6 +698,90 @@ def backfill_teacher_profiles(engine: Engine) -> int:
         return 1
 
 
+ADMIN_PASSWORD_MIN_LENGTH = 8
+
+
+def backfill_admin_account(engine: Engine) -> int:
+    """Idempotently bootstraps the password-login admin from ADMIN_USERNAME / ADMIN_PASSWORD.
+    The only writer of users.username. Does nothing (returns 0) when either variable is unset or
+    blank, so removing them later leaves an existing account working. A password shorter than
+    ADMIN_PASSWORD_MIN_LENGTH, or values longer than the login request accepts, are skipped with
+    a warning that never contains the password.
+    In one transaction: every other row holding a different username loses its password_hash
+    (renaming ADMIN_USERNAME retires the old login), then the row with this username is created,
+    or promoted to a linked admin and re-hashed only when ADMIN_PASSWORD no longer verifies.
+    Returns the number of user rows inserted or updated.
+    """
+    from models.user import User
+    from schemas.user import PASSWORD_MAX_LENGTH, USERNAME_MAX_LENGTH
+    from services.password_service import hash_password, verify_password
+
+    username = (os.getenv("ADMIN_USERNAME") or "").strip()
+    password = os.getenv("ADMIN_PASSWORD") or ""
+    if not username or not password.strip():
+        return 0
+    if len(password) < ADMIN_PASSWORD_MIN_LENGTH:
+        print(
+            "Warning: backfill_admin_account skipped: ADMIN_PASSWORD must be at least "
+            f"{ADMIN_PASSWORD_MIN_LENGTH} characters"
+        )
+        return 0
+    if len(username) > USERNAME_MAX_LENGTH or len(password) > PASSWORD_MAX_LENGTH:
+        print(
+            "Warning: backfill_admin_account skipped: ADMIN_USERNAME / ADMIN_PASSWORD exceed "
+            f"the login limits ({USERNAME_MAX_LENGTH} / {PASSWORD_MAX_LENGTH} characters)"
+        )
+        return 0
+
+    with engine._lock:
+        conn = engine.get_connection()
+        cur = conn.cursor()
+        session = Session(engine)
+        now = datetime.now().isoformat()
+        try:
+            cur.execute(
+                "UPDATE users SET password_hash = NULL, updated_at = ? "
+                "WHERE username IS NOT NULL AND username != ? AND password_hash IS NOT NULL;",
+                (now, username),
+            )
+            changed_rows = cur.rowcount
+
+            cur.execute(
+                "SELECT id, role, is_linked, password_hash FROM users "
+                "WHERE username = ? ORDER BY id LIMIT 1;",
+                (username,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                new_id = "usr-" + uuid.uuid4().hex
+                assert session.get(User, new_id) is None, "user id collision"
+                session.add(User(
+                    id=new_id,
+                    line_user_id=None,
+                    display_name=f"管理員 ({username})",
+                    role="admin",
+                    is_linked=1,
+                    username=username,
+                    password_hash=hash_password(password),
+                ))
+                changed_rows += 1
+            else:
+                password_ok = verify_password(password, row["password_hash"])
+                if row["role"] != "admin" or row["is_linked"] != 1 or not password_ok:
+                    new_hash = row["password_hash"] if password_ok else hash_password(password)
+                    cur.execute(
+                        "UPDATE users SET role = 'admin', is_linked = 1, password_hash = ?, "
+                        "updated_at = ? WHERE id = ?;",
+                        (new_hash, now, row["id"]),
+                    )
+                    changed_rows += 1
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        return changed_rows
+
+
 def reconcile_student_ticket_packs(engine: Engine) -> Dict[str, Any]:
     """Idempotently reconciles remaining ticket pack counts against historical attendance records.
     Ensures PROD zero-data-loss, safe status recalculation, and accurate balance.
@@ -822,6 +907,11 @@ def init_db(seed: bool = True, force_seed: bool = False) -> None:
         backfill_teacher_profiles(engine)
     except Exception as e:
         print(f"Warning: backfill_teacher_profiles skipped or failed: {e}")
+
+    try:
+        backfill_admin_account(engine)
+    except Exception as e:
+        print(f"Warning: backfill_admin_account skipped or failed: {e}")
 
     if is_production() and not force_seed:
         return

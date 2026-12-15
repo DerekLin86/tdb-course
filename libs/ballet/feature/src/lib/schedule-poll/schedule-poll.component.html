@@ -596,67 +596,71 @@
         </div>
 
         <div class="modal-body">
-          <div class="form-group">
-            <label class="form-label" for="newPollTitleInput">調查主題 <span class="required-star">*</span></label>
-            <input
-              id="newPollTitleInput"
-              type="text"
-              class="form-control"
-              placeholder="例：2027 春季古典芭蕾變奏專班"
-              [ngModel]="newPollTitle()"
-              (ngModelChange)="newPollTitle.set($event)"
-            />
-          </div>
+          <div class="basic-info-section">
+            <div class="form-row-basic">
+              <div class="form-group">
+                <label class="form-label" for="newPollTitleInput">調查主題 <span class="required-star">*</span></label>
+                <input
+                  id="newPollTitleInput"
+                  type="text"
+                  class="form-control"
+                  placeholder="例：2027 春季古典芭蕾變奏專班"
+                  [ngModel]="newPollTitle()"
+                  (ngModelChange)="newPollTitle.set($event)"
+                />
+              </div>
 
-          <div class="form-group">
-            <label class="form-label" for="newPollCourseSelect">所屬課程 <span class="required-star">*</span></label>
-            <select
-              id="newPollCourseSelect"
-              class="form-control"
-              required
-              [ngModel]="newPollCourseId()"
-              (ngModelChange)="newPollCourseId.set($event)"
-            >
-              <option value="" disabled>請選擇調查所屬課程</option>
-              @for (course of courses(); track course.id) {
-                <option [value]="course.id">{{ course.title }}</option>
-              }
-            </select>
-          </div>
-
-          <div class="form-row-dates">
-            <div class="form-group flex-1">
-              <label class="form-label" for="newPollStartDateInput">調查開始日期</label>
-              <input
-                id="newPollStartDateInput"
-                type="date"
-                class="form-control"
-                [ngModel]="newPollStartDate()"
-                (ngModelChange)="newPollStartDate.set($event)"
-              />
+              <div class="form-group">
+                <label class="form-label" for="newPollCourseSelect">所屬課程 <span class="required-star">*</span></label>
+                <select
+                  id="newPollCourseSelect"
+                  class="form-control"
+                  required
+                  [ngModel]="newPollCourseId()"
+                  (ngModelChange)="newPollCourseId.set($event)"
+                >
+                  <option value="" disabled>請選擇調查所屬課程</option>
+                  @for (course of courses(); track course.id) {
+                    <option [value]="course.id">{{ course.title }}</option>
+                  }
+                </select>
+              </div>
             </div>
-            <div class="form-group flex-1">
-              <label class="form-label" for="newPollEndDateInput">調查截止日期</label>
-              <input
-                id="newPollEndDateInput"
-                type="date"
-                class="form-control"
-                [ngModel]="newPollEndDate()"
-                (ngModelChange)="newPollEndDate.set($event)"
-              />
-            </div>
-          </div>
 
-          <div class="form-group">
-            <label class="form-label" for="newPollDescTextarea">課程或調查說明：</label>
-            <textarea
-              id="newPollDescTextarea"
-              class="form-control"
-              rows="2"
-              placeholder="填寫課程目標、師資、排練規定等說明..."
-              [ngModel]="newPollDesc()"
-              (ngModelChange)="newPollDesc.set($event)"
-            ></textarea>
+            <div class="form-row-dates">
+              <div class="form-group flex-1">
+                <label class="form-label" for="newPollStartDateInput">調查開始日期</label>
+                <input
+                  id="newPollStartDateInput"
+                  type="date"
+                  class="form-control"
+                  [ngModel]="newPollStartDate()"
+                  (ngModelChange)="newPollStartDate.set($event)"
+                />
+              </div>
+              <div class="form-group flex-1">
+                <label class="form-label" for="newPollEndDateInput">調查截止日期</label>
+                <input
+                  id="newPollEndDateInput"
+                  type="date"
+                  class="form-control"
+                  [ngModel]="newPollEndDate()"
+                  (ngModelChange)="newPollEndDate.set($event)"
+                />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="newPollDescTextarea">課程或調查說明：</label>
+              <textarea
+                id="newPollDescTextarea"
+                class="form-control"
+                rows="2"
+                placeholder="填寫課程目標、師資、排練規定等說明..."
+                [ngModel]="newPollDesc()"
+                (ngModelChange)="newPollDesc.set($event)"
+              ></textarea>
+            </div>
           </div>
 
           <div class="recurring-section">

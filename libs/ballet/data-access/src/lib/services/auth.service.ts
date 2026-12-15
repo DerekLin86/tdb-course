@@ -7,7 +7,8 @@ import {
   AuthTokenResponse,
   DevLoginParams,
   LineAuthUrlResponse,
-  AuthCallbackParams
+  AuthCallbackParams,
+  PasswordLoginParams
 } from '../types/user.type';
 import { BALLET_API_BASE_URL } from './ballet-api.service';
 
@@ -165,6 +166,19 @@ export class AuthService {
           return of(this.createMockDevSession(payload));
         }
         return throwError(() => err);
+      })
+    );
+  }
+
+  /** 帳號密碼登入：失敗時一律將錯誤往上拋，不提供任何 mock 或預設資料回退 */
+  loginWithPassword(params: PasswordLoginParams): Observable<AuthTokenResponse> {
+    if (!this.http) {
+      return throwError(() => new Error('HttpClient is not available'));
+    }
+
+    return this.http.post<AuthTokenResponse>(`${this.baseUrl}/auth/login`, params).pipe(
+      tap(res => {
+        this.saveSession(res.accessToken, res.user);
       })
     );
   }

@@ -125,6 +125,7 @@ triple-d-ballet-class/
   - `init_db()`：生產模式下跳過 `seed_mock_data()`。
   - `reset_db()`：生產模式下直接拋出 `RuntimeError`。
   - `POST /api/v1/system/reset`：生產模式下回傳 `HTTP 403 Forbidden`，防止誤刪正式資料。
+  - `assert_production_config()`：生產模式下若 `JWT_SECRET` 未設定、為預設值或少於 32 字元，後端於啟動時直接拋出 `RuntimeError` 拒絕啟動。
 
 ---
 
@@ -189,10 +190,12 @@ npm run validate:pr
 | **使用者 Pydantic Schema** | [`apps/api/schemas/user.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/schemas/user.py) |
 | **期班學員註冊 Pydantic Schema** | [`apps/api/schemas/course_enrollment.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/schemas/course_enrollment.py) |
 | **認證與授權端點 (Auth Router)** | [`apps/api/routers/auth.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/routers/auth.py) |
+| **帳號密碼登入端點 (`POST /auth/login`) 與管理員帳號啟動回填 (`backfill_admin_account`)** | [`apps/api/routers/auth.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/routers/auth.py)、[`apps/api/database.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/database.py) |
 | **使用者管理端點 (Users Router)** | [`apps/api/routers/users.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/routers/users.py) |
 | **師資檔案端點 (Teacher Profiles Router：公開讀取、教師 /me 惰性建立、角色鎖定更新)** | [`apps/api/routers/teacher_profiles.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/routers/teacher_profiles.py) |
 | **後端 RESTful 路由群組** | [`apps/api/routers/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/routers/) |
 | **後端認證與 Token 服務 (Auth Service)** | [`apps/api/services/auth_service.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/auth_service.py) |
+| **密碼雜湊服務 (PBKDF2-SHA256，標準函式庫)** | [`apps/api/services/password_service.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/password_service.py) |
 | **師資檔案業務服務 (清單、/me 惰性建立、教師姓名鎖定更新)** | [`apps/api/services/teacher_profile_service.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/teacher_profile_service.py) |
 | **後端業務邏輯服務** | [`apps/api/services/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/) |
 | **後端 Pytest 整合測試** | [`apps/api/tests/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/tests/) |
@@ -281,4 +284,10 @@ Triple Dream Ballet 專案針對教室 iPad 現場與學員/老師手機端實�
    - 位於 `apps/api/database.py`，系統啟動時由 `init_db()` 自動執行；以 `build_default_teacher_profile()` 建立預設（林映璇 / Cynthia Lin，id `teacher-1`）檔案。
    - 回填目標（D7）：若存在角色為 `teacher` 之 `usr-teacher` 則指派給該使用者；否則僅在「恰好一位」教師使用者時指派給該教師；零位或兩位以上教師一律不插入（前台顯示空狀態）。
    - 冪等保證：目標使用者已擁有檔案或 id `teacher-1` 已被使用時跳過，重複執行不新增任何資料行。
+4. **管理員帳號冪等回填 (`backfill_admin_account`)**：
+   - 位於 `apps/api/database.py`，`init_db()` 於每個環境皆會執行，且早於 production early return。
+   - 讀取 `ADMIN_USERNAME` / `ADMIN_PASSWORD`；任一為空或密碼少於 8 字元時為 no-op。帳號超過 64 字元或密碼超過 128 字元（登入請求的長度上限）時亦為 no-op，並於 log 輸出警告。
+   - 帳號不存在時建立管理員；已存在時確保角色為 `admin`，僅在密碼變更時重新雜湊。
+   - 為 `users.username` 的唯一寫入者；並清空 username 與目前 `ADMIN_USERNAME` 不同之其他列的 `password_hash`。
+   - `users.username` / `users.password_hash` 不會於任何 API 回應中回傳。
 

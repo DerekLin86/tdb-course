@@ -62,3 +62,8 @@ Thumbs.db
 
 # Requirements
 docs/requirements.md
+
+# Runtime secrets (JWT_SECRET, ADMIN_PASSWORD) — never commit; keep the template
+.env
+.env.*
+!.env.example

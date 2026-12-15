@@ -45,3 +45,8 @@ export interface AuthCallbackParams {
   state: string;
   redirectUri?: string;
 }
+
+export interface PasswordLoginParams {
+  username: string;
+  password: string;
+}

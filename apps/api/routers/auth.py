@@ -13,6 +13,7 @@ from schemas.user import (
     AuthTokenResponse,
     DevLoginRequest,
     LineAuthUrlResponse,
+    PasswordLoginRequest,
     UserResponse,
 )
 from services.auth_service import AuthService, get_current_user
@@ -74,6 +75,27 @@ def line_callback(
         display_name=profile.get("display_name", "LINE User"),
         avatar_url=profile.get("avatar_url"),
     )
+
+    token = AuthService.create_access_token(user)
+    return AuthTokenResponse(
+        access_token=token,
+        token_type="bearer",
+        user=_to_user_response(db, user),
+    )
+
+
+@router.post("/login", response_model=AuthTokenResponse)
+def password_login(
+    req: PasswordLoginRequest,
+    db: Session = Depends(get_db),
+):
+    """Username + password login (all environments). Every failure returns the same 401."""
+    user = AuthService.authenticate_with_password(db, req.username, req.password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="帳號或密碼錯誤",
+        )
 
     token = AuthService.create_access_token(user)
     return AuthTokenResponse(

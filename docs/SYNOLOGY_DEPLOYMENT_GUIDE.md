@@ -75,6 +75,9 @@ flowchart LR
    IMAGE_TAG=latest
    FRONTEND_PORT=8080
    DATA_VOLUME_PATH=/volume1/docker/triple-d-ballet/data
+   JWT_SECRET=<openssl rand -hex 32 產生的 64 字元>
+   ADMIN_USERNAME=<管理員帳號>
+   ADMIN_PASSWORD='<至少 8 字元的管理員密碼>'
    ```
 6. 點選下一步，勾選「在專案建立完成後建置專案」，點擊完成。
 7. Container Manager 將在數十秒內直接自 GHCR 下載最新映像檔並啟動所有容器！訪問網址即為 `http://<NAS_IP>:8080`。
@@ -95,6 +98,48 @@ nano .env
 docker compose pull
 docker compose up -d
 ```
+
+### 補充：JWT 金鑰與管理員帳號設定（必讀）
+
+後端自本版起需要 `JWT_SECRET`，並可透過 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 自動建立管理員帳號。以上變數僅寫於 NAS 的 `.env`，切勿提交至 GitHub。
+
+**1. `JWT_SECRET`（正式環境必填）**
+
+- 產生方式：在終端機執行 `openssl rand -hex 32`，將輸出結果填入 `.env`，格式為 `JWT_SECRET=<輸出結果>`。
+- 若未設定、仍為預設值，或長度少於 32 字元，後端容器將拒絕以正式環境啟動：容器會退出並不斷重啟，container log 會出現 `RuntimeError`。
+- 未設定時，`docker compose` 會直接報錯而不啟動。
+- 之後更換 `JWT_SECRET` 會使所有已登入的使用者登出，需重新登入。
+- 更換 `ADMIN_PASSWORD` 或 `ADMIN_USERNAME` **不會**使已簽發的登入權杖失效，權杖仍會有效至到期（預設 72 小時）。若帳號或密碼可能已外洩，請同時更換 `JWT_SECRET` 並重啟後端容器，即可立即登出所有使用者。
+
+**2. `ADMIN_USERNAME` / `ADMIN_PASSWORD`（選填）**
+
+- 後端每次啟動時都會執行：帳號不存在則建立；已存在則確保角色為 `admin`，且僅在密碼變更時重新雜湊。修改密碼後需重啟容器方能生效。
+- 資料庫僅儲存 PBKDF2 雜湊值，明文密碼只存在於 NAS 的 `.env`。
+- 密碼請以單引號包住，例如 `ADMIN_PASSWORD='你的密碼'`，避免 `$`、`#` 等字元被 Docker Compose 的 `.env` 解析。
+- 帳號最多 64 字元、密碼最多 128 字元（與登入請求的長度上限一致）。密碼少於 8 字元、帳號超過 64 字元或密碼超過 128 字元時，會略過建立與更新，僅於 container log 顯示警告；可執行 `docker logs tdb-backend` 查看。
+- 修改 `ADMIN_USERNAME` 會建立新帳號，並使舊帳號的密碼失效。
+- 移除這兩個變數**不會**停用既有的管理員帳號。
+- 修改 `ADMIN_USERNAME` 後，舊帳號仍保留於帳號列表中且角色為 `admin`，但因已無密碼，無法再以密碼登入。若該帳號不應保留管理員權限，請於「帳號管理」變更其角色。
+- 後端必須以單一程序執行（本專案提供的 `docker-compose.yml` 已符合：僅一個 `tdb-backend` 容器，uvicorn 未加 `--workers`）。不支援以多個後端程序或容器同時連接同一資料庫；舊程序可能在密碼輪替後寫回先前的密碼。
+
+**3. 既有部署的升級順序（請依序執行）**
+
+1. 確認 `.env` 與 `docker-compose.yml` 位於同一資料夾（例如 `/volume1/docker/triple-d-ballet/.env`）。若先前部署未使用 `.env`（所有變數皆有預設值），請現在建立；至少需包含三個新變數 `JWT_SECRET`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`，其餘變數為選填。
+2. 以新版 `docker-compose.yml` 覆蓋 NAS 上的同名檔案（Container Manager 專案可於專案設定中更新 compose 內容）。
+3. 先驗證再繼續：於該資料夾執行 `docker compose config`（或 Container Manager 的對應功能），確認 `JWT_SECRET` 已顯示數值，且未出現 `JWT_SECRET is required` 錯誤。注意：此指令會以明文顯示 `JWT_SECRET` 與 `ADMIN_PASSWORD`，輸出內容不可截圖、貼上或分享，執行完畢後請清除終端機畫面（例如執行 `clear`）。
+4. 執行一次 `docker compose up -d`，讓後端容器以新變數重新建立。即使新映像檔尚未發佈，此步驟仍必須執行，因為容器會保留建立時的環境變數。
+5. 最後才拉取新映像檔並重建容器：`docker compose pull && docker compose up -d`（或交由 Watchtower 自動完成）。
+
+> **警告（Watchtower 使用者）**：Watchtower 會以容器既有的環境變數重建容器。若在完成步驟 1–4 之前就有新映像檔發佈，後端將缺少 `JWT_SECRET` 而不斷重啟。請於完成步驟 1–4 後才推送新版至 GitHub，或在升級期間先停止 `tdb-watchtower` 容器。
+>
+> **復原**：若後端已處於不斷重啟狀態，請完成步驟 1–3，再執行 `docker compose up -d`。
+>
+> 註：上述 Watchtower 行為為其官方文件所述之設計，尚未在本 NAS 上實際測試。
+
+**4. 登入與自動更新**
+
+- 登入網址：`http://<NAS_IP>:8080/login`，於「或使用帳號密碼登入」表單（位於 LINE 登入按鈕下方）輸入上述管理員帳號與密碼。
+- Watchtower 自動更新為選用功能（需加上 `--profile auto-update`）。未啟用時，NAS 會持續執行舊版映像檔，直到手動執行 `docker compose pull && docker compose up -d` 為止。
 
 ---
 

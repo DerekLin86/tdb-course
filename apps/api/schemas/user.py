@@ -1,11 +1,19 @@
 """apps/api/schemas/user.py
 Pydantic schemas for User and Authentication.
 """
-from typing import Literal, Optional
-from pydantic import field_validator
+from typing import Annotated, Literal, Optional
+from pydantic import StringConstraints, field_validator
 from .base import CamelModel
 
 UserRole = Literal["admin", "teacher", "student"]
+
+USERNAME_MAX_LENGTH = 64
+PASSWORD_MAX_LENGTH = 128
+UsernameStr = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=USERNAME_MAX_LENGTH),
+]
+PasswordStr = Annotated[str, StringConstraints(min_length=1, max_length=PASSWORD_MAX_LENGTH)]
 
 
 class UserBase(CamelModel):
@@ -55,6 +63,13 @@ class DevLoginRequest(CamelModel):
     user_id: Optional[str] = None
     student_id: Optional[str] = None
     display_name: Optional[str] = None
+
+
+class PasswordLoginRequest(CamelModel):
+    """POST /auth/login body. Username is stripped before length checks; the password is used verbatim."""
+
+    username: UsernameStr
+    password: PasswordStr
 
 
 class AuthCallbackRequest(CamelModel):

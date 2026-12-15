@@ -1059,6 +1059,9 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
 
   it('getActiveTicketPack 應遵循到期日最早者 (FIFO) 優先扣抵規則', () => {
     const studentId = 'stu-fifo';
+    // 與 getActiveTicketPack 相同以 UTC 日期字串（toISOString）比較，到期日由今日推算以免受執行日期影響
+    const utcDateAfterDays = (days: number): string =>
+      new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     service.ticketPacks.set([
       {
         id: 'pack-later',
@@ -1067,7 +1070,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
         totalCount: 10,
         remainingCount: 10,
         purchaseDate: '2026-10-01',
-        expiryDate: '2026-12-31',
+        expiryDate: utcDateAfterDays(60),
         status: 'active'
       },
       {
@@ -1077,7 +1080,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
         totalCount: 5,
         remainingCount: 4,
         purchaseDate: '2026-10-05',
-        expiryDate: '2026-11-15',
+        expiryDate: utcDateAfterDays(30),
         status: 'active'
       }
     ]);

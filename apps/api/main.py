@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from database import init_db
+from services.auth_service import assert_production_config
 from routers.auth import router as auth_router
 from routers.users import router as users_router
 from routers.students import router as students_router
@@ -21,6 +22,8 @@ from routers.teacher_profiles import router as teacher_profiles_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Fail fast on an unsafe production configuration before touching the database
+    assert_production_config()
     # Initialize database tables and seed mock data on startup
     init_db()
     yield
