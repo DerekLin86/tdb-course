@@ -1,11 +1,15 @@
 import {
   Component,
   ChangeDetectionStrategy,
+  ElementRef,
+  Injector,
+  afterNextRender,
   inject,
   signal,
   computed,
   effect,
-  untracked
+  untracked,
+  viewChild
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -38,6 +42,7 @@ export class SchedulePollComponent {
   readonly stateService = inject(BalletStateService);
   readonly authService = inject(AuthService);
   private readonly route = inject(ActivatedRoute);
+  private readonly injector = inject(Injector);
 
   readonly currentUser = this.authService.currentUser;
   readonly isStudentRole = computed<boolean>(() => this.authService.isStudent());
@@ -135,6 +140,22 @@ export class SchedulePollComponent {
   /** 教師於排序矩陣勾選、擬於結案時確認開課之時段 ID 清單 */
   readonly closingSlotIds = signal<string[]>([]);
   readonly actionFeedback = signal<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Delete Poll Dialog state
+  readonly deleteTargetPollId = signal<string | null>(null);
+  readonly deleteTargetPoll = computed<SchedulePoll | null>(() => {
+    const id = this.deleteTargetPollId();
+    return id ? this.schedulePolls().find(p => p.id === id) ?? null : null;
+  });
+  /** 開啟中刪除彈窗所屬調查之刪除失敗訊息 */
+  readonly deleteError = computed<string | null>(() => {
+    const result = this.stateService.pollActionResult();
+    const targetId = this.deleteTargetPollId();
+    return result && targetId && result.action === 'delete' && result.type === 'error' && result.pollId === targetId
+      ? result.message
+      : null;
+  });
+  private readonly deleteCancelBtn = viewChild<ElementRef<HTMLButtonElement>>('deleteCancelBtn');
 
   // Teacher Create Poll Modal state
   readonly isCreateModalOpen = signal<boolean>(false);
@@ -294,11 +315,20 @@ export class SchedulePollComponent {
       const result = this.stateService.pollActionResult();
       if (!result) return;
       untracked(() => {
-        this.actionFeedback.set({ type: result.type, message: result.message });
+        // 刪除失敗訊息由開啟中之刪除彈窗以 role="alert" 呈現，不重複顯示於頁面橫幅
+        const shownInDeleteDialog = result.action === 'delete' && result.type === 'error'
+          && result.pollId === this.deleteTargetPollId();
+        if (!shownInDeleteDialog) {
+          this.actionFeedback.set({ type: result.type, message: result.message });
+        }
         if (result.type === 'success' && result.action === 'create') {
           this.isCreateModalOpen.set(false);
         }
         if (result.type === 'success' && result.action === 'close') {
+          this.closingSlotIds.set([]);
+        }
+        if (result.type === 'success' && result.action === 'delete') {
+          this.deleteTargetPollId.set(null);
           this.closingSlotIds.set([]);
         }
       });
@@ -466,6 +496,26 @@ export class SchedulePollComponent {
 
   closeCreateModal(): void {
     this.isCreateModalOpen.set(false);
+  }
+
+  openDeleteDialog(pollId: string): void {
+    if (!this.isTeacherOrAdmin() || this.stateService.deletingPollId() !== null) return;
+    this.stateService.pollActionResult.set(null);
+    this.actionFeedback.set(null);
+    this.deleteTargetPollId.set(pollId);
+    // 彈窗渲染後將焦點移至「取消」，使 Escape 與鍵盤操作立即作用於彈窗
+    afterNextRender(() => this.deleteCancelBtn()?.nativeElement.focus(), { injector: this.injector });
+  }
+
+  closeDeleteDialog(): void {
+    this.deleteTargetPollId.set(null);
+  }
+
+  /** 成功後由 pollActionResult effect 關閉彈窗並顯示訊息 */
+  confirmDeletePoll(): void {
+    const pollId = this.deleteTargetPollId();
+    if (!pollId || !this.isTeacherOrAdmin() || this.stateService.deletingPollId() !== null) return;
+    this.stateService.deleteSchedulePoll(pollId);
   }
 
   getWeekdayName(dateStr: string): string {

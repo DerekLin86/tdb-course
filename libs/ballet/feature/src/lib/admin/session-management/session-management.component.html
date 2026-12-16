@@ -5,15 +5,20 @@
       <span class="brand-prefix">TRIPLE DREAM BALLET · MANAGEMENT</span>
       <h1 class="page-title">課堂管理與財務防護</h1>
       <p class="page-subtitle">
-        @if (session(); as curr) {
-          當前管理課堂：<strong>{{ curr.title }}</strong> · {{ curr.date }} ({{ curr.dayOfWeek }})
+        @if (currentCourse(); as course) {
+          當前期班：<strong>{{ course.title }}</strong>
         } @else {
-          當前管理課堂：<strong>尚未排定課堂</strong>（請點擊「排定新課堂」開始）
+          當前期班：<strong>尚未建立期班</strong>（請點擊「建立新期班」開始）
         }
       </p>
     </div>
+  </header>
 
-    <div class="header-controls">
+  <!-- 期班層級：期班切換與全期營運統計 -->
+  <div class="scope-block scope-course">
+    <div class="scope-toolbar">
+      <span class="scope-label">COURSE · 期班層級</span>
+
       <!-- 課程期班切換下拉選單 -->
       <div class="session-selector-group">
         <label for="courseSelect" class="selector-label">期班課程：</label>
@@ -29,28 +34,6 @@
         </select>
       </div>
 
-      <!-- 課堂切換下拉選單 -->
-      <div class="session-selector-group">
-        <label for="sessionSelect" class="selector-label">課堂堂數：</label>
-        <select
-          id="sessionSelect"
-          class="session-select"
-          [ngModel]="session()?.id"
-          (ngModelChange)="handleSelectSession($event)"
-        >
-          @if (courseSessions().length === 0) {
-            <option value="" disabled selected>本期班尚無排定課堂，請點擊「排定新課堂」</option>
-          } @else {
-            @for (s of courseSessions(); track s.id) {
-              <option [value]="s.id">
-                {{ s.sessionIndex ? '第 ' + s.sessionIndex + ' 堂 · ' : '' }}{{ s.date }} ({{ s.dayOfWeek }}) {{ s.startTime }}~{{ s.endTime }}{{ s.status === 'cancelled' ? ' 【已順延】' : '' }}
-              </option>
-            }
-          }
-        </select>
-      </div>
-
-      <!-- 建立新期班與排定課堂按鈕群 -->
       @if (authService.isAdmin()) {
         <button
           type="button"
@@ -58,24 +41,6 @@
           (click)="openCreateCourseModal()"
         >
           <span class="btn-icon">＋</span> 建立新期班
-        </button>
-
-        <button
-          type="button"
-          class="btn-create-session"
-          (click)="openCreateSessionModal()"
-        >
-          <span class="btn-icon">＋</span> 排定新課堂
-        </button>
-
-        <button
-          type="button"
-          class="btn-delete-session"
-          [disabled]="!session() || courseSessions().length === 0"
-          (click)="openDeleteSessionModal()"
-          title="刪除當前所選課堂"
-        >
-          <span class="btn-icon">✕</span> 刪除課堂
         </button>
 
         <button
@@ -88,20 +53,8 @@
           <span class="btn-icon">✕</span> 刪除期班
         </button>
       }
-
-      <div class="session-status-tag">
-        @if (session(); as curr) {
-          @if (curr.status === 'cancelled') {
-            <span class="tag-cancelled">本週已順延取消</span>
-          } @else {
-            <span class="tag-active">課堂進行中</span>
-          }
-        } @else {
-          <span class="tag-inactive">尚無課堂</span>
-        }
-      </div>
     </div>
-  </header>
+
 
   @if (authService.isAdmin()) {
     <!-- 全期課程總體財務與營運統計看板 -->
@@ -160,7 +113,69 @@
         </div>
       </div>
     </section>
+  }
+  </div>
 
+  <!-- 課堂層級：課堂切換、單堂防虧損監控與出席簽名存根 -->
+  <div class="scope-block scope-session">
+    <div class="scope-toolbar">
+      <span class="scope-label">SESSION · 課堂層級</span>
+
+      <!-- 課堂切換下拉選單 -->
+      <div class="session-selector-group">
+        <label for="sessionSelect" class="selector-label">課堂堂數：</label>
+        <select
+          id="sessionSelect"
+          class="session-select"
+          [ngModel]="session()?.id"
+          (ngModelChange)="handleSelectSession($event)"
+        >
+          @if (courseSessions().length === 0) {
+            <option value="" disabled selected>本期班尚無排定課堂，請點擊「排定新課堂」</option>
+          } @else {
+            @for (s of courseSessions(); track s.id) {
+              <option [value]="s.id">
+                {{ s.sessionIndex ? '第 ' + s.sessionIndex + ' 堂 · ' : '' }}{{ s.date }} ({{ s.dayOfWeek }}) {{ s.startTime }}~{{ s.endTime }}{{ s.status === 'cancelled' ? ' 【已順延】' : '' }}
+              </option>
+            }
+          }
+        </select>
+      </div>
+
+      @if (authService.isAdmin()) {
+        <button
+          type="button"
+          class="btn-create-session"
+          (click)="openCreateSessionModal()"
+        >
+          <span class="btn-icon">＋</span> 排定新課堂
+        </button>
+
+        <button
+          type="button"
+          class="btn-delete-session"
+          [disabled]="!session() || courseSessions().length === 0"
+          (click)="openDeleteSessionModal()"
+          title="刪除當前所選課堂"
+        >
+          <span class="btn-icon">✕</span> 刪除課堂
+        </button>
+      }
+
+      <div class="session-status-tag">
+        @if (session(); as curr) {
+          @if (curr.status === 'cancelled') {
+            <span class="tag-cancelled">本週已順延取消</span>
+          } @else {
+            <span class="tag-active">課堂進行中</span>
+          }
+        } @else {
+          <span class="tag-inactive">尚無課堂</span>
+        }
+      </div>
+    </div>
+
+  @if (authService.isAdmin()) {
     @if (session(); as curr) {
       <!-- 核心區一：開班門檻與單堂成本損益防護監控看板 -->
       <section class="financial-guard-card">
@@ -405,25 +420,27 @@
                 <span class="pack-count">{{ item.activePack?.remainingCount ?? 0 }} 堂</span>
               </td>
               <td class="col-action">
-                <select
-                  class="action-select"
-                  [ngModel]="item.status"
-                  (ngModelChange)="changeAttendance(item.student.id, $event)"
-                >
-                  <option value="registered">待簽到</option>
-                  <option value="attended">已出席</option>
-                  <option value="leave_advance">提前請假 (免扣)</option>
-                  <option value="leave_late">逾期請假 (扣堂)</option>
-                  <option value="absent">缺席 (扣堂)</option>
-                </select>
-                <button
-                  type="button"
-                  class="btn-remove-session"
-                  (click)="handleRemoveFromSession(item.student.id, item.student.name)"
-                  title="自本期班名冊移出（未上課堂移除，已完成歷史出席與扣堂記錄安全保留）"
-                >
-                  移出期班
-                </button>
+                <div class="action-group">
+                  <select
+                    class="action-select"
+                    [ngModel]="item.status"
+                    (ngModelChange)="changeAttendance(item.student.id, $event)"
+                  >
+                    <option value="registered">待簽到</option>
+                    <option value="attended">已出席</option>
+                    <option value="leave_advance">提前請假 (免扣)</option>
+                    <option value="leave_late">逾期請假 (扣堂)</option>
+                    <option value="absent">缺席 (扣堂)</option>
+                  </select>
+                  <button
+                    type="button"
+                    class="btn-remove-session"
+                    (click)="handleRemoveFromSession(item.student.id, item.student.name)"
+                    title="自本期班名冊移出（未上課堂移除，已完成歷史出席與扣堂記錄安全保留）"
+                  >
+                    移出期班
+                  </button>
+                </div>
               </td>
             </tr>
           }
@@ -448,6 +465,7 @@
       </div>
     </div>
   }
+  </div>
 
   <!-- 手寫簽名存根放大彈窗 -->
   @if (viewingSignature(); as sig) {

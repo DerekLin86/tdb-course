@@ -2154,6 +2154,61 @@ textarea.form-control {
   font-size: 0.85rem;
 }
 
+// Delete poll: quiet outline trigger and compact confirmation dialog
+.delete-poll-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min);
+  padding: 0.4rem 0.95rem;
+  background: var(--card-bg);
+  color: var(--primary);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--btn-radius);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:hover:not(:disabled) {
+    background: var(--primary-light);
+    border-color: var(--primary);
+    color: var(--primary-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+.modal-backdrop .modal-card.modal-delete-poll {
+  @media (min-width: 641px) {
+    max-width: 520px;
+  }
+
+  .delete-poll-warning {
+    margin: 0;
+    padding: 1rem 1.15rem;
+    background: var(--primary-light);
+    border: 1px solid var(--primary-border);
+    border-radius: var(--radius-md);
+    color: var(--primary-hover);
+    font-size: 0.9rem;
+    line-height: 1.55;
+
+    strong {
+      color: var(--text-title);
+    }
+  }
+}
+
 @media (max-width: 1024px) {
   input[type="text"],
   input[type="date"],
@@ -2182,6 +2237,7 @@ button,
 .confirm-modal-btn,
 .cancel-modal-btn,
 .close-modal-btn,
+.delete-poll-btn,
 .slot-card {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;

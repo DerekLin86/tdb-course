@@ -571,6 +571,19 @@ describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機�
       expect(student?.notes).toBe(newNotes);
     });
   });
+
+  it('離線時 deleteSchedulePoll() 回報無法連線且不移除調查', () => {
+    const poll = { id: 'poll-a', title: '調查 poll-a' } as SchedulePoll;
+    service.schedulePolls.set([poll]);
+
+    service.deleteSchedulePoll('poll-a');
+
+    expect(service.schedulePolls()).toEqual([poll]);
+    expect(service.deletingPollId()).toBeNull();
+    expect(service.pollActionResult()).toEqual({
+      action: 'delete', type: 'error', message: '目前無法連線至伺服器，請稍後再試', pollId: 'poll-a'
+    });
+  });
 });
 
 describe('BalletStateService (後端 API 整合與非同步同步機制)', () => {
@@ -2185,6 +2198,71 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
     auth.currentUser.set(teacher);
     service.refreshFromBackend();
     httpMock.expectNone(pollsUrl);
+  });
+
+  describe('deleteSchedulePoll()', () => {
+    const deleteUrl = (id: string): string => `${pollsUrl}/${id}`;
+
+    // 先清空建構子 refreshFromBackend() 之 forkJoin 請求，afterEach 方可驗證無遺留請求
+    beforeEach(() => {
+      httpMock.expectOne(`${baseUrl}/courses`).flush([]);
+      httpMock.expectOne(`${baseUrl}/students`).flush([]);
+      httpMock.expectOne(`${baseUrl}/sessions`).flush([]);
+      auth.currentUser.set(teacher);
+      service.loadSchedulePolls();
+      httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a'), staffPoll('poll-b')]);
+    });
+
+    afterEach(() => {
+      httpMock.verify();
+    });
+
+    it('成功時 DELETE 目標調查，僅移除該筆、保留期間新增之調查並重新選取', () => {
+      expect(service.selectedPollId()).toBe('poll-a');
+      service.deleteSchedulePoll('poll-a');
+      expect(service.deletingPollId()).toBe('poll-a');
+
+      service.deleteSchedulePoll('poll-b');
+      httpMock.expectNone(deleteUrl('poll-b'));
+
+      const req = httpMock.expectOne(deleteUrl('poll-a'));
+      expect(req.request.method).toBe('DELETE');
+      service.schedulePolls.update(list => [staffPoll('poll-new'), ...list]);
+      req.flush(null, { status: 204, statusText: 'No Content' });
+
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-new', 'poll-b']);
+      expect(service.selectedPollId()).toBe('poll-new');
+      expect(service.deletingPollId()).toBeNull();
+      expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'delete', type: 'success', pollId: 'poll-a' }));
+      expect(service.pollActionResult()?.message).toContain('調查 poll-a');
+    });
+
+    it('伺服器錯誤時保留清單並回報錯誤，不重新載入', () => {
+      service.deleteSchedulePoll('poll-a');
+      httpMock.expectOne(deleteUrl('poll-a')).flush(null, { status: 500, statusText: 'Internal Server Error' });
+
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-a', 'poll-b']);
+      expect(service.selectedPollId()).toBe('poll-a');
+      expect(service.deletingPollId()).toBeNull();
+      expect(service.pollActionResult()).toEqual(jasmine.objectContaining({
+        action: 'delete', type: 'error', message: '刪除調查失敗，請稍後再試', pollId: 'poll-a'
+      }));
+      httpMock.expectNone(pollsUrl);
+    });
+
+    it('404 時回報後端訊息、保留本地清單並重新載入調查清單', () => {
+      const detail = '找不到開課時段意願調查: poll-a';
+      service.deleteSchedulePoll('poll-a');
+      httpMock.expectOne(deleteUrl('poll-a')).flush({ detail }, { status: 404, statusText: 'Not Found' });
+
+      expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'delete', type: 'error', message: detail }));
+      expect(service.deletingPollId()).toBeNull();
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-a', 'poll-b']);
+
+      httpMock.expectOne(pollsUrl).flush([staffPoll('poll-b')]);
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-b']);
+      expect(service.selectedPollId()).toBe('poll-b');
+    });
   });
 
   it('loadMyCoursePolls() 應 GET /me/latest 並填入 myCoursePolls', () => {

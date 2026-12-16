@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
-import { of, throwError } from 'rxjs';
+import { of, throwError, Subject } from 'rxjs';
 import { SchedulePollComponent } from './schedule-poll.component';
 import {
   BalletStateService,
@@ -83,8 +83,9 @@ function createApiStub(): jasmine.SpyObj<BalletApiService> {
   const api = jasmine.createSpyObj<BalletApiService>('BalletApiService', [
     'getCourses', 'getStudents', 'getSessions', 'getSessionAttendance',
     'getSchedulePolls', 'getStudentSchedulePolls', 'createSchedulePoll',
-    'submitPollVote', 'submitStudentPollVote', 'closeSchedulePoll'
+    'submitPollVote', 'submitStudentPollVote', 'closeSchedulePoll', 'deleteSchedulePoll'
   ], { isAvailable: true, baseUrl: 'http://localhost:8010/api/v1' });
+  api.deleteSchedulePoll.and.returnValue(of(undefined));
   api.getCourses.and.callFake(() => of(COURSES));
   api.getStudents.and.callFake(() => of(STUDENTS));
   api.getSessions.and.returnValue(of([]));
@@ -720,6 +721,102 @@ describe('SchedulePollComponent', () => {
       expect(confirmed.length).toBe(1);
       expect(confirmed[0].textContent).toContain('2026-11-26');
       expect(el.querySelectorAll('.official-slot-tag').length).toBe(1);
+    });
+  });
+
+  describe('刪除調查', () => {
+    it('教務於決策彙總視角顯示「刪除調查」按鈕，切換至學員預覽時不顯示', () => {
+      const el = loginAs(TEACHER);
+      expect(el.querySelector('.poll-headline .delete-poll-btn')?.textContent).toContain('刪除調查');
+
+      component.switchViewMode('student');
+      fixture.detectChanges();
+      expect(el.querySelector('.delete-poll-btn')).toBeNull();
+    });
+
+    it('學員不顯示「刪除調查」按鈕', () => {
+      const el = loginAs(STUDENT);
+      expect(el.querySelector('.poll-meta-card')).not.toBeNull();
+      expect(el.querySelector('.delete-poll-btn')).toBeNull();
+    });
+
+    it('開啟彈窗後焦點移至「取消」，按 Escape 關閉彈窗且不刪除', async () => {
+      const el = loginAs(TEACHER);
+      // 將 fixture 視圖納入 ApplicationRef.tick：點擊後的 zone tick 先渲染彈窗再執行 afterNextRender
+      fixture.autoDetectChanges();
+
+      (el.querySelector('.delete-poll-btn') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const dialog = el.querySelector('.modal-backdrop[role="dialog"]');
+      expect(dialog?.getAttribute('aria-modal')).toBe('true');
+      expect(dialog?.getAttribute('aria-labelledby')).toBe('deletePollModalTitle');
+      expect(el.querySelector('#deletePollModalTitle')?.textContent).toContain('確認刪除');
+      expect(el.querySelector('.delete-poll-warning')?.textContent).toContain('冬季新班時段調查');
+      const cancelBtn = el.querySelector('.modal-delete-poll .cancel-modal-btn') as HTMLButtonElement;
+      expect(document.activeElement).toBe(cancelBtn);
+
+      cancelBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(el.querySelector('.modal-delete-poll')).toBeNull();
+      expect(component.deleteTargetPollId()).toBeNull();
+      expect(api.deleteSchedulePoll).not.toHaveBeenCalled();
+    });
+
+    it('確認刪除以調查 ID 呼叫 API，成功後關閉彈窗、移除標題與選項並改選其他調查', () => {
+      const el = loginAs(TEACHER);
+      component.openDeleteDialog('poll-open');
+      fixture.detectChanges();
+
+      (el.querySelector('.modal-delete-poll .confirm-modal-btn') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      expect(api.deleteSchedulePoll).toHaveBeenCalledWith('poll-open');
+      expect(el.querySelector('.modal-delete-poll')).toBeNull();
+      expect(component.currentPoll()?.id).toBe('poll-closed');
+      expect(el.querySelector('.poll-name')?.textContent).toContain('足尖班時段調查');
+      const options = Array.from(el.querySelectorAll('#pollSelect option')).map(o => o.textContent ?? '');
+      expect(options.length).toBe(1);
+      expect(options.join('')).not.toContain('冬季新班時段調查');
+      expect(el.querySelector('.feedback-banner')?.textContent).toContain('已刪除');
+    });
+
+    it('刪除請求進行中停用刪除與確認按鈕', () => {
+      const pending = new Subject<void>();
+      api.deleteSchedulePoll.and.returnValue(pending.asObservable());
+      const el = loginAs(TEACHER);
+      component.openDeleteDialog('poll-open');
+      fixture.detectChanges();
+
+      component.confirmDeletePoll();
+      fixture.detectChanges();
+      expect((el.querySelector('.delete-poll-btn') as HTMLButtonElement).disabled).toBeTrue();
+      expect((el.querySelector('.modal-delete-poll .confirm-modal-btn') as HTMLButtonElement).disabled).toBeTrue();
+
+      pending.next();
+      pending.complete();
+      fixture.detectChanges();
+      expect(el.querySelector('.modal-delete-poll')).toBeNull();
+    });
+
+    it('刪除失敗時於彈窗內以 role="alert" 顯示錯誤並保留調查', () => {
+      api.deleteSchedulePoll.and.returnValue(throwError(() => new HttpErrorResponse({
+        status: 500, statusText: 'Internal Server Error', error: null
+      })));
+      const el = loginAs(TEACHER);
+      component.openDeleteDialog('poll-open');
+      fixture.detectChanges();
+
+      component.confirmDeletePoll();
+      fixture.detectChanges();
+
+      expect(el.querySelector('.modal-delete-poll [role="alert"]')?.textContent).toContain('刪除調查失敗，請稍後再試');
+      expect(el.querySelector('.feedback-banner')).toBeNull();
+      expect(component.schedulePolls().some(p => p.id === 'poll-open')).toBeTrue();
+      expect(stateService.deletingPollId()).toBeNull();
     });
   });
 });

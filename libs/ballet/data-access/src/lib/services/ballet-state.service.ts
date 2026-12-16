@@ -91,6 +91,8 @@ export class BalletStateService {
   readonly selectedPollId = signal<string>('');
   readonly pollsLoading = signal<boolean>(false);
   readonly pollActionResult = signal<SchedulePollActionResult | null>(null);
+  /** 刪除請求進行中之調查 ID；進行中停用刪除操作 */
+  readonly deletingPollId = signal<string | null>(null);
   private pollsLoadSeq = 0;
 
   readonly currentPoll = computed<SchedulePoll | null>(() => {
@@ -2745,6 +2747,35 @@ export class BalletStateService {
         this.reportPollAction('close', 'success', '調查已正式結案，已確認最終開課時段！', poll.id);
       },
       error: err => this.reportPollAction('close', 'error', this.pollErrorMessage(err, '結案失敗，請稍後再試', 'close'), pollId)
+    });
+  }
+
+  /** 刪除調查（不論狀態）；成功後僅自目前清單移除該筆並重新選取，失敗時保留 */
+  deleteSchedulePoll(pollId: string): void {
+    if (this.deletingPollId() !== null) return;
+    this.pollActionResult.set(null);
+    if (!this.api?.isAvailable) {
+      this.reportPollAction('delete', 'error', SCHEDULE_POLL_OFFLINE_MESSAGE, pollId);
+      return;
+    }
+    this.deletingPollId.set(pollId);
+    this.api.deleteSchedulePoll(pollId).subscribe({
+      next: () => {
+        this.deletingPollId.set(null);
+        const removed = this.schedulePolls().find(p => p.id === pollId);
+        this.schedulePolls.update(list => list.filter(p => p.id !== pollId));
+        this.ensureSelectedPoll(this.schedulePolls());
+        const message = removed ? `已刪除「${removed.title}」時段意願調查` : '已刪除時段意願調查';
+        this.reportPollAction('delete', 'success', message, pollId);
+      },
+      error: err => {
+        this.deletingPollId.set(null);
+        this.reportPollAction('delete', 'error', this.pollErrorMessage(err, '刪除調查失敗，請稍後再試', 'delete'), pollId);
+        if (err instanceof HttpErrorResponse && err.status === 404) {
+          // 調查已於他處刪除：重新載入以同步清單
+          this.loadSchedulePolls();
+        }
+      }
     });
   }
 

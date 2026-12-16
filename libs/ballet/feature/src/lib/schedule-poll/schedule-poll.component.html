@@ -110,6 +110,16 @@
           <span class="status-chip" [class.closed]="poll.status === 'closed'">
             {{ poll.status === 'open' ? '開放登記中' : '已確定開課時段' }}
           </span>
+          @if (viewMode() === 'teacher' && isTeacherOrAdmin()) {
+            <button
+              type="button"
+              class="delete-poll-btn"
+              [disabled]="stateService.deletingPollId() !== null"
+              (click)="openDeleteDialog(poll.id)"
+            >
+              刪除調查
+            </button>
+          }
         </div>
         <p class="poll-desc">{{ poll.description }}</p>
       </div>
@@ -890,6 +900,55 @@
         <div class="modal-footer">
           <button type="button" class="cancel-modal-btn" (click)="closeCreateModal()">取消</button>
           <button type="button" class="confirm-modal-btn" [disabled]="hasCreateSlotConflicts()" (click)="submitCreatePoll()">確認發起調查</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (deleteTargetPollId()) {
+    <div
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="deletePollModalTitle"
+      aria-describedby="deletePollModalDesc"
+      (click)="closeDeleteDialog()"
+    >
+      <div
+        class="modal-card modal-delete-poll"
+        (click)="$event.stopPropagation()"
+        (keydown.escape)="closeDeleteDialog()"
+      >
+        <div class="modal-header">
+          <div class="modal-header-text">
+            <h3 class="modal-title" id="deletePollModalTitle">確認刪除時段意願調查</h3>
+            <p class="modal-subtitle">請確認是否要刪除以下調查與所有登記資料</p>
+          </div>
+        </div>
+
+        <div class="modal-body">
+          <p class="delete-poll-warning" id="deletePollModalDesc">
+            @if (deleteTargetPoll(); as target) {
+              即將刪除調查：<strong>{{ target.title }}</strong>。
+            }
+            此操作將一併移除所有學員登記與已確認之正式開課時段，且無法復原。
+          </p>
+        </div>
+
+        @if (deleteError(); as message) {
+          <p class="modal-error-hint" role="alert">{{ message }}</p>
+        }
+
+        <div class="modal-footer">
+          <button #deleteCancelBtn type="button" class="cancel-modal-btn" (click)="closeDeleteDialog()">取消</button>
+          <button
+            type="button"
+            class="confirm-modal-btn"
+            [disabled]="stateService.deletingPollId() !== null || !deleteTargetPoll()"
+            (click)="confirmDeletePoll()"
+          >
+            {{ stateService.deletingPollId() === deleteTargetPollId() ? '刪除中…' : '確認刪除調查' }}
+          </button>
         </div>
       </div>
     </div>

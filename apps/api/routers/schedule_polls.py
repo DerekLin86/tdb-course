@@ -3,7 +3,7 @@ import json
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from database import Session, get_db
 from models.course import Course
 from models.schedule_poll import PollResponse, PollTimeSlot, SchedulePoll
@@ -351,3 +351,26 @@ def close_schedule_poll(
     poll.updated_at = datetime.now().isoformat()
     db.commit()
     return SchedulePollService.build_poll_response(db, poll)
+
+
+@router.delete(
+    "/{poll_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_teacher_or_admin)],
+)
+def delete_schedule_poll(poll_id: str, db: Session = Depends(get_db)) -> Response:
+    """Delete a poll in any status together with its candidate slots and votes.
+
+    Deleting a closed poll frees its confirmed slots for other polls to close on.
+    """
+    poll = _get_poll_or_404(db, poll_id)
+    responses = db.query(PollResponse).filter(PollResponse.poll_id == poll_id).all()
+    slots = db.query(PollTimeSlot).filter(PollTimeSlot.poll_id == poll_id).all()
+    for row in [*responses, *slots, poll]:
+        db.delete(row)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

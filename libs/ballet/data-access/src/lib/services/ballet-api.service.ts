@@ -297,6 +297,12 @@ export class BalletApiService {
     return this.http.patch<SchedulePoll>(`${this.baseUrl}/schedule-polls/${pollId}/close`, payload);
   }
 
+  /** 刪除調查（後端回應 204，並一併移除登記與候選時段） */
+  deleteSchedulePoll(pollId: string): Observable<void> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.delete<void>(`${this.baseUrl}/schedule-polls/${pollId}`);
+  }
+
   // 5. Teacher Profiles API
   getTeacherProfiles(): Observable<TeacherProfile[]> {
     if (!this.http) return of([]);

@@ -371,4 +371,81 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
       expect(component.showDeleteSessionModal()).toBeFalse();
     });
   });
+
+  describe('8. 出勤名冊凍結學員姓名欄 (Sticky Name Column)', () => {
+    it('學員姓名表頭與姓名儲存格應為 position: sticky、固定於左側且背景不透明', () => {
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(component.attendanceList().length).toBeGreaterThan(0);
+
+      const nameHeader = el.querySelector('.data-table thead th:first-child') as HTMLElement;
+      const nameCell = el.querySelector('.data-table tbody td.col-name') as HTMLElement;
+      expect(nameHeader.textContent).toContain('學員姓名');
+      expect(getComputedStyle(nameHeader).position).toBe('sticky');
+      expect(getComputedStyle(nameHeader).left).toBe('0px');
+      expect(getComputedStyle(nameCell).position).toBe('sticky');
+      expect(getComputedStyle(nameCell).left).toBe('0px');
+      expect(getComputedStyle(nameCell).backgroundColor).toBe('rgb(255, 255, 255)');
+    });
+  });
+
+  describe('9. 兩層式版面 (Course / Session Scope Layout)', () => {
+    it('admin 期班區塊應含期班選單、期班操作與全期營運統計；課堂區塊應含課堂選單、課堂操作、單堂防虧損監控與出席名冊', () => {
+      component.authService.currentUser.set(ADMIN_USER);
+      fixture.detectChanges();
+
+      const host = fixture.nativeElement as HTMLElement;
+      const courseScope = host.querySelector('.scope-course') as HTMLElement;
+      const sessionScope = host.querySelector('.scope-session') as HTMLElement;
+      expect(courseScope).toBeTruthy();
+      expect(sessionScope).toBeTruthy();
+      expect(host.querySelector('.admin-header select')).toBeNull();
+
+      ['#courseSelect', '.btn-create-course', '.btn-delete-course', '.course-financial-card']
+        .forEach(selector => expect(courseScope.querySelector(selector)).withContext(selector).toBeTruthy());
+      expect(courseScope.querySelector('#sessionSelect')).toBeNull();
+
+      ['#sessionSelect', '.btn-create-session', '.btn-delete-session', '.session-status-tag', '.financial-guard-card', '.admin-table-card']
+        .forEach(selector => expect(sessionScope.querySelector(selector)).withContext(selector).toBeTruthy());
+      expect(sessionScope.querySelector('.course-financial-card')).toBeNull();
+    });
+
+    it('teacher 期班區塊僅含期班選單，課堂區塊應含課堂選單與教師出勤概況卡且無課堂操作按鈕', () => {
+      component.authService.currentUser.set(TEACHER_USER);
+      fixture.detectChanges();
+
+      const host = fixture.nativeElement as HTMLElement;
+      const courseScope = host.querySelector('.scope-course') as HTMLElement;
+      const sessionScope = host.querySelector('.scope-session') as HTMLElement;
+
+      expect(courseScope.querySelector('#courseSelect')).toBeTruthy();
+      ['.btn-create-course', '.btn-delete-course', '.course-financial-card']
+        .forEach(selector => expect(courseScope.querySelector(selector)).withContext(selector).toBeNull());
+
+      expect(sessionScope.querySelector('#sessionSelect')).toBeTruthy();
+      const teacherCard = sessionScope.querySelector('.course-financial-card') as HTMLElement;
+      expect(teacherCard).toBeTruthy();
+      expect(teacherCard.textContent).toContain('TEACHER OVERVIEW');
+      ['.btn-create-session', '.btn-delete-session']
+        .forEach(selector => expect(sessionScope.querySelector(selector)).withContext(selector).toBeNull());
+    });
+  });
+
+  describe('10. 出勤名冊手動操作欄 (Action Column Cell Layout)', () => {
+    it('手動操作儲存格應維持 table-cell 以與同列等高，選單與移出按鈕由內層 action-group 以 flex 排列', () => {
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(component.attendanceList().length).toBeGreaterThan(0);
+
+      const actionCell = el.querySelector('.data-table tbody td.col-action') as HTMLElement;
+      expect(actionCell).toBeTruthy();
+      expect(getComputedStyle(actionCell).display).toBe('table-cell');
+
+      const actionGroup = actionCell.querySelector('.action-group') as HTMLElement;
+      expect(actionGroup).toBeTruthy();
+      expect(getComputedStyle(actionGroup).display).toBe('flex');
+      expect(actionGroup.querySelector('.action-select')).toBeTruthy();
+      expect(actionGroup.querySelector('.btn-remove-session')).toBeTruthy();
+    });
+  });
 });

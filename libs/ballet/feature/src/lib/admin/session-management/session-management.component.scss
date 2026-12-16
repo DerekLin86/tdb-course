@@ -156,6 +156,7 @@
 }
 
 .admin-header,
+.scope-toolbar,
 .admin-table-card,
 .course-financial-card,
 .financial-guard-card {
@@ -195,11 +196,36 @@
     color: #64748b;
   }
 
-  .header-controls {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    flex-wrap: wrap;
+  @include tablet-ipad {
+    padding: 1.5rem;
+  }
+
+  @include iphone {
+    padding: 1.25rem 1rem;
+  }
+}
+
+// --- 期班 / 課堂兩層式區塊 ---
+.scope-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.scope-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 1rem 1.5rem;
+
+  .scope-label {
+    flex-basis: 100%;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #8e5b69;
+    letter-spacing: 0.12em;
   }
 
   .session-selector-group {
@@ -353,56 +379,54 @@
   }
 
   @include tablet-ipad {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 1.25rem;
-    padding: 1.5rem;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem 1rem;
+    padding: 1rem 1.25rem;
 
-    .header-controls {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 0.75rem 1rem;
+    .scope-label {
+      grid-column: 1 / -1;
+    }
+
+    .session-selector-group:last-child {
+      grid-column: 1 / -1;
+    }
+
+    .session-selector-group {
       width: 100%;
+      max-width: 100%;
 
-      .session-selector-group {
+      .session-select {
+        flex: 1;
         width: 100%;
         max-width: 100%;
-
-        .session-select {
-          flex: 1;
-          width: 100%;
-          max-width: 100%;
-          min-height: var(--input-height-base, 44px);
-        }
+        min-height: var(--input-height-base, 44px);
       }
+    }
 
-      .btn-create-course,
-      .btn-create-session,
-      .btn-delete-session,
-      .btn-delete-course {
-        justify-content: center;
-        min-height: var(--touch-target-min, 44px);
-      }
+    .btn-create-course,
+    .btn-create-session,
+    .btn-delete-session,
+    .btn-delete-course {
+      justify-content: center;
+      min-height: var(--touch-target-min, 44px);
+    }
 
-      .session-status-tag {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
+    .session-status-tag {
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
   }
 
   @include iphone {
     flex-direction: column;
-    align-items: flex-start;
-    padding: 1.25rem 1rem;
-    gap: 1.25rem;
+    align-items: stretch;
+    gap: 0.75rem;
+    padding: 1rem;
 
-    .header-controls {
-      width: 100%;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 0.75rem;
+    .scope-label {
+      flex-basis: auto;
     }
 
     .session-selector-group {
@@ -897,6 +921,20 @@
     color: #263342;
   }
 
+  // 橫向捲動時固定學員姓名欄；border-collapse 下的邊框不隨 sticky 儲存格移動，改以 inset 陰影繪製底線
+  th:first-child,
+  td.col-name {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    border-bottom: none;
+    box-shadow: inset 0 -1px 0 #edf2f7, 6px 0 8px -6px rgba(38, 51, 66, 0.12);
+  }
+
+  td.col-name {
+    background: var(--card-bg, #ffffff);
+  }
+
   .col-phone {
     color: #64748b;
     font-family: monospace;
@@ -985,10 +1023,13 @@
   }
 
   .col-action {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
     white-space: nowrap;
+
+    .action-group {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
 
     .btn-remove-session {
       background: #fff1f2;

@@ -671,6 +671,15 @@ describe('BalletApiService', () => {
       expect(req.request.body.slotIds).toEqual(['slot-1']);
       req.flush(studentPoll);
     });
+
+    it('deleteSchedulePoll() 應 DELETE /schedule-polls/{id} 並於 204 後完成', () => {
+      let completed = false;
+      service.deleteSchedulePoll('poll-1').subscribe({ complete: () => (completed = true) });
+      const req = httpMock.expectOne(`${baseUrl}/schedule-polls/poll-1`);
+      expect(req.request.method).toBe('DELETE');
+      req.flush(null, { status: 204, statusText: 'No Content' });
+      expect(completed).toBeTrue();
+    });
   });
 
   describe('Teacher Profiles Endpoints', () => {
@@ -806,6 +815,16 @@ describe('BalletApiService (HttpClient 未注入時)', () => {
 
   it('當 HttpClient 未提供時，adjustTicketPack 應拋出錯誤', (done) => {
     service.adjustTicketPack('pack-1', 1).subscribe({
+      next: () => fail('應該拋出錯誤'),
+      error: (err) => {
+        expect(err.message).toBe('HttpClient not available');
+        done();
+      }
+    });
+  });
+
+  it('當 HttpClient 未提供時，deleteSchedulePoll 應拋出錯誤', (done) => {
+    service.deleteSchedulePoll('poll-1').subscribe({
       next: () => fail('應該拋出錯誤'),
       error: (err) => {
         expect(err.message).toBe('HttpClient not available');

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from database import Base, Session, create_engine
 from models.course import Course
 from models.course_enrollment import CourseEnrollment
-from models.schedule_poll import PollTimeSlot, SchedulePoll
+from models.schedule_poll import PollResponse, PollTimeSlot, SchedulePoll
 from models.student import Student
 from models.user import User
 from services.schedule_poll_service import SchedulePollService
@@ -1383,3 +1383,87 @@ def test_create_all_adds_selected_slot_ids_to_legacy_table(tmp_path):
     assert row["selected_slot_id"] == "legacy-s1"
     assert row["selected_slot_ids"] is None
     engine.close_all()
+
+
+def test_teacher_deletes_open_poll_with_votes(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    linked_student_headers: dict,
+    enrolled_student: Student,
+):
+    """Deleting an open poll with votes removes its slots and responses; other polls are untouched."""
+    _create_poll(client, teacher_headers, "del-poll", COURSE_1, ["del-poll-s1", "del-poll-s2"])
+    _create_poll(client, teacher_headers, "keep-poll", COURSE_1, ["keep-poll-s1"])
+    vote = client.post(
+        f"{POLLS_URL}/del-poll/vote",
+        headers=linked_student_headers,
+        json={"studentName": "林雅婷", "slotIds": ["del-poll-s1", "del-poll-s2"]},
+    )
+    assert vote.status_code == 200
+    keep_vote = client.post(
+        f"{POLLS_URL}/keep-poll/vote",
+        headers=linked_student_headers,
+        json={"studentName": "林雅婷", "slotIds": ["keep-poll-s1"]},
+    )
+    assert keep_vote.status_code == 200
+
+    resp = client.delete(f"{POLLS_URL}/del-poll", headers=teacher_headers)
+    assert resp.status_code == 204
+    assert resp.content == b""
+
+    assert client.get(f"{POLLS_URL}/del-poll", headers=teacher_headers).status_code == 404
+    assert db_session.query(PollTimeSlot).filter(PollTimeSlot.poll_id == "del-poll").all() == []
+    assert db_session.query(PollResponse).filter(PollResponse.poll_id == "del-poll").all() == []
+
+    kept = client.get(f"{POLLS_URL}/keep-poll", headers=teacher_headers)
+    assert kept.status_code == 200
+    assert kept.json()["totalVoters"] == 1
+    assert [s["id"] for s in kept.json()["slots"]] == ["keep-poll-s1"]
+
+
+def test_admin_deleting_closed_poll_frees_its_confirmed_slots(
+    client: TestClient,
+    teacher_headers: dict,
+    poll_courses: list,
+):
+    """A clash with a closed poll's confirmed slot (409) clears once an admin deletes that poll."""
+    admin_headers = _login(client, {"role": "admin"})
+    assert _create_poll_with_slots(
+        client, teacher_headers, "rel-a", COURSE_1,
+        [_slot("rel-a-s1", "2028-09-02", "10:00", "11:30")],
+    ).status_code == 201
+    assert _create_poll_with_slots(
+        client, teacher_headers, "rel-b", COURSE_2,
+        [_slot("rel-b-s1", "2028-09-02", "11:00", "12:00")],
+    ).status_code == 201
+
+    assert _close_with_ids(client, teacher_headers, "rel-a", ["rel-a-s1"]).status_code == 200
+    assert _close_with_ids(client, teacher_headers, "rel-b", ["rel-b-s1"]).status_code == 409
+
+    assert client.delete(f"{POLLS_URL}/rel-a", headers=admin_headers).status_code == 204
+
+    reclose = _close_with_ids(client, teacher_headers, "rel-b", ["rel-b-s1"])
+    assert reclose.status_code == 200, reclose.text
+    assert reclose.json()["selectedSlotIds"] == ["rel-b-s1"]
+
+
+def test_delete_missing_poll_returns_404(client: TestClient, teacher_headers: dict):
+    """Deleting an unknown poll id returns 404."""
+    resp = client.delete(f"{POLLS_URL}/no-such-poll", headers=teacher_headers)
+    assert resp.status_code == 404
+
+
+def test_delete_poll_rejected_for_student_and_anonymous(
+    client: TestClient,
+    teacher_headers: dict,
+    linked_student_headers: dict,
+    enrolled_student: Student,
+):
+    """A linked student gets 403 and an anonymous caller 401; the poll survives both."""
+    _create_poll(client, teacher_headers, "guard-poll", COURSE_1, ["guard-poll-s1"])
+
+    assert client.delete(f"{POLLS_URL}/guard-poll", headers=linked_student_headers).status_code == 403
+    assert client.delete(f"{POLLS_URL}/guard-poll").status_code == 401
+
+    assert client.get(f"{POLLS_URL}/guard-poll", headers=teacher_headers).status_code == 200

@@ -142,9 +142,9 @@ export interface ClosedPollConfirmedSlot {
   slot: PollTimeSlot;
 }
 
-export type SchedulePollAction = 'create' | 'vote' | 'close';
+export type SchedulePollAction = 'create' | 'vote' | 'close' | 'delete';
 
-/** state 對 create / vote / close 之非同步結果回報 */
+/** state 對 create / vote / close / delete 之非同步結果回報 */
 export interface SchedulePollActionResult {
   action: SchedulePollAction;
   type: 'success' | 'error';
