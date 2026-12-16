@@ -79,7 +79,8 @@
           <div class="kpi-value">
             <strong>${{ courseFinancials().totalCost }}</strong>
           </div>
-          <span class="kpi-note">場租 ${{ courseFinancials().totalVenueCost }} ＋ 師資 ${{ courseFinancials().totalTeacherFee }}</span>
+          <span class="kpi-note">場租 ${{ courseFinancials().totalVenueCost }} ＋ 雜支 ${{ courseFinancials().totalOtherCost }}</span>
+          <span class="kpi-note">目標師資收入 ${{ courseFinancials().totalTeacherFee }}</span>
         </div>
 
         <div class="kpi-box">
@@ -91,7 +92,7 @@
         </div>
 
         <div class="kpi-box">
-          <span class="kpi-label">全期累積淨收益 / 結餘</span>
+          <span class="kpi-label">全期累積淨結餘（師資收入）</span>
           <div class="kpi-value">
             <strong
               [class.text-profit]="courseFinancials().accumulatedNetProfit >= 0"
@@ -183,7 +184,7 @@
           <div class="guard-title-group">
             <div>
               <h2 class="guard-title">場租防虧損與開班門檻監控（當前課堂）</h2>
-              <p class="guard-sub">場租 ${{ financials().venueCost }} ＋ 師資 ${{ financials().teacherFee }} ＝ 總成本 ${{ financials().totalCost }} / 場 ｜ 每堂學費折合 ${{ curr.feePerStudent }}</p>
+              <p class="guard-sub">場租 ${{ financials().venueCost }} ＋ 雜支 ${{ financials().otherCost }} ＝ 成本 ${{ financials().totalCost }} / 場 ｜ 每堂學費 ${{ curr.feePerStudent }} ｜ 目標師資收入 ${{ financials().teacherFee }}</p>
             </div>
           </div>
 
@@ -210,7 +211,7 @@
               </strong>
               <span class="kpi-sub">/ {{ financials().totalCapacity }} 人滿班</span>
             </div>
-            <span class="kpi-note">最低門檻 {{ financials().minThreshold }} 人 ｜ 損益平衡 {{ financials().breakEvenAttendees }} 人</span>
+            <span class="kpi-note">最低門檻 {{ financials().minThreshold }} 人 ｜ 場租打平 {{ financials().breakEvenAttendees }} 人 ｜ 達標 {{ financials().targetAttendees }} 人</span>
           </div>
 
           <div class="kpi-box">
@@ -229,7 +230,7 @@
             <div class="kpi-value">
               <strong class="text-revenue">${{ financials().effectiveRevenue }}</strong>
             </div>
-            <span class="kpi-note">總成本 ${{ financials().totalCost }} (場租${{ financials().venueCost }} + 師資${{ financials().teacherFee }})</span>
+            <span class="kpi-note">成本 ${{ financials().totalCost }}（場租 + 雜支），師資由結餘支付</span>
           </div>
 
           <div class="kpi-box">
@@ -242,9 +243,7 @@
                 {{ financials().estimatedNetProfit >= 0 ? '+' : '' }}${{ financials().estimatedNetProfit }}
               </strong>
             </div>
-            <span class="kpi-note">
-              {{ financials().estimatedNetProfit >= 0 ? '無虧損風險' : '虧損警報，建議處置' }}
-            </span>
+            <span class="kpi-note">{{ netProfitNote() }}</span>
           </div>
         </div>
 
@@ -254,7 +253,7 @@
             <div class="risk-info">
               <div>
                 <strong>因請假人數過多，目前僅 {{ financials().expectedAttendees }} 人出席</strong>
-                <p>未達最低 {{ financials().minThreshold }} 人開班門檻，開班結餘倒貼 ${{ Math.abs(financials().estimatedNetProfit) }} 元。</p>
+                <p>未達最低 {{ financials().minThreshold }} 人開班門檻，{{ netProfitNote() }}。</p>
               </div>
             </div>
             <button
@@ -578,7 +577,7 @@
                 />
               </div>
               <div class="form-group flex-1">
-                <label for="newCourseDefaultTeacherFee" class="form-label">預設單堂師資鐘點 (NT$) <span class="required">*</span></label>
+                <label for="newCourseDefaultTeacherFee" class="form-label">目標師資收入 (每堂 NT$) <span class="required">*</span></label>
                 <input
                   id="newCourseDefaultTeacherFee"
                   type="number"
@@ -775,7 +774,7 @@
                 />
               </div>
               <div class="form-group flex-1">
-                <label for="newSessionTeacherFee" class="form-label">師資鐘點費 (NT$) <span class="required">*</span></label>
+                <label for="newSessionTeacherFee" class="form-label">目標師資收入 (NT$) <span class="required">*</span></label>
                 <input
                   id="newSessionTeacherFee"
                   type="number"
@@ -842,7 +841,7 @@
               </div>
             </div>
             <p class="form-tip">
-              防虧損機制：開課前出席人數若少於 {{ newSessionMinThreshold() }} 人，系統將觸發虧損警示，並支援老師一鍵順延停課以保護場租與師資成本不倒貼。
+              防虧損機制：開課前出席人數若少於 {{ newSessionMinThreshold() }} 人，系統將觸發虧損警示，並支援老師一鍵順延停課以保護場租不倒貼。
             </p>
           </div>
 
@@ -1062,8 +1061,8 @@
                   (ngModelChange)="newQuickStudentPackType.set($event)"
                 >
                   <option value="trial">單堂體驗課優惠方案（1 堂 / 14 天 / NT$ 400）</option>
-                  <option value="10_class">10 堂票卡方案 ($5,000 / 效期 100 天)</option>
-                  <option value="5_class">5 堂票卡方案 ($2,500 / 效期 60 天)</option>
+                  <option value="10_class">10 堂票卡方案 ($6,000 / 效期 100 天)</option>
+                  <option value="5_class">5 堂票卡方案 ($3,000 / 效期 60 天)</option>
                   <option value="none">暫不購買票卡 (0 堂)</option>
                 </select>
               </div>

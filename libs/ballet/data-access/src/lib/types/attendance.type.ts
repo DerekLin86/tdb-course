@@ -12,9 +12,9 @@ export interface Course {
   title: string;              // e.g. 成人優雅芭蕾美姿體雕班 (秋季初階期班)
   description: string;
   totalSessions: number;      // 全期總堂數，例如 8 堂
-  defaultVenueCost: number;   // 預設每堂場租成本，例如 2000
-  defaultTeacherFee: number;  // 預設每堂師資鐘點費，例如 1200
-  defaultFeePerStudent: number; // 預設每堂學費折合，例如 500
+  defaultVenueCost: number;   // 預設每堂場租成本，例如 1000
+  defaultTeacherFee: number;  // 預設每堂目標師資收入 (不列入成本)，例如 2500
+  defaultFeePerStudent: number; // 預設每堂學費折合，例如 600
   minThreshold: number;       // 最低開班門檻人數，例如 4
   status: 'active' | 'completed' | 'archived';
   startDate?: string;
@@ -43,10 +43,10 @@ export interface ClassSession {
   endTime: string;       // 15:30
   title?: string;        // e.g. 成人芭蕾基礎體雕班 (第 2 堂)
   venueName: string;     // e.g. 台北敦南教室 A 廳
-  venueCost: number;     // 場租成本，例如 2000
-  teacherFee?: number;   // 師資鐘點費成本，例如 1200
+  venueCost: number;     // 場租成本，例如 1000
+  teacherFee?: number;   // 目標師資收入 (不列入成本)，例如 2500
   otherCost?: number;    // 其他行政雜支，例如 0
-  feePerStudent: number; // 每堂學費折合，例如 500
+  feePerStudent: number; // 每堂學費折合，例如 600
   maxCapacity: number;   // 10
   minThreshold: number;  // 損益防護開班門檻，預設 4
   status: 'scheduled' | 'completed' | 'cancelled';
@@ -63,10 +63,10 @@ export interface CreateClassSessionParams {
   startTime: string;     // 14:00
   endTime: string;       // 15:30
   venueName: string;     // e.g. 台北敦南教室 A 廳
-  venueCost?: number;    // 場租成本，預設 2000
-  teacherFee?: number;   // 師資鐘點費，預設 1200
+  venueCost?: number;    // 場租成本，預設 1000
+  teacherFee?: number;   // 目標師資收入 (不列入成本)，預設 2500
   otherCost?: number;    // 其他雜支成本，預設 0
-  feePerStudent?: number;// 每堂學費折合，預設 500
+  feePerStudent?: number;// 每堂學費折合，預設 600
   maxCapacity?: number;  // 滿班人數，預設 10
   minThreshold?: number; // 損益防護門檻，預設 4
   status?: 'scheduled' | 'completed' | 'cancelled';
@@ -109,11 +109,12 @@ export interface SessionFinancialStats {
   isAtRisk: boolean;           // 人數小於最低門檻或損益平衡點
   effectiveRevenue: number;    // (attended + lateLeave + absent + registered) * feePerStudent
   venueCost: number;           // 場租成本
-  teacherFee: number;          // 師資鐘點費
+  teacherFee: number;          // 目標師資收入 (不列入成本)
   otherCost: number;           // 其他雜支成本
-  totalCost: number;           // venueCost + teacherFee + otherCost
-  estimatedNetProfit: number;  // effectiveRevenue - totalCost
-  breakEvenAttendees: number;  // 損益平衡門檻人數 Math.ceil(totalCost / feePerStudent)
+  totalCost: number;           // venueCost + otherCost
+  estimatedNetProfit: number;  // effectiveRevenue - totalCost (即師資收入)
+  breakEvenAttendees: number;  // 場租打平人數 Math.ceil(totalCost / feePerStudent)
+  targetAttendees: number;     // 達標人數 Math.ceil((totalCost + teacherFee) / feePerStudent)
 }
 
 // 全期課程總體財務與營運統計
@@ -124,11 +125,11 @@ export interface CourseFinancialStats {
   completedSessions: number;
   scheduledSessions: number;
   totalVenueCost: number;
-  totalTeacherFee: number;
+  totalTeacherFee: number;       // 全期目標師資收入 (不列入成本)
   totalOtherCost: number;
-  totalCost: number;
+  totalCost: number;             // totalVenueCost + totalOtherCost
   totalRevenue: number;
-  accumulatedNetProfit: number;
+  accumulatedNetProfit: number;  // totalRevenue - totalCost
   averageAttendanceRate: number; // 全期平均出席率 (百分比 0 ~ 100)
 }
 

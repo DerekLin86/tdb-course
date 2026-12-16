@@ -661,8 +661,8 @@ def test_live_sqlite_database_lifecycle():
     assert fin_data_after["expectedAttendees"] == 3
     assert fin_data_after["advanceLeaveCount"] == 7  # stu-2 + stu-3..stu-8
     assert fin_data_after["isAtRisk"] is True
-    assert fin_data_after["effectiveRevenue"] == 1500  # 3 * 500
-    assert fin_data_after["estimatedNetProfit"] == -500  # 1500 - 2000
+    assert fin_data_after["effectiveRevenue"] == 1800  # 3 * 600
+    assert fin_data_after["estimatedNetProfit"] == 800  # 1800 - 1000
 
     # 5. Execute Emergency Cancellation due to threshold failure
     cancel_resp = live_client.post(

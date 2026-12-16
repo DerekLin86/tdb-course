@@ -15,8 +15,8 @@ class ClassSession(Base):
     end_time = Column(String(), nullable=False)          # '15:30'
     title = Column(String(), nullable=False)             # '成人優雅芭蕾美姿體雕班'
     venue_name = Column(String(), nullable=False)        # '敦南日光舞蹈排練室 A 廳'
-    venue_cost = Column(Integer(), nullable=False, default=2000)
-    fee_per_student = Column(Integer(), nullable=False, default=500)
+    venue_cost = Column(Integer(), nullable=False, default=1000)
+    fee_per_student = Column(Integer(), nullable=False, default=600)
     max_capacity = Column(Integer(), nullable=False, default=10)
     min_threshold = Column(Integer(), nullable=False, default=4)
     status = Column(String(), nullable=False, default="scheduled")  # 'scheduled', 'completed', 'cancelled'
@@ -30,7 +30,7 @@ class ClassSession(Base):
         index=True,
     )
     session_index = Column(Integer(), nullable=True)
-    teacher_fee = Column(Integer(), nullable=False, default=1200)
+    teacher_fee = Column(Integer(), nullable=False, default=2500)
     other_cost = Column(Integer(), nullable=False, default=0)
 
     created_at = Column(DateTime(), default=lambda: datetime.now().isoformat(), nullable=False)

@@ -37,7 +37,6 @@ export interface PreviewSessionItem {
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class SessionManagementComponent {
-  readonly Math = Math;
   readonly state = inject(BalletStateService);
   readonly authService = inject(AuthService);
 
@@ -47,6 +46,14 @@ export class SessionManagementComponent {
   readonly courseSessions = this.state.currentCourseSessions;
   readonly session = this.state.currentSession;
   readonly financials = this.state.currentSessionFinancials;
+
+  // 預估淨結餘（師資收入）相對目標師資收入的狀態說明
+  readonly netProfitNote = computed(() => {
+    const { estimatedNetProfit, teacherFee } = this.financials();
+    if (estimatedNetProfit < 0) return `倒貼場租 $${Math.abs(estimatedNetProfit)}`;
+    if (estimatedNetProfit >= teacherFee) return '已達目標師資收入';
+    return `距目標尚差 $${teacherFee - estimatedNetProfit}`;
+  });
   readonly attendanceList = this.state.currentSessionAttendance;
   readonly studentsWithPacks = this.state.studentsWithPacks;
   readonly allSessions = this.state.sessions;
@@ -56,9 +63,9 @@ export class SessionManagementComponent {
   readonly newCourseTitle = signal<string>('');
   readonly newCourseDescription = signal<string>('');
   readonly newCourseTotalSessions = signal<number>(8);
-  readonly newCourseDefaultVenueCost = signal<number>(2000);
-  readonly newCourseDefaultTeacherFee = signal<number>(1200);
-  readonly newCourseDefaultFeePerStudent = signal<number>(500);
+  readonly newCourseDefaultVenueCost = signal<number>(1000);
+  readonly newCourseDefaultTeacherFee = signal<number>(2500);
+  readonly newCourseDefaultFeePerStudent = signal<number>(600);
   readonly newCourseMinThreshold = signal<number>(4);
   readonly createCourseError = signal<string | null>(null);
 
@@ -79,10 +86,10 @@ export class SessionManagementComponent {
   readonly newSessionStartTime = signal<string>('14:00');
   readonly newSessionEndTime = signal<string>('15:30');
   readonly newSessionVenue = signal<string>('敦南日光舞蹈排練室 A 廳');
-  readonly newSessionVenueCost = signal<number>(2000);
-  readonly newSessionTeacherFee = signal<number>(1200);
+  readonly newSessionVenueCost = signal<number>(1000);
+  readonly newSessionTeacherFee = signal<number>(2500);
   readonly newSessionOtherCost = signal<number>(0);
-  readonly newSessionFeePerStudent = signal<number>(500);
+  readonly newSessionFeePerStudent = signal<number>(600);
   readonly newSessionMaxCapacity = signal<number>(10);
   readonly newSessionMinThreshold = signal<number>(4);
   readonly createSessionError = signal<string | null>(null);
@@ -191,9 +198,9 @@ export class SessionManagementComponent {
     this.newCourseTitle.set('');
     this.newCourseDescription.set('');
     this.newCourseTotalSessions.set(8);
-    this.newCourseDefaultVenueCost.set(2000);
-    this.newCourseDefaultTeacherFee.set(1200);
-    this.newCourseDefaultFeePerStudent.set(500);
+    this.newCourseDefaultVenueCost.set(1000);
+    this.newCourseDefaultTeacherFee.set(2500);
+    this.newCourseDefaultFeePerStudent.set(600);
     this.newCourseMinThreshold.set(4);
     this.showCreateCourseModal.set(true);
   }
@@ -306,9 +313,9 @@ export class SessionManagementComponent {
 
   private applyCourseDefaults(course?: Course): void {
     if (!course) return;
-    this.newSessionVenueCost.set(course.defaultVenueCost ?? 2000);
-    this.newSessionTeacherFee.set(course.defaultTeacherFee ?? 1200);
-    this.newSessionFeePerStudent.set(course.defaultFeePerStudent ?? 500);
+    this.newSessionVenueCost.set(course.defaultVenueCost ?? 1000);
+    this.newSessionTeacherFee.set(course.defaultTeacherFee ?? 2500);
+    this.newSessionFeePerStudent.set(course.defaultFeePerStudent ?? 600);
     this.newSessionMinThreshold.set(course.minThreshold ?? 4);
   }
 

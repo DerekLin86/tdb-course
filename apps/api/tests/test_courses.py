@@ -42,9 +42,9 @@ def test_create_course_defaults(client: TestClient):
     data = resp.json()
     assert data["title"] == "晨間成人體態雕塑"
     assert data["totalSessions"] == 8
-    assert data["defaultVenueCost"] == 2000
-    assert data["defaultTeacherFee"] == 1200
-    assert data["defaultFeePerStudent"] == 500
+    assert data["defaultVenueCost"] == 1000
+    assert data["defaultTeacherFee"] == 2500
+    assert data["defaultFeePerStudent"] == 600
     assert data["minThreshold"] == 4
     assert data["status"] == "active"
 

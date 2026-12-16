@@ -14,15 +14,15 @@ class ClassSessionBase(CamelModel):
     end_time: str      # '15:30'
     title: str         # e.g. '成人優雅芭蕾美姿體雕班'
     venue_name: str    # e.g. '敦南日光舞蹈排練室 A 廳'
-    venue_cost: int = 2000
-    fee_per_student: int = 500
+    venue_cost: int = 1000
+    fee_per_student: int = 600
     max_capacity: int = 10
     min_threshold: int = 4
     status: SessionStatus = 'scheduled'
     cancellation_reason: Optional[str] = None
     course_id: Optional[str] = None
     session_index: Optional[int] = None
-    teacher_fee: int = 1200
+    teacher_fee: int = 2500
     other_cost: int = 0
 
 

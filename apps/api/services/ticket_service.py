@@ -14,9 +14,9 @@ class TicketService:
     """Encapsulates business operations for student ticket packs."""
 
     PACK_CONFIGS: Dict[str, Dict[str, Any]] = {
-        "5_class": {"total_count": 5, "validity_days": 60, "price_paid": 2500},
-        "10_class": {"total_count": 10, "validity_days": 100, "price_paid": 5000},
-        "single": {"total_count": 1, "validity_days": 30, "price_paid": 500},
+        "5_class": {"total_count": 5, "validity_days": 60, "price_paid": 3000},
+        "10_class": {"total_count": 10, "validity_days": 100, "price_paid": 6000},
+        "single": {"total_count": 1, "validity_days": 30, "price_paid": 600},
         "trial": {"total_count": 1, "validity_days": 14, "price_paid": 400},
     }
 
@@ -46,7 +46,7 @@ class TicketService:
                 )
 
         config = TicketService.PACK_CONFIGS.get(
-            pack_type, {"total_count": 5, "validity_days": 60, "price_paid": 2500}
+            pack_type, {"total_count": 5, "validity_days": 60, "price_paid": 3000}
         )
         count = total_count if total_count is not None else config["total_count"]
         days = validity_days if validity_days is not None else config["validity_days"]

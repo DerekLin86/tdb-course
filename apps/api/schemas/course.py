@@ -9,9 +9,9 @@ class CourseBase(CamelModel):
     title: str
     description: Optional[str] = ""
     total_sessions: int = 8
-    default_venue_cost: int = 2000
-    default_teacher_fee: int = 1200
-    default_fee_per_student: int = 500
+    default_venue_cost: int = 1000
+    default_teacher_fee: int = 2500
+    default_fee_per_student: int = 600
     min_threshold: int = 4
     status: str = "active"
     start_date: Optional[str] = None

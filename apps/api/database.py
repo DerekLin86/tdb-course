@@ -656,6 +656,46 @@ def backfill_course_enrollments(engine: Engine) -> int:
         return inserted_rows
 
 
+PRICING_DEFAULTS_USER_VERSION = 1
+
+_PRICING_DEFAULTS_UPDATES = (
+    "UPDATE class_sessions SET venue_cost = 1000 WHERE status = 'scheduled' AND venue_cost = 2000;",
+    "UPDATE class_sessions SET fee_per_student = 600 WHERE status = 'scheduled' AND fee_per_student IN (500, 550);",
+    "UPDATE class_sessions SET teacher_fee = 2500 WHERE status = 'scheduled' AND teacher_fee = 1200;",
+    "UPDATE courses SET default_venue_cost = 1000 WHERE status = 'active' AND default_venue_cost = 2000;",
+    "UPDATE courses SET default_fee_per_student = 600 WHERE status = 'active' AND default_fee_per_student IN (500, 550);",
+    "UPDATE courses SET default_teacher_fee = 2500 WHERE status = 'active' AND default_teacher_fee = 1200;",
+)
+
+
+def backfill_pricing_defaults(engine: Engine) -> int:
+    """One-shot migration of legacy pricing defaults on scheduled sessions and active courses.
+
+    Moves venue cost 2000 -> 1000, fee per student 500/550 -> 600 and teacher fee 1200 -> 2500,
+    touching only columns that still hold a legacy value. PRAGMA user_version records the run,
+    so values an admin sets afterwards are never rewritten. Returns the number of column updates applied.
+    """
+    with engine._lock:
+        conn = engine.get_connection()
+        cur = conn.cursor()
+        try:
+            cur.execute("BEGIN IMMEDIATE;")
+            cur.execute("PRAGMA user_version;")
+            if cur.fetchone()[0] >= PRICING_DEFAULTS_USER_VERSION:
+                conn.rollback()
+                return 0
+            updated_rows = 0
+            for sql in _PRICING_DEFAULTS_UPDATES:
+                cur.execute(sql)
+                updated_rows += cur.rowcount
+            cur.execute(f"PRAGMA user_version = {PRICING_DEFAULTS_USER_VERSION};")
+            conn.commit()
+            return updated_rows
+        except Exception:
+            conn.rollback()
+            raise
+
+
 def backfill_teacher_profiles(engine: Engine) -> int:
     """Idempotently assigns the default teacher profile (teacher-1) to one teacher user (D7).
     Target: usr-teacher if it exists with role 'teacher'; otherwise the only teacher user when
@@ -912,6 +952,11 @@ def init_db(seed: bool = True, force_seed: bool = False) -> None:
         backfill_admin_account(engine)
     except Exception as e:
         print(f"Warning: backfill_admin_account skipped or failed: {e}")
+
+    try:
+        backfill_pricing_defaults(engine)
+    except Exception as e:
+        print(f"Warning: backfill_pricing_defaults skipped or failed: {e}")
 
     if is_production() and not force_seed:
         return

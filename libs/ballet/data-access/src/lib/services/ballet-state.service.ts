@@ -234,8 +234,8 @@ export class BalletStateService {
       }
 
       if (s.status !== 'cancelled') {
-        const vCost = s.venueCost ?? course.defaultVenueCost ?? 2000;
-        const tCost = s.teacherFee ?? course.defaultTeacherFee ?? 1200;
+        const vCost = s.venueCost ?? course.defaultVenueCost ?? 1000;
+        const tCost = s.teacherFee ?? course.defaultTeacherFee ?? 2500;
         const oCost = s.otherCost ?? 0;
         totalVenueCost += vCost;
         totalTeacherFee += tCost;
@@ -254,14 +254,15 @@ export class BalletStateService {
           }
         }
 
-        const fee = s.feePerStudent ?? course.defaultFeePerStudent ?? 500;
+        const fee = s.feePerStudent ?? course.defaultFeePerStudent ?? 600;
         totalRevenue += billable * fee;
         totalAttendedCount += attended;
         totalEnrolledCount += records.length;
       }
     }
 
-    const totalCost = totalVenueCost + totalTeacherFee + totalOtherCost;
+    // 師資費為目標收入，由結餘支付，不列入成本
+    const totalCost = totalVenueCost + totalOtherCost;
     const accumulatedNetProfit = totalRevenue - totalCost;
     const averageAttendanceRate = totalEnrolledCount > 0
       ? Math.round((totalAttendedCount / totalEnrolledCount) * 100)
@@ -409,12 +410,13 @@ export class BalletStateService {
         minThreshold: 4,
         isAtRisk: false,
         effectiveRevenue: 0,
-        venueCost: 2000,
-        teacherFee: 1200,
+        venueCost: 1000,
+        teacherFee: 2500,
         otherCost: 0,
-        totalCost: 3200,
-        estimatedNetProfit: -3200,
-        breakEvenAttendees: 7
+        totalCost: 1000,
+        estimatedNetProfit: -1000,
+        breakEvenAttendees: 2,
+        targetAttendees: 6
       };
     }
 
@@ -450,11 +452,13 @@ export class BalletStateService {
     const billableCount = attended + lateLeave + absent + registered;
     const effectiveRevenue = billableCount * curr.feePerStudent;
     const venueCost = curr.venueCost;
-    const teacherFee = curr.teacherFee ?? 1200;
+    const teacherFee = curr.teacherFee ?? 2500;
     const otherCost = curr.otherCost ?? 0;
-    const totalCost = venueCost + teacherFee + otherCost;
+    // 師資費為目標收入，由結餘支付，不列入成本
+    const totalCost = venueCost + otherCost;
     const estimatedNetProfit = effectiveRevenue - totalCost;
     const breakEvenAttendees = Math.ceil(totalCost / (curr.feePerStudent || 1));
+    const targetAttendees = Math.ceil((totalCost + teacherFee) / (curr.feePerStudent || 1));
     const isAtRisk = expectedAttendees < curr.minThreshold;
 
     return {
@@ -472,7 +476,8 @@ export class BalletStateService {
       otherCost,
       totalCost,
       estimatedNetProfit,
-      breakEvenAttendees
+      breakEvenAttendees,
+      targetAttendees
     };
   });
 
@@ -1462,7 +1467,7 @@ export class BalletStateService {
     const purchaseDate = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
     const expiryDate = `${expiry.getFullYear()}-${pad(expiry.getMonth() + 1)}-${pad(expiry.getDate())}`;
 
-    const calculatedPrice = customPrice ?? (type === 'trial' ? 400 : count * 500);
+    const calculatedPrice = customPrice ?? (type === 'trial' ? 400 : count * 600);
 
     const newPack: TicketPack = {
       id: `pack-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -1681,9 +1686,9 @@ export class BalletStateService {
       title: params.title,
       description: params.description || '',
       totalSessions: params.totalSessions,
-      defaultVenueCost: params.defaultVenueCost ?? 2000,
-      defaultTeacherFee: params.defaultTeacherFee ?? 1200,
-      defaultFeePerStudent: params.defaultFeePerStudent ?? 500,
+      defaultVenueCost: params.defaultVenueCost ?? 1000,
+      defaultTeacherFee: params.defaultTeacherFee ?? 2500,
+      defaultFeePerStudent: params.defaultFeePerStudent ?? 600,
       minThreshold: params.minThreshold ?? 4,
       status: 'active',
       startDate: params.startDate,
@@ -1776,9 +1781,9 @@ export class BalletStateService {
     const sessionIndex = params.sessionIndex ?? (existingSessions.length + 1);
 
     const title = params.title || (course ? `${course.title} (第 ${sessionIndex} 堂)` : `第 ${sessionIndex} 堂課`);
-    const venueCost = params.venueCost ?? course?.defaultVenueCost ?? 2000;
-    const teacherFee = params.teacherFee ?? course?.defaultTeacherFee ?? 1200;
-    const feePerStudent = params.feePerStudent ?? course?.defaultFeePerStudent ?? 500;
+    const venueCost = params.venueCost ?? course?.defaultVenueCost ?? 1000;
+    const teacherFee = params.teacherFee ?? course?.defaultTeacherFee ?? 2500;
+    const feePerStudent = params.feePerStudent ?? course?.defaultFeePerStudent ?? 600;
     const minThreshold = params.minThreshold ?? course?.minThreshold ?? 4;
 
     return this.createSession({
@@ -1908,10 +1913,10 @@ export class BalletStateService {
       endTime: sessionData.endTime,
       title: sessionTitle,
       venueName: sessionData.venueName,
-      venueCost: sessionData.venueCost ?? course?.defaultVenueCost ?? 2000,
-      teacherFee: sessionData.teacherFee ?? course?.defaultTeacherFee ?? 1200,
+      venueCost: sessionData.venueCost ?? course?.defaultVenueCost ?? 1000,
+      teacherFee: sessionData.teacherFee ?? course?.defaultTeacherFee ?? 2500,
       otherCost: sessionData.otherCost ?? 0,
-      feePerStudent: sessionData.feePerStudent ?? course?.defaultFeePerStudent ?? 500,
+      feePerStudent: sessionData.feePerStudent ?? course?.defaultFeePerStudent ?? 600,
       maxCapacity: sessionData.maxCapacity ?? 10,
       minThreshold: sessionData.minThreshold ?? course?.minThreshold ?? 4,
       status: sessionData.status || 'scheduled',
@@ -1994,10 +1999,10 @@ export class BalletStateService {
         endTime: item.endTime,
         title: sessionTitle,
         venueName: item.venueName,
-        venueCost: item.venueCost ?? course?.defaultVenueCost ?? 2000,
-        teacherFee: item.teacherFee ?? course?.defaultTeacherFee ?? 1200,
+        venueCost: item.venueCost ?? course?.defaultVenueCost ?? 1000,
+        teacherFee: item.teacherFee ?? course?.defaultTeacherFee ?? 2500,
         otherCost: item.otherCost ?? 0,
-        feePerStudent: item.feePerStudent ?? course?.defaultFeePerStudent ?? 500,
+        feePerStudent: item.feePerStudent ?? course?.defaultFeePerStudent ?? 600,
         maxCapacity: item.maxCapacity ?? 10,
         minThreshold: item.minThreshold ?? course?.minThreshold ?? 4,
         status: item.status || 'scheduled',
@@ -2175,9 +2180,9 @@ export class BalletStateService {
         title: '成人優雅芭蕾美姿體雕班 (秋季初階期班)',
         description: '專為初學者量身打造，結合芭蕾核心體態雕塑與優雅身形延展。',
         totalSessions: 8,
-        defaultVenueCost: 2000,
-        defaultTeacherFee: 1200,
-        defaultFeePerStudent: 500,
+        defaultVenueCost: 1000,
+        defaultTeacherFee: 2500,
+        defaultFeePerStudent: 600,
         minThreshold: 4,
         status: 'active',
         startDate: '2026-09-12',
@@ -2188,9 +2193,9 @@ export class BalletStateService {
         title: '成人芭蕾足尖技巧進階班 (週四夜間期班)',
         description: '針對具備基礎學員，深入訓練腳踝足弓肌力與足尖平穩度。',
         totalSessions: 6,
-        defaultVenueCost: 2000,
-        defaultTeacherFee: 1200,
-        defaultFeePerStudent: 550,
+        defaultVenueCost: 1000,
+        defaultTeacherFee: 2500,
+        defaultFeePerStudent: 600,
         minThreshold: 4,
         status: 'active',
         startDate: '2026-09-17',
@@ -2265,10 +2270,10 @@ export class BalletStateService {
         endTime: '15:30',
         title: '成人優雅芭蕾美姿體雕班 (第 2 堂)',
         venueName: '敦南日光舞蹈排練室 A 廳',
-        venueCost: 2000,
-        teacherFee: 1200,
+        venueCost: 1000,
+        teacherFee: 2500,
         otherCost: 0,
-        feePerStudent: 500,
+        feePerStudent: 600,
         maxCapacity: 10,
         minThreshold: 4,
         status: 'scheduled'
@@ -2283,10 +2288,10 @@ export class BalletStateService {
         endTime: '15:30',
         title: '成人優雅芭蕾美姿體雕班 (第 1 堂)',
         venueName: '敦南日光舞蹈排練室 A 廳',
-        venueCost: 2000,
-        teacherFee: 1200,
+        venueCost: 1000,
+        teacherFee: 2500,
         otherCost: 0,
-        feePerStudent: 500,
+        feePerStudent: 600,
         maxCapacity: 10,
         minThreshold: 4,
         status: 'completed'
@@ -2301,10 +2306,10 @@ export class BalletStateService {
         endTime: '15:30',
         title: '成人優雅芭蕾美姿體雕班 (第 3 堂)',
         venueName: '敦南日光舞蹈排練室 A 廳',
-        venueCost: 2000,
-        teacherFee: 1200,
+        venueCost: 1000,
+        teacherFee: 2500,
         otherCost: 0,
-        feePerStudent: 500,
+        feePerStudent: 600,
         maxCapacity: 10,
         minThreshold: 4,
         status: 'scheduled'
@@ -2319,10 +2324,10 @@ export class BalletStateService {
         endTime: '21:00',
         title: '成人芭蕾足尖技巧進階班 (第 1 堂)',
         venueName: '敦南日光舞蹈排練室 B 廳',
-        venueCost: 2000,
-        teacherFee: 1200,
+        venueCost: 1000,
+        teacherFee: 2500,
         otherCost: 0,
-        feePerStudent: 550,
+        feePerStudent: 600,
         maxCapacity: 10,
         minThreshold: 4,
         status: 'completed'
@@ -2337,10 +2342,10 @@ export class BalletStateService {
         endTime: '21:00',
         title: '成人芭蕾足尖技巧進階班 (第 2 堂)',
         venueName: '敦南日光舞蹈排練室 B 廳',
-        venueCost: 2000,
-        teacherFee: 1200,
+        venueCost: 1000,
+        teacherFee: 2500,
         otherCost: 0,
-        feePerStudent: 550,
+        feePerStudent: 600,
         maxCapacity: 10,
         minThreshold: 4,
         status: 'scheduled'

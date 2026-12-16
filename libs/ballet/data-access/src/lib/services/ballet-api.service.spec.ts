@@ -391,7 +391,8 @@ describe('BalletApiService', () => {
         otherCost: 0,
         totalCost: 3200,
         estimatedNetProfit: 500,
-        breakEvenAttendees: 7
+        breakEvenAttendees: 7,
+        targetAttendees: 9
       };
 
       service.getSessionFinancials('session-upcoming').subscribe(stats => {

@@ -429,6 +429,51 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
       ['.btn-create-session', '.btn-delete-session']
         .forEach(selector => expect(sessionScope.querySelector(selector)).withContext(selector).toBeNull());
     });
+
+    it('admin 財務看板顯示目標師資收入、場租打平與達標人數，結餘標示為師資收入', () => {
+      component.authService.currentUser.set(ADMIN_USER);
+      fixture.detectChanges();
+
+      const host = fixture.nativeElement as HTMLElement;
+      const guardText = (host.querySelector('.financial-guard-card') as HTMLElement).textContent ?? '';
+      expect(guardText).toContain('目標師資收入 $2500');
+      expect(guardText).toContain('場租打平 2 人');
+      expect(guardText).toContain('達標 6 人');
+      expect(guardText).toContain('已達目標師資收入');
+
+      const courseText = (host.querySelector('.scope-course .course-financial-card') as HTMLElement).textContent ?? '';
+      expect(courseText).toContain('目標師資收入 $7500');
+      expect(courseText).toContain('全期累積淨結餘（師資收入）');
+    });
+
+    it('netProfitNote 依結餘與目標師資收入顯示達標、尚差或倒貼場租', () => {
+      const setVenueCost = (venueCost: number) => stateService.sessions.update(list =>
+        list.map(s => s.id === 'session-upcoming' ? { ...s, venueCost } : s));
+
+      expect(component.netProfitNote()).toBe('已達目標師資收入');
+
+      setVenueCost(4000); // 5400 − 4000 = 1400
+      expect(component.netProfitNote()).toBe('距目標尚差 $1100');
+
+      setVenueCost(6000); // 5400 − 6000 = −600
+      expect(component.netProfitNote()).toBe('倒貼場租 $600');
+    });
+
+    it('teacher 不渲染單堂財務監控，教師概況卡不含成本、結餘與金額', () => {
+      component.authService.currentUser.set(TEACHER_USER);
+      fixture.detectChanges();
+
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('.financial-guard-card')).toBeNull();
+      expect(host.textContent).not.toContain('預估淨結餘');
+
+      const teacherCard = host.querySelector('.course-financial-card') as HTMLElement;
+      expect(teacherCard).toBeTruthy();
+      const text = teacherCard.textContent ?? '';
+      expect(text).not.toContain('全期總營運成本');
+      expect(text).not.toContain('全期累積淨');
+      expect(text).not.toMatch(/\$\s*\d/);
+    });
   });
 
   describe('10. 出勤名冊手動操作欄 (Action Column Cell Layout)', () => {

@@ -104,7 +104,8 @@ describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機�
     const financials = service.currentSessionFinancials();
     expect(financials.expectedAttendees).toBeLessThan(financials.minThreshold);
     expect(financials.isAtRisk).toBeTrue();
-    expect(financials.estimatedNetProfit).toBeLessThan(0); // 虧損狀態
+    expect(financials.estimatedNetProfit).toBe(200); // 2 人 × 600 − 場租 1000
+    expect(financials.estimatedNetProfit).toBeLessThan(financials.teacherFee); // 未達目標師資收入
   });
 
   it('【老師一鍵防虧退租】：開班未達門檻時順延課堂，全數歸還學員扣堂', () => {
@@ -250,7 +251,7 @@ describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機�
     expect(service.sessions().length).toBe(initialCount + 1);
     expect(newSession.title).toBe('成人芭蕾足尖技巧進階班');
     expect(newSession.dayOfWeek).toBe('週六');
-    expect(newSession.venueCost).toBe(2000);
+    expect(newSession.venueCost).toBe(1000);
     expect(newSession.minThreshold).toBe(4);
     expect(service.selectedSessionId()).toBe(newSession.id);
     expect(service.currentSession()?.id).toBe(newSession.id);
@@ -1430,9 +1431,9 @@ describe('【多堂課課程關聯、全期財務損益與學員出勤進度】'
 
     expect(newSession.courseId).toBe(courseId);
     expect(newSession.sessionIndex).toBe(4);
-    expect(newSession.venueCost).toBe(2000);
-    expect(newSession.teacherFee).toBe(1200);
-    expect(newSession.feePerStudent).toBe(500);
+    expect(newSession.venueCost).toBe(1000);
+    expect(newSession.teacherFee).toBe(2500);
+    expect(newSession.feePerStudent).toBe(600);
     expect(newSession.minThreshold).toBe(4);
     expect(service.currentCourseSessions().some(s => s.id === newSession.id)).toBeTrue();
   });
@@ -1473,17 +1474,55 @@ describe('【多堂課課程關聯、全期財務損益與學員出勤進度】'
     expect(financials.completedSessions).toBe(1); // session-prev
     expect(financials.scheduledSessions).toBe(2); // session-upcoming, session-course-1-3
 
-    // 成本驗證: 3堂課 * (2000場租 + 1200師資) = 9600
-    expect(financials.totalVenueCost).toBe(6000);
-    expect(financials.totalTeacherFee).toBe(3600);
+    // 成本驗證: 3 堂課 × 1000 場租 = 3000；目標師資收入 3 × 2500 = 7500 不列入成本
+    expect(financials.totalVenueCost).toBe(3000);
+    expect(financials.totalTeacherFee).toBe(7500);
     expect(financials.totalOtherCost).toBe(0);
-    expect(financials.totalCost).toBe(9600);
+    expect(financials.totalCost).toBe(3000);
+    expect(financials.totalCost).toBe(financials.totalVenueCost + financials.totalOtherCost);
 
     // 營收與結餘均應為正值
     expect(financials.totalRevenue).toBeGreaterThan(0);
     expect(financials.accumulatedNetProfit).toBe(financials.totalRevenue - financials.totalCost);
     expect(financials.averageAttendanceRate).toBeGreaterThanOrEqual(0);
     expect(financials.averageAttendanceRate).toBeLessThanOrEqual(100);
+  });
+
+  it('currentSessionFinancials 結餘只扣場租與雜支：學費 600 × 6 人、場租 1000、師資 2500 → 淨結餘 2600、場租打平 2 人、達標 6 人', () => {
+    const session: ClassSession = {
+      id: 'sess-fin',
+      date: '2026-10-10',
+      dayOfWeek: '週六',
+      startTime: '14:00',
+      endTime: '15:30',
+      venueName: '敦南日光舞蹈排練室 A 廳',
+      venueCost: 1000,
+      teacherFee: 2500,
+      otherCost: 0,
+      feePerStudent: 600,
+      maxCapacity: 10,
+      minThreshold: 4,
+      status: 'scheduled'
+    };
+    const statuses: AttendanceRecord['status'][] = ['attended', 'attended', 'registered', 'registered', 'leave_late', 'absent', 'leave_advance'];
+    service.sessions.set([session]);
+    service.attendance.set(statuses.map((status, i) => ({
+      id: `att-fin-${i}`,
+      sessionId: 'sess-fin',
+      studentId: `stu-${i + 1}`,
+      studentName: `學員${i + 1}`,
+      status,
+      deductedCount: status === 'registered' || status === 'leave_advance' ? 0 : 1
+    })));
+    service.selectedSessionId.set('sess-fin');
+
+    const f = service.currentSessionFinancials();
+    expect(f.effectiveRevenue).toBe(3600);
+    expect(f.totalCost).toBe(1000);
+    expect(f.teacherFee).toBe(2500);
+    expect(f.estimatedNetProfit).toBe(2600);
+    expect(f.breakEvenAttendees).toBe(2);
+    expect(f.targetAttendees).toBe(6);
   });
 
   it('currentCourseStudentProgress 應精確追蹤學員在各堂課的出席狀態、出勤堂數與出勤率百分比', () => {
@@ -1513,10 +1552,10 @@ describe('【多堂課課程關聯、全期財務損益與學員出勤進度】'
     service.cancelSessionDueToThreshold('session-upcoming');
 
     const afterStats = service.currentCourseFinancials();
-    // 應少一堂課的場租與師資成本 (2000 + 1200 = 3200)
-    expect(afterStats.totalCost).toBe(beforeStats.totalCost - 3200);
-    expect(afterStats.totalVenueCost).toBe(beforeStats.totalVenueCost - 2000);
-    expect(afterStats.totalTeacherFee).toBe(beforeStats.totalTeacherFee - 1200);
+    // 應少一堂課的場租成本 1000 與目標師資收入 2500
+    expect(afterStats.totalCost).toBe(beforeStats.totalCost - 1000);
+    expect(afterStats.totalVenueCost).toBe(beforeStats.totalVenueCost - 1000);
+    expect(afterStats.totalTeacherFee).toBe(beforeStats.totalTeacherFee - 2500);
   });
 
   it('deleteCourse() 應成功移除指定期班課程並連動級聯清理其所屬課堂與簽到出勤紀錄', () => {
