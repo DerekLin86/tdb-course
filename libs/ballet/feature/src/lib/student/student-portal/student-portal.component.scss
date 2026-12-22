@@ -568,15 +568,6 @@
   }
 }
 
-.open-poll-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  margin-bottom: 0.75rem;
-}
-
-.open-poll-meta,
 .closed-poll-head {
   display: flex;
   align-items: center;
@@ -585,7 +576,6 @@
   min-width: 0;
 }
 
-.open-poll-name,
 .closed-poll-name {
   font-size: 0.9rem;
   color: var(--text-body, #475569);
@@ -604,39 +594,6 @@
   &.closed {
     background: #eef2f6;
     color: var(--text-muted, #64748b);
-  }
-}
-
-.response-tag {
-  padding: 0.15rem 0.6rem;
-  border-radius: var(--radius-pill, 9999px);
-  border: 1px solid var(--border-subtle, #e5ecf3);
-  color: var(--text-muted, #64748b);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-
-  &.responded {
-    border-color: var(--primary-border, #d4b8c0);
-    color: var(--primary, #8e5b69);
-  }
-}
-
-.poll-link-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--touch-target-min, 44px);
-  padding: 0 1rem;
-  border-radius: var(--btn-radius, 8px);
-  background: var(--primary, #8e5b69);
-  color: #ffffff;
-  font-size: 0.85rem;
-  font-weight: 600;
-  text-decoration: none;
-
-  &:hover {
-    background: var(--primary-hover, #784855);
   }
 }
 
@@ -690,12 +647,6 @@
       color: var(--text-title, #263342);
       font-weight: 600;
     }
-  }
-}
-
-@include iphone {
-  .poll-link-btn {
-    width: 100%;
   }
 }
 

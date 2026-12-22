@@ -39,11 +39,14 @@ import {
   SystemResetResponse,
   SchedulePoll,
   CreateSchedulePollParams,
-  SubmitPollVoteParams,
   CloseSchedulePollParams,
   SchedulePollSummary,
-  StudentSchedulePoll,
   StudentCoursePollOverview,
+  PollStudentLinksResponse,
+  PublicStudentPoll,
+  PublicPollVoteParams,
+  PollImportSessionsParams,
+  PollImportSessionsResponse,
   TeacherProfile,
   UpdateTeacherProfilePayload,
   CreateTeacherProfilePayload
@@ -247,18 +250,12 @@ export class BalletApiService {
   }
 
   // 4. Schedule Polls API
-  // 同一 URL 依呼叫者角色回傳不同結構，故依結構拆分型別化方法（不使用 union 回傳）
+  // GET /schedule-polls 依呼叫者角色回傳不同結構；此處僅提供教務結構之型別化方法
 
   /** 教務（admin / teacher）視角：含登記名冊 */
   getSchedulePolls(courseId?: string): Observable<SchedulePoll[]> {
     if (!this.http) return of([]);
     return this.http.get<SchedulePoll[]>(`${this.baseUrl}/schedule-polls`, { params: this.pollListParams(courseId) });
-  }
-
-  /** 學員視角：僅已報名課程，含本人作答，不含其他學員身分 */
-  getStudentSchedulePolls(courseId?: string): Observable<StudentSchedulePoll[]> {
-    if (!this.http) return of([]);
-    return this.http.get<StudentSchedulePoll[]>(`${this.baseUrl}/schedule-polls`, { params: this.pollListParams(courseId) });
   }
 
   /** 學員專區：每門已報名課程之最新進行中與最新已截止調查（僅學員） */
@@ -277,14 +274,30 @@ export class BalletApiService {
     return this.http.post<SchedulePoll>(`${this.baseUrl}/schedule-polls`, payload);
   }
 
-  submitPollVote(pollId: string, payload: SubmitPollVoteParams): Observable<SchedulePoll> {
+  /** 教務：調查所屬課程在籍學員之專屬連結與作答內容 */
+  getSchedulePollLinks(pollId: string): Observable<PollStudentLinksResponse> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
-    return this.http.post<SchedulePoll>(`${this.baseUrl}/schedule-polls/${pollId}/vote`, payload);
+    return this.http.get<PollStudentLinksResponse>(`${this.baseUrl}/schedule-polls/${pollId}/links`);
   }
 
-  submitStudentPollVote(pollId: string, payload: SubmitPollVoteParams): Observable<StudentSchedulePoll> {
+  /** 專屬連結（免登入）：以 token 讀取連結所屬學員之調查視圖 */
+  getPublicSchedulePoll(token: string): Observable<PublicStudentPoll> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
-    return this.http.post<StudentSchedulePoll>(`${this.baseUrl}/schedule-polls/${pollId}/vote`, payload);
+    return this.http.get<PublicStudentPoll>(`${this.baseUrl}/public/schedule-polls/${encodeURIComponent(token)}`);
+  }
+
+  /** 專屬連結（免登入）：以 token 提交或重新提交作答 */
+  submitPublicPollVote(token: string, payload: PublicPollVoteParams): Observable<PublicStudentPoll> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.post<PublicStudentPoll>(
+      `${this.baseUrl}/public/schedule-polls/${encodeURIComponent(token)}/vote`, payload
+    );
+  }
+
+  /** 教務：將已結案調查之課堂草稿匯入所屬課程（同一調查僅能匯入一次） */
+  importPollSessions(pollId: string, payload: PollImportSessionsParams): Observable<PollImportSessionsResponse> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.post<PollImportSessionsResponse>(`${this.baseUrl}/schedule-polls/${pollId}/import-sessions`, payload);
   }
 
   getSchedulePollSummary(pollId: string): Observable<SchedulePollSummary> {

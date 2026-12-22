@@ -1,19 +1,27 @@
 """Integration and unit tests for Schedule Polls endpoints (REQ-002)."""
 import itertools
+import sqlite3
 from datetime import date, timedelta
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from database import Base, Session, create_engine
+import database
+import routers.schedule_polls as schedule_polls_router
+import seed
+from database import Base, Session, backfill_poll_student_links, create_engine
 from models.course import Course
 from models.course_enrollment import CourseEnrollment
 from models.schedule_poll import PollResponse, PollTimeSlot, SchedulePoll
+from models.session import ClassSession
 from models.student import Student
 from models.user import User
+from seed import seed_mock_data
 from services.schedule_poll_service import SchedulePollService
 
 POLLS_URL = "/api/v1/schedule-polls"
+PUBLIC_URL = "/api/v1/public/schedule-polls"
 COURSE_1 = "course-poll-1"
 COURSE_2 = "course-poll-2"
 COURSE_3 = "course-poll-3"
@@ -25,7 +33,7 @@ STAFF_POLL_KEYS = {
     "id", "courseId", "courseTitle", "title", "description", "startDate", "endDate",
     "minThreshold", "status", "selectedSlotIds", "selectedSlotId", "createdAt", "updatedAt",
     "slots",
-    "totalVoters",
+    "totalVoters", "importedAt",
 }
 STAFF_SLOT_KEYS = {
     "id", "pollId", "date", "dayOfWeek", "startTime", "endTime", "venueName",
@@ -40,6 +48,12 @@ STUDENT_POLL_KEYS = {
 STUDENT_SLOT_KEYS = {
     "id", "pollId", "date", "dayOfWeek", "startTime", "endTime", "venueName",
     "voteCount", "meetsThreshold",
+}
+PUBLIC_POLL_KEYS = STUDENT_POLL_KEYS | {"studentName"}
+LINKS_KEYS = {"pollId", "courseId", "totalStudents", "respondedCount", "items"}
+LINK_ITEM_KEYS = {
+    "studentId", "studentName", "phone", "token", "hasResponded", "selectedSlotIds",
+    "comment", "votedAt",
 }
 
 
@@ -108,6 +122,31 @@ def _close_poll(client: TestClient, headers: dict, poll_id: str, selected_slot_i
     )
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+def _links(client: TestClient, headers: dict, poll_id: str) -> dict:
+    """Load a poll's student links as staff and return the JSON body."""
+    resp = client.get(f"{POLLS_URL}/{poll_id}/links", headers=headers)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _link_token(client: TestClient, headers: dict, poll_id: str, student_id: str) -> str:
+    """Return the personal link token of one student for a poll."""
+    items = _links(client, headers, poll_id)["items"]
+    return next(item["token"] for item in items if item["studentId"] == student_id)
+
+
+def _public_vote(client: TestClient, token: str, slot_ids: list, **extra):
+    """Vote through a personal link without any auth header and return the raw response."""
+    return client.post(f"{PUBLIC_URL}/{token}/vote", json={"slotIds": slot_ids, **extra})
+
+
+def _count(db_session: Session, table: str, where: str = "1 = 1") -> int:
+    """Count rows straight from SQLite, bypassing the session identity map."""
+    cur = db_session.engine.get_connection().cursor()
+    cur.execute(f"SELECT COUNT(*) FROM {table} WHERE {where};")
+    return cur.fetchone()[0]
 
 
 @pytest.fixture
@@ -577,7 +616,7 @@ def test_linked_student_vote_ignores_spoofed_identity(
     linked_student_headers: dict,
     enrolled_student: Student,
 ):
-    """A linked student's vote is recorded under their own record, not payload values."""
+    """A student JWT cannot vote (403); a link vote is recorded under the link's student."""
     create_res = client.post(
         "/api/v1/schedule-polls",
         json={
@@ -603,17 +642,23 @@ def test_linked_student_vote_ignores_spoofed_identity(
     list_resp = client.get("/api/v1/schedule-polls", headers=linked_student_headers)
     assert list_resp.status_code == 200
 
-    vote_resp = client.post(
+    spoof_body = {
+        "studentId": "stu-poll-2",
+        "studentName": "王美玲",
+        "slotIds": ["spoof-slot-1"],
+    }
+    jwt_vote = client.post(
         f"/api/v1/schedule-polls/{poll_id}/vote",
-        json={
-            "studentId": "stu-poll-2",
-            "studentName": "王美玲",
-            "slotIds": ["spoof-slot-1"],
-        },
+        json=spoof_body,
         headers=linked_student_headers,
     )
+    assert jwt_vote.status_code == 403
+
+    token = _link_token(client, teacher_headers, poll_id, "stu-poll-1")
+    vote_resp = client.post(f"{PUBLIC_URL}/{token}/vote", json=spoof_body)
     assert vote_resp.status_code == 200
     student_view = vote_resp.json()
+    assert student_view["studentName"] == "林雅婷"
     assert student_view["mySlotIds"] == ["spoof-slot-1"]
     assert "voterStudentIds" not in student_view["slots"][0]
 
@@ -745,12 +790,8 @@ def test_my_latest_returns_newest_open_and_closed_per_course(
     _close_poll(client, teacher_headers, "me-poll-c", "me-poll-c-s1")
 
     _create_poll(client, teacher_headers, "me-poll-e", COURSE_2, ["me-poll-e-s1", "me-poll-e-s2"])
-    vote_resp = client.post(
-        f"{POLLS_URL}/me-poll-e/vote",
-        headers=linked_student_headers,
-        json={"studentName": "林雅婷", "slotIds": ["me-poll-e-s2"]},
-    )
-    assert vote_resp.status_code == 200
+    token = _link_token(client, teacher_headers, "me-poll-e", "stu-poll-1")
+    assert _public_vote(client, token, ["me-poll-e-s2"]).status_code == 200
     _close_poll(client, teacher_headers, "me-poll-e", "me-poll-e-s1")
 
     resp = client.get(f"{POLLS_URL}/me/latest", headers=linked_student_headers)
@@ -799,7 +840,7 @@ def test_student_poll_shape_hides_other_voters(
     linked_student_headers: dict,
     enrolled_student: Student,
 ):
-    """Student list/detail/vote responses expose no voterNames, voterStudentIds or others' comments."""
+    """Student list/detail and link responses expose no voterNames, voterStudentIds, others' comments or tokens."""
     _enroll(db_session, "stu-poll-2", COURSE_1)
     _create_poll(client, teacher_headers, "shape-poll", COURSE_1, ["shape-poll-s1", "shape-poll-s2"])
     proxy = client.post(
@@ -814,28 +855,36 @@ def test_student_poll_shape_hides_other_voters(
     )
     assert proxy.status_code == 200
 
-    vote_resp = client.post(
-        f"{POLLS_URL}/shape-poll/vote",
-        headers=linked_student_headers,
-        json={"studentName": "林雅婷", "slotIds": ["shape-poll-s1"], "comment": "我的備註"},
-    )
+    links = _links(client, teacher_headers, "shape-poll")["items"]
+    tokens = {item["studentId"]: item["token"] for item in links}
+    vote_resp = _public_vote(client, tokens["stu-poll-1"], ["shape-poll-s1"], comment="我的備註")
     assert vote_resp.status_code == 200
+    public_resp = client.get(f"{PUBLIC_URL}/{tokens['stu-poll-1']}")
     list_resp = client.get(POLLS_URL, headers=linked_student_headers)
     detail_resp = client.get(f"{POLLS_URL}/shape-poll", headers=linked_student_headers)
+    assert public_resp.status_code == 200
     assert list_resp.status_code == 200
     assert detail_resp.status_code == 200
 
-    for body in (vote_resp.json(), detail_resp.json(), list_resp.json()[0]):
+    for public_body in (vote_resp.json(), public_resp.json()):
+        assert set(public_body) == PUBLIC_POLL_KEYS
+        assert "token" not in public_body
+        assert "studentId" not in public_body
+        assert public_body["studentName"] == "林雅婷"
+    for body in (detail_resp.json(), list_resp.json()[0]):
         assert set(body) == STUDENT_POLL_KEYS
+    for body in (vote_resp.json(), public_resp.json(), detail_resp.json(), list_resp.json()[0]):
         for slot in body["slots"]:
             assert set(slot) == STUDENT_SLOT_KEYS
             assert "voterNames" not in slot
             assert "voterStudentIds" not in slot
 
-    for resp in (vote_resp, list_resp, detail_resp):
+    for resp in (vote_resp, public_resp, list_resp, detail_resp):
         assert "王美玲" not in resp.text
         assert "stu-poll-2" not in resp.text
         assert "只有老師能看的備註" not in resp.text
+        for token in tokens.values():
+            assert token not in resp.text
 
     detail = detail_resp.json()
     assert detail["mySlotIds"] == ["shape-poll-s1"]
@@ -875,23 +924,26 @@ def test_student_revote_replaces_and_closed_poll_is_locked(
     linked_student_headers: dict,
     enrolled_student: Student,
 ):
-    """Revote while open replaces the student's answer; after close a vote is 409 and answer kept."""
+    """A link revote while open replaces the answer; after close it is 409 and the answer is kept.
+
+    The student JWT vote route is 403 throughout.
+    """
     _create_poll(client, teacher_headers, "lock-poll", COURSE_1, ["lock-poll-s1", "lock-poll-s2"])
     vote_url = f"{POLLS_URL}/lock-poll/vote"
+    token = _link_token(client, teacher_headers, "lock-poll", "stu-poll-1")
 
-    first = client.post(
+    jwt_vote = client.post(
         vote_url,
         headers=linked_student_headers,
-        json={"studentName": "林雅婷", "slotIds": ["lock-poll-s1", "lock-poll-s2"]},
+        json={"studentName": "林雅婷", "slotIds": ["lock-poll-s1"]},
     )
+    assert jwt_vote.status_code == 403
+
+    first = _public_vote(client, token, ["lock-poll-s1", "lock-poll-s2"])
     assert first.status_code == 200
     assert first.json()["mySlotIds"] == ["lock-poll-s1", "lock-poll-s2"]
 
-    second = client.post(
-        vote_url,
-        headers=linked_student_headers,
-        json={"studentName": "林雅婷", "slotIds": ["lock-poll-s2"], "comment": "改選第二時段"},
-    )
+    second = _public_vote(client, token, ["lock-poll-s2"], comment="改選第二時段")
     assert second.status_code == 200
     body = second.json()
     assert body["mySlotIds"] == ["lock-poll-s2"]
@@ -903,13 +955,21 @@ def test_student_revote_replaces_and_closed_poll_is_locked(
 
     _close_poll(client, teacher_headers, "lock-poll", "lock-poll-s2")
 
-    late = client.post(
+    late = _public_vote(client, token, ["lock-poll-s1"])
+    assert late.status_code == 409
+    assert "已截止" in late.json()["detail"]
+    late_jwt = client.post(
         vote_url,
         headers=linked_student_headers,
         json={"studentName": "林雅婷", "slotIds": ["lock-poll-s1"]},
     )
-    assert late.status_code == 409
-    assert "已截止" in late.json()["detail"]
+    assert late_jwt.status_code == 403
+
+    closed_view = client.get(f"{PUBLIC_URL}/{token}")
+    assert closed_view.status_code == 200
+    assert closed_view.json()["status"] == "closed"
+    assert closed_view.json()["mySlotIds"] == ["lock-poll-s2"]
+    assert closed_view.json()["myComment"] == "改選第二時段"
 
     detail = client.get(f"{POLLS_URL}/lock-poll", headers=linked_student_headers).json()
     assert detail["status"] == "closed"
@@ -923,7 +983,12 @@ def test_non_enrolled_student_vote_forbidden_and_get_not_found(
     other_student_headers: dict,
     poll_courses: list,
 ):
-    """A student not enrolled in the poll's course gets 403 on vote and 404 on GET."""
+    """A student not enrolled in the poll's course gets 403 on vote and 404 on GET.
+
+    The 403 now comes from the staff-only role check on the vote route, not from the roster.
+    The roster rule for personal links is covered by
+    test_links_follow_enrollment_changes_and_removed_student_link_is_404.
+    """
     _create_poll(client, teacher_headers, "private-poll", COURSE_1, ["private-poll-s1"])
 
     vote_resp = client.post(
@@ -944,47 +1009,24 @@ def test_same_name_students_do_not_overwrite_each_other(
     client: TestClient,
     db_session: Session,
     teacher_headers: dict,
-    linked_student_headers: dict,
     enrolled_student: Student,
 ):
-    """A vote from one student never deletes votes of another student sharing the same name."""
+    """A link vote from one student never deletes votes of another student sharing the same name."""
     db_session.add(Student(id="stu-poll-3", name="林雅婷", registered_at="2026-01-12"))
-    db_session.add(
-        User(
-            id="usr-poll-twin",
-            line_user_id="U_poll_twin",
-            display_name="Poll Twin Student",
-            role="student",
-            is_linked=1,
-            student_id="stu-poll-3",
-        )
-    )
     db_session.commit()
     _enroll(db_session, "stu-poll-3", COURSE_1)
-    twin_headers = _login(
-        client,
-        {
-            "role": "student",
-            "isLinked": True,
-            "studentId": "stu-poll-3",
-            "userId": "usr-poll-twin",
-        },
-    )
     _create_poll(client, teacher_headers, "twin-poll", COURSE_1, ["twin-poll-s1", "twin-poll-s2"])
-    vote_url = f"{POLLS_URL}/twin-poll/vote"
+    tokens = {
+        item["studentId"]: item["token"]
+        for item in _links(client, teacher_headers, "twin-poll")["items"]
+    }
+    assert tokens["stu-poll-1"] != tokens["stu-poll-3"]
 
-    first = client.post(
-        vote_url,
-        headers=linked_student_headers,
-        json={"studentName": "林雅婷", "slotIds": ["twin-poll-s1"]},
-    )
+    first = _public_vote(client, tokens["stu-poll-1"], ["twin-poll-s1"])
     assert first.status_code == 200
-    second = client.post(
-        vote_url,
-        headers=twin_headers,
-        json={"studentName": "林雅婷", "slotIds": ["twin-poll-s2"]},
-    )
+    second = _public_vote(client, tokens["stu-poll-3"], ["twin-poll-s2"])
     assert second.status_code == 200
+    assert second.json()["mySlotIds"] == ["twin-poll-s2"]
 
     staff_view = client.get(f"{POLLS_URL}/twin-poll", headers=teacher_headers).json()
     assert staff_view["totalVoters"] == 2
@@ -1389,23 +1431,17 @@ def test_teacher_deletes_open_poll_with_votes(
     client: TestClient,
     db_session: Session,
     teacher_headers: dict,
-    linked_student_headers: dict,
     enrolled_student: Student,
 ):
-    """Deleting an open poll with votes removes its slots and responses; other polls are untouched."""
+    """Deleting an open poll removes its slots, responses and links (the link then answers 404);
+    other polls are untouched."""
     _create_poll(client, teacher_headers, "del-poll", COURSE_1, ["del-poll-s1", "del-poll-s2"])
     _create_poll(client, teacher_headers, "keep-poll", COURSE_1, ["keep-poll-s1"])
-    vote = client.post(
-        f"{POLLS_URL}/del-poll/vote",
-        headers=linked_student_headers,
-        json={"studentName": "林雅婷", "slotIds": ["del-poll-s1", "del-poll-s2"]},
-    )
+    del_token = _link_token(client, teacher_headers, "del-poll", "stu-poll-1")
+    keep_token = _link_token(client, teacher_headers, "keep-poll", "stu-poll-1")
+    vote = _public_vote(client, del_token, ["del-poll-s1", "del-poll-s2"])
     assert vote.status_code == 200
-    keep_vote = client.post(
-        f"{POLLS_URL}/keep-poll/vote",
-        headers=linked_student_headers,
-        json={"studentName": "林雅婷", "slotIds": ["keep-poll-s1"]},
-    )
+    keep_vote = _public_vote(client, keep_token, ["keep-poll-s1"])
     assert keep_vote.status_code == 200
 
     resp = client.delete(f"{POLLS_URL}/del-poll", headers=teacher_headers)
@@ -1415,6 +1451,11 @@ def test_teacher_deletes_open_poll_with_votes(
     assert client.get(f"{POLLS_URL}/del-poll", headers=teacher_headers).status_code == 404
     assert db_session.query(PollTimeSlot).filter(PollTimeSlot.poll_id == "del-poll").all() == []
     assert db_session.query(PollResponse).filter(PollResponse.poll_id == "del-poll").all() == []
+    assert _count(db_session, "poll_student_links", "poll_id = 'del-poll'") == 0
+    assert _count(db_session, "poll_student_links", "poll_id = 'keep-poll'") == 1
+    assert client.get(f"{PUBLIC_URL}/{del_token}").status_code == 404
+    assert _public_vote(client, del_token, ["del-poll-s1"]).status_code == 404
+    assert client.get(f"{PUBLIC_URL}/{keep_token}").status_code == 200
 
     kept = client.get(f"{POLLS_URL}/keep-poll", headers=teacher_headers)
     assert kept.status_code == 200
@@ -1467,3 +1508,892 @@ def test_delete_poll_rejected_for_student_and_anonymous(
     assert client.delete(f"{POLLS_URL}/guard-poll").status_code == 401
 
     assert client.get(f"{POLLS_URL}/guard-poll", headers=teacher_headers).status_code == 200
+
+
+IMPORT_SLOTS = [
+    ("imp-s1", "2029-03-03"),
+    ("imp-s2", "2029-03-10"),
+    ("imp-s3", "2029-03-17"),
+    ("imp-s4", "2029-03-24"),
+]
+DEFAULT_VENUE = "敦南日光舞蹈排練室 A 廳"
+
+
+@pytest.fixture
+def import_poll(
+    client: TestClient,
+    teacher_headers: dict,
+    enrolled_student: Student,
+) -> str:
+    """Closed poll on course-poll-1: imp-s1..imp-s3 confirmed, imp-s4 left unconfirmed."""
+    created = _create_poll_with_slots(
+        client,
+        teacher_headers,
+        "imp-poll",
+        COURSE_1,
+        [_slot(slot_id, day, "10:00", "11:30") for slot_id, day in IMPORT_SLOTS],
+    )
+    assert created.status_code == 201, created.text
+    closed = _close_with_ids(client, teacher_headers, "imp-poll", ["imp-s1", "imp-s2", "imp-s3"])
+    assert closed.status_code == 200, closed.text
+    return "imp-poll"
+
+
+def _draft(
+    slot_id: str,
+    day: str,
+    start: str = "10:00",
+    end: str = "11:30",
+    venue: str = DEFAULT_VENUE,
+) -> dict:
+    """Build one import draft derived from a confirmed slot."""
+    return {
+        "sourceSlotId": slot_id,
+        "date": day,
+        "startTime": start,
+        "endTime": end,
+        "venueName": venue,
+    }
+
+
+def _import(client: TestClient, headers: dict, poll_id: str, drafts: list):
+    """POST the import request as the given caller and return the raw response."""
+    return client.post(
+        f"{POLLS_URL}/{poll_id}/import-sessions",
+        headers=headers,
+        json={"sessions": drafts},
+    )
+
+
+def _add_course_session(
+    db_session: Session,
+    session_id: str,
+    day: str,
+    start: str,
+    end: str,
+    course_id: str = COURSE_1,
+    status: str = "scheduled",
+    title: str = "既有課堂",
+    session_index=None,
+) -> None:
+    """Insert an existing class session of a course."""
+    db_session.add(
+        ClassSession(
+            id=session_id,
+            course_id=course_id,
+            date=day,
+            day_of_week="週六",
+            start_time=start,
+            end_time=end,
+            title=title,
+            venue_name=DEFAULT_VENUE,
+            status=status,
+            session_index=session_index,
+        )
+    )
+    db_session.commit()
+
+
+def _run_sql_after_poll_is_loaded(monkeypatch: pytest.MonkeyPatch, sql: str) -> None:
+    """Commit raw SQL right after the router loads the poll, as a concurrent request would."""
+    real_get = schedule_polls_router._get_poll_or_404
+
+    def _get_then_write(db: Session, poll_id: str) -> SchedulePoll:
+        poll = real_get(db, poll_id)
+        conn = db.engine.get_connection()
+        conn.execute(sql)
+        conn.commit()
+        return poll
+
+    monkeypatch.setattr(schedule_polls_router, "_get_poll_or_404", _get_then_write)
+
+
+def test_create_poll_issues_one_unique_link_per_active_student(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """Creating a poll issues one unguessable link per active student; dropped students get none."""
+    _enroll(db_session, "stu-poll-2", COURSE_1)
+    db_session.add(Student(id="stu-poll-3", name="陳怡君", registered_at="2026-01-12"))
+    db_session.commit()
+    _enroll(db_session, "stu-poll-3", COURSE_1, status="dropped")
+
+    _create_poll(client, teacher_headers, "link-poll", COURSE_1, ["link-poll-s1"])
+    _create_poll(client, teacher_headers, "empty-poll", COURSE_3, ["empty-poll-s1"])
+    assert _count(db_session, "poll_student_links", "poll_id = 'link-poll'") == 2
+
+    body = _links(client, teacher_headers, "link-poll")
+    assert set(body) == LINKS_KEYS
+    assert (body["pollId"], body["courseId"]) == ("link-poll", COURSE_1)
+    assert (body["totalStudents"], body["respondedCount"]) == (2, 0)
+    assert {item["studentId"] for item in body["items"]} == {"stu-poll-1", "stu-poll-2"}
+    for item in body["items"]:
+        assert set(item) == LINK_ITEM_KEYS
+        assert len(item["token"]) >= 43
+        assert item["hasResponded"] is False
+        assert item["selectedSlotIds"] == []
+    assert len({item["token"] for item in body["items"]}) == 2
+    assert _links(client, teacher_headers, "link-poll") == body
+
+    cur = db_session.engine.get_connection().cursor()
+    cur.execute("SELECT id FROM poll_student_links WHERE poll_id = 'link-poll';")
+    for row in cur.fetchall():
+        assert row["id"].startswith("plink-")
+        assert len(row["id"]) == len("plink-") + 32
+
+    empty = _links(client, teacher_headers, "empty-poll")
+    assert (empty["totalStudents"], empty["items"]) == (0, [])
+
+
+def test_links_endpoint_is_staff_only(
+    client: TestClient,
+    teacher_headers: dict,
+    linked_student_headers: dict,
+    enrolled_student: Student,
+):
+    """Students get 403 and anonymous callers 401 on the link list; admins and teachers get 200."""
+    _create_poll(client, teacher_headers, "guard-links-poll", COURSE_1, ["guard-links-poll-s1"])
+    url = f"{POLLS_URL}/guard-links-poll/links"
+
+    assert client.get(url, headers=linked_student_headers).status_code == 403
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=_login(client, {"role": "admin"})).status_code == 200
+    assert client.get(url, headers=teacher_headers).status_code == 200
+    missing = client.get(f"{POLLS_URL}/no-such-poll/links", headers=teacher_headers)
+    assert missing.status_code == 404
+
+
+def test_links_follow_enrollment_changes_and_removed_student_link_is_404(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """A student who joins later gets a link on the next load; a removed student's link is 404
+    and leaves the list, while the vote already cast stays in the tally. Closed polls issue none."""
+    _create_poll(client, teacher_headers, "roster-poll", COURSE_1, ["roster-poll-s1"])
+    first = _links(client, teacher_headers, "roster-poll")
+    assert [item["studentId"] for item in first["items"]] == ["stu-poll-1"]
+    own_token = first["items"][0]["token"]
+
+    _enroll(db_session, "stu-poll-2", COURSE_1)
+    second = _links(client, teacher_headers, "roster-poll")
+    tokens = {item["studentId"]: item["token"] for item in second["items"]}
+    assert set(tokens) == {"stu-poll-1", "stu-poll-2"}
+    assert tokens["stu-poll-1"] == own_token
+    assert second["totalStudents"] == 2
+    assert _public_vote(client, tokens["stu-poll-2"], ["roster-poll-s1"]).status_code == 200
+    assert _links(client, teacher_headers, "roster-poll")["respondedCount"] == 1
+
+    removed = client.delete(f"/api/v1/courses/{COURSE_1}/students/stu-poll-2")
+    assert removed.status_code == 200, removed.text
+
+    third = _links(client, teacher_headers, "roster-poll")
+    assert [item["studentId"] for item in third["items"]] == ["stu-poll-1"]
+    assert (third["totalStudents"], third["respondedCount"]) == (1, 0)
+    assert client.get(f"{PUBLIC_URL}/{tokens['stu-poll-2']}").status_code == 404
+    assert _public_vote(client, tokens["stu-poll-2"], ["roster-poll-s1"]).status_code == 404
+    assert client.get(f"{PUBLIC_URL}/{own_token}").status_code == 200
+    staff_view = client.get(f"{POLLS_URL}/roster-poll", headers=teacher_headers).json()
+    assert staff_view["slots"][0]["voteCount"] == 1
+
+    _close_poll(client, teacher_headers, "roster-poll")
+    db_session.add(Student(id="stu-poll-3", name="陳怡君", registered_at="2026-01-12"))
+    db_session.commit()
+    _enroll(db_session, "stu-poll-3", COURSE_1)
+    closed_links = _links(client, teacher_headers, "roster-poll")
+    assert [item["studentId"] for item in closed_links["items"]] == ["stu-poll-1"]
+    assert _count(db_session, "poll_student_links", "student_id = 'stu-poll-3'") == 0
+
+
+def test_links_concurrent_issue_returns_existing_link(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Losing the (poll, student) unique race while issuing a link still answers 200 with the stored link."""
+    _create_poll(client, teacher_headers, "race-poll", COURSE_1, ["race-poll-s1"])
+    _enroll(db_session, "stu-poll-2", COURSE_1)
+    real_commit = db_session.commit
+    rival_inserts = []
+
+    def _commit_after_rival_insert() -> None:
+        if not rival_inserts:
+            rival_inserts.append("plink-rival")
+            conn = db_session.engine.get_connection()
+            conn.execute(
+                "INSERT INTO poll_student_links (id, poll_id, student_id, token, created_at) "
+                "VALUES ('plink-rival', 'race-poll', 'stu-poll-2', 'rival-token', "
+                "'2027-01-01T00:00:00');"
+            )
+            conn.commit()
+        real_commit()
+
+    monkeypatch.setattr(db_session, "commit", _commit_after_rival_insert)
+    resp = client.get(f"{POLLS_URL}/race-poll/links", headers=teacher_headers)
+
+    assert rival_inserts == ["plink-rival"]
+    assert resp.status_code == 200, resp.text
+    tokens = {item["studentId"]: item["token"] for item in resp.json()["items"]}
+    assert set(tokens) == {"stu-poll-1", "stu-poll-2"}
+    assert tokens["stu-poll-2"] == "rival-token"
+    assert _count(db_session, "poll_student_links", "poll_id = 'race-poll'") == 2
+
+
+def test_links_after_poll_deleted_concurrently_is_404_and_writes_nothing(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A poll deleted after the staff request loaded it is 404; its links are not re-issued."""
+    _create_poll(client, teacher_headers, "vanish-poll", COURSE_1, ["vanish-poll-s1"])
+    assert _count(db_session, "poll_student_links", "poll_id = 'vanish-poll'") == 1
+    _run_sql_after_poll_is_loaded(
+        monkeypatch, "DELETE FROM poll_student_links WHERE poll_id = 'vanish-poll';"
+    )
+    _run_sql_after_poll_is_loaded(
+        monkeypatch, "DELETE FROM schedule_polls WHERE id = 'vanish-poll';"
+    )
+
+    resp = client.get(f"{POLLS_URL}/vanish-poll/links", headers=teacher_headers)
+
+    assert resp.status_code == 404
+    assert _count(db_session, "schedule_polls", "id = 'vanish-poll'") == 0
+    assert _count(db_session, "poll_student_links", "poll_id = 'vanish-poll'") == 0
+
+
+def test_links_after_poll_closed_concurrently_issue_no_new_link(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A poll closed after the staff request loaded it issues no new link and stays closed."""
+    _create_poll(client, teacher_headers, "shut-poll", COURSE_1, ["shut-poll-s1"])
+    _enroll(db_session, "stu-poll-2", COURSE_1)
+    _run_sql_after_poll_is_loaded(
+        monkeypatch, "UPDATE schedule_polls SET status = 'closed' WHERE id = 'shut-poll';"
+    )
+
+    resp = client.get(f"{POLLS_URL}/shut-poll/links", headers=teacher_headers)
+
+    assert resp.status_code == 200, resp.text
+    assert _count(
+        db_session, "poll_student_links", "poll_id = 'shut-poll' AND student_id = 'stu-poll-2'"
+    ) == 0
+    assert _count(db_session, "schedule_polls", "id = 'shut-poll' AND status = 'closed'") == 1
+
+
+def test_public_link_view_and_vote_without_login(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """A personal link works without a JWT: view, vote, revote; the dashboard shows the same answer."""
+    _enroll(db_session, "stu-poll-2", COURSE_1)
+    _create_poll(client, teacher_headers, "pub-poll", COURSE_1, ["pub-poll-s1", "pub-poll-s2"])
+    token = _link_token(client, teacher_headers, "pub-poll", "stu-poll-1")
+
+    # A stale or foreign Authorization header must not matter on the public route.
+    view = client.get(f"{PUBLIC_URL}/{token}", headers={"Authorization": "Bearer not-a-jwt"})
+    assert view.status_code == 200, view.text
+    assert view.headers["cache-control"] == "no-store"
+    body = view.json()
+    assert set(body) == PUBLIC_POLL_KEYS
+    assert body["studentName"] == "林雅婷"
+    assert (body["hasResponded"], body["mySlotIds"], body["status"]) == (False, [], "open")
+
+    first = _public_vote(
+        client, token, ["pub-poll-s1", "pub-poll-s2", "pub-poll-s1"], comment="  兩個時段都可以  "
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["mySlotIds"] == ["pub-poll-s1", "pub-poll-s2"]
+    assert first.json()["myComment"] == "兩個時段都可以"
+    assert [s["voteCount"] for s in first.json()["slots"]] == [1, 1]
+    assert _count(db_session, "poll_responses", "poll_id = 'pub-poll'") == 2
+
+    second = _public_vote(client, token, ["pub-poll-s2"])
+    assert second.status_code == 200
+    assert (second.json()["mySlotIds"], second.json()["myComment"]) == (["pub-poll-s2"], "")
+    assert second.json()["totalVoters"] == 1
+    assert _count(db_session, "poll_responses", "poll_id = 'pub-poll'") == 1
+    assert _count(db_session, "poll_responses", "student_id != 'stu-poll-1'") == 0
+
+    links = _links(client, teacher_headers, "pub-poll")
+    assert (links["totalStudents"], links["respondedCount"]) == (2, 1)
+    by_student = {item["studentId"]: item for item in links["items"]}
+    mine = by_student["stu-poll-1"]
+    assert (mine["hasResponded"], mine["selectedSlotIds"], mine["comment"]) == (
+        True, ["pub-poll-s2"], "",
+    )
+    assert mine["votedAt"] is not None
+    other = by_student["stu-poll-2"]
+    assert (other["hasResponded"], other["selectedSlotIds"], other["comment"], other["votedAt"]) == (
+        False, [], "", None,
+    )
+    staff_view = client.get(f"{POLLS_URL}/pub-poll", headers=teacher_headers).json()
+    assert staff_view["totalVoters"] == links["respondedCount"]
+    assert {s["id"]: s["voterStudentIds"] for s in staff_view["slots"]} == {
+        "pub-poll-s1": [],
+        "pub-poll-s2": ["stu-poll-1"],
+    }
+
+
+def test_public_link_unknown_token_is_404(client: TestClient, db_session: Session):
+    """An unknown token is 404 on both the view and the vote."""
+    assert client.get(f"{PUBLIC_URL}/no-such-token").status_code == 404
+    assert _public_vote(client, "no-such-token", ["any-slot"]).status_code == 404
+
+
+def test_public_vote_rejects_enrolment_removed_after_link_resolved(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An enrolment removed between resolving the link and voting is 404; nothing is written."""
+    _create_poll(client, teacher_headers, "unenrol-poll", COURSE_1, ["unenrol-poll-s1"])
+    token = _link_token(client, teacher_headers, "unenrol-poll", "stu-poll-1")
+    real_resolve = schedule_polls_router._resolve_public_link_or_404
+
+    def _resolve_then_unenrol(db: Session, link_token: str):
+        resolved = real_resolve(db, link_token)
+        conn = db.engine.get_connection()
+        conn.execute(
+            "DELETE FROM course_enrollments "
+            f"WHERE student_id = 'stu-poll-1' AND course_id = '{COURSE_1}';"
+        )
+        conn.commit()
+        return resolved
+
+    monkeypatch.setattr(schedule_polls_router, "_resolve_public_link_or_404", _resolve_then_unenrol)
+    resp = _public_vote(client, token, ["unenrol-poll-s1"])
+
+    assert resp.status_code == 404
+    assert _count(db_session, "poll_responses", "poll_id = 'unenrol-poll'") == 0
+    assert _count(
+        db_session,
+        "course_enrollments",
+        f"student_id = 'stu-poll-1' AND course_id = '{COURSE_1}'",
+    ) == 0
+
+
+def test_public_vote_after_poll_deleted_concurrently_is_404(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A poll deleted after the link resolved is 404 on the vote and is not re-inserted."""
+    _create_poll(client, teacher_headers, "gone-poll", COURSE_1, ["gone-poll-s1"])
+    token = _link_token(client, teacher_headers, "gone-poll", "stu-poll-1")
+    real_resolve = schedule_polls_router._resolve_public_link_or_404
+
+    def _resolve_then_delete_poll(db: Session, link_token: str):
+        resolved = real_resolve(db, link_token)
+        conn = db.engine.get_connection()
+        conn.execute("DELETE FROM schedule_polls WHERE id = 'gone-poll';")
+        conn.commit()
+        return resolved
+
+    monkeypatch.setattr(schedule_polls_router, "_resolve_public_link_or_404", _resolve_then_delete_poll)
+    resp = _public_vote(client, token, ["gone-poll-s1"])
+
+    assert resp.status_code == 404
+    assert _count(db_session, "schedule_polls", "id = 'gone-poll'") == 0
+    assert _count(db_session, "poll_responses", "poll_id = 'gone-poll'") == 0
+
+
+def test_public_vote_input_bounds_are_422(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """null / over-long comment and blank, empty or over-long slot lists are 422 and write nothing."""
+    _create_poll(client, teacher_headers, "bound-poll", COURSE_1, ["bound-poll-s1"])
+    url = f"{PUBLIC_URL}/{_link_token(client, teacher_headers, 'bound-poll', 'stu-poll-1')}/vote"
+    bad_bodies = [
+        {"slotIds": ["bound-poll-s1"], "comment": None},
+        {"slotIds": ["bound-poll-s1"], "comment": "長" * 501},
+        {"slotIds": ["   "]},
+        {"slotIds": []},
+        {"slotIds": ["bound-poll-s1"] * 51},
+        {"comment": "沒有時段"},
+    ]
+    for bad_body in bad_bodies:
+        assert client.post(url, json=bad_body).status_code == 422, bad_body
+    assert _count(db_session, "poll_responses", "poll_id = 'bound-poll'") == 0
+
+    ok = client.post(url, json={"slotIds": ["bound-poll-s1"] * 50, "comment": "長" * 500})
+    assert ok.status_code == 200, ok.text
+    assert _count(db_session, "poll_responses", "poll_id = 'bound-poll'") == 1
+
+
+def test_student_jwt_vote_is_forbidden_and_staff_proxy_still_works(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    linked_student_headers: dict,
+    unlinked_student_headers: dict,
+    enrolled_student: Student,
+):
+    """Linked and pending students get 403 and anonymous callers 401 on the JWT vote route."""
+    _create_poll(client, teacher_headers, "jwt-poll", COURSE_1, ["jwt-poll-s1"])
+    url = f"{POLLS_URL}/jwt-poll/vote"
+    body = {"studentName": "林雅婷", "slotIds": ["jwt-poll-s1"]}
+
+    for student_headers in (linked_student_headers, unlinked_student_headers):
+        assert client.post(url, headers=student_headers, json=body).status_code == 403
+    assert client.post(url, json=body).status_code == 401
+    assert _count(db_session, "poll_responses", "poll_id = 'jwt-poll'") == 0
+
+    proxy = client.post(url, headers=teacher_headers, json={**body, "studentId": "stu-poll-1"})
+    assert proxy.status_code == 200
+    assert proxy.json()["slots"][0]["voterStudentIds"] == ["stu-poll-1"]
+
+
+def test_vote_rechecks_stored_status_before_writing(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    poll_courses: list,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A poll closed by another request after it was loaded is still 409, and stays closed."""
+    _create_poll(client, teacher_headers, "stale-poll", COURSE_1, ["stale-poll-s1"])
+    _run_sql_after_poll_is_loaded(
+        monkeypatch, "UPDATE schedule_polls SET status = 'closed' WHERE id = 'stale-poll';"
+    )
+
+    resp = client.post(
+        f"{POLLS_URL}/stale-poll/vote",
+        headers=teacher_headers,
+        json={"studentName": "現場報名學員", "slotIds": ["stale-poll-s1"]},
+    )
+
+    assert resp.status_code == 409
+    assert _count(db_session, "poll_responses", "poll_id = 'stale-poll'") == 0
+    assert _count(db_session, "schedule_polls", "id = 'stale-poll' AND status = 'closed'") == 1
+
+
+def test_backfill_poll_student_links_is_idempotent(
+    db_session: Session,
+    poll_courses: list,
+    poll_students: list,
+):
+    """Backfill links active students of open course polls only; a second run changes nothing."""
+    _enroll(db_session, "stu-poll-1", COURSE_1)
+    _enroll(db_session, "stu-poll-2", COURSE_1, status="dropped")
+    _enroll(db_session, "stu-poll-1", COURSE_2)
+    _seed_poll(db_session, "bf-open", [("bf-open-s1", "2028-10-01", "10:00", "11:00")])
+    _seed_poll(
+        db_session,
+        "bf-closed",
+        [("bf-closed-s1", "2028-10-02", "10:00", "11:00")],
+        status="closed",
+        course_id=COURSE_2,
+    )
+    db_session.add(
+        SchedulePoll(
+            id="bf-legacy",
+            title="舊版未綁課程調查",
+            start_date="2026-01-01",
+            end_date="2026-01-31",
+            status="open",
+        )
+    )
+    db_session.commit()
+
+    def _rows() -> list:
+        cur = db_session.engine.get_connection().cursor()
+        cur.execute("SELECT id, poll_id, student_id, token FROM poll_student_links ORDER BY id;")
+        return [dict(row) for row in cur.fetchall()]
+
+    assert backfill_poll_student_links(db_session.engine) == 1
+    rows = _rows()
+    assert [(row["poll_id"], row["student_id"]) for row in rows] == [("bf-open", "stu-poll-1")]
+    assert rows[0]["id"].startswith("plink-")
+    assert len(rows[0]["id"]) == len("plink-") + 32
+    assert len(rows[0]["token"]) >= 43
+
+    assert backfill_poll_student_links(db_session.engine) == 0
+    assert _rows() == rows
+
+
+def test_seed_issues_demo_links_and_keeps_backfilled_tokens(db_session: Session):
+    """Seed links the open demo poll's active students once and never replaces an existing token."""
+
+    def _tokens() -> dict:
+        cur = db_session.engine.get_connection().cursor()
+        cur.execute("SELECT id, poll_id, student_id, token FROM poll_student_links;")
+        rows = cur.fetchall()
+        assert {row["poll_id"] for row in rows} == {"poll-winter-2026"}
+        assert len(rows) == 9
+        return {row["student_id"]: (row["id"], row["token"]) for row in rows}
+
+    seed_mock_data(db_session)
+    seeded = _tokens()
+    assert set(seeded) == {f"stu-{n}" for n in range(1, 10)}
+    assert {link_id for link_id, _ in seeded.values()} == {
+        f"plink-poll-winter-2026-stu-{n}" for n in range(1, 10)
+    }
+    assert len({token for _, token in seeded.values()}) == 9
+    seed_mock_data(db_session)
+    assert _tokens() == seeded
+
+    conn = db_session.engine.get_connection()
+    conn.execute("DELETE FROM poll_student_links;")
+    conn.commit()
+    db_session.rollback()  # forget the session's cached link rows so the seed cannot re-upsert them
+    assert backfill_poll_student_links(db_session.engine) == 9
+    backfilled = _tokens()
+    assert all(link_id != seeded[student_id][0] for student_id, (link_id, _) in backfilled.items())
+
+    seed_mock_data(db_session)
+    assert _tokens() == backfilled
+
+
+def test_init_db_backfills_links_in_production_without_seeding(
+    db_session: Session,
+    poll_courses: list,
+    poll_students: list,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """In production init_db still issues missing links for open polls and never seeds."""
+    _enroll(db_session, "stu-poll-1", COURSE_1)
+    _seed_poll(db_session, "prod-open", [("prod-open-s1", "2028-11-01", "10:00", "11:00")])
+    mock_seed = MagicMock()
+    monkeypatch.setattr(seed, "seed_mock_data", mock_seed)
+    monkeypatch.setattr(database, "engine", db_session.engine)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    database.init_db()
+
+    mock_seed.assert_not_called()
+    assert _count(db_session, "poll_student_links", "poll_id = 'prod-open'") == 1
+
+
+def test_import_sessions_creates_course_sessions_with_roster_and_reindex(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    poll_courses: list,
+    import_poll: str,
+):
+    """Edited drafts (one removed) become sessions of the poll's course with course defaults,
+    the active roster and re-indexed titles; a second import is 409."""
+    course = poll_courses[0]
+    course.default_venue_cost = 1500
+    course.default_teacher_fee = 3000
+    course.default_fee_per_student = 700
+    course.min_threshold = 5
+    db_session.commit()
+    _enroll(db_session, "stu-poll-2", COURSE_1, status="dropped")
+    _add_course_session(
+        db_session, "ses-existing", "2029-03-08", "10:00", "11:30",
+        title="成人芭蕾基礎班 (第 1 堂)", session_index=1,
+    )
+
+    resp = _import(
+        client,
+        teacher_headers,
+        import_poll,
+        [
+            _draft("imp-s3", "2029-03-17"),
+            _draft("imp-s1", "2029-03-04", "14:00", "15:30", "  信義教室 B 廳  "),
+        ],
+    )
+
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert set(body) == {"poll", "createdSessions"}
+    assert set(body["poll"]) == STAFF_POLL_KEYS
+    assert body["poll"]["importedAt"] is not None
+    created = body["createdSessions"]
+    assert [
+        (s["date"], s["dayOfWeek"], s["startTime"], s["endTime"], s["venueName"]) for s in created
+    ] == [
+        ("2029-03-04", "週日", "14:00", "15:30", "信義教室 B 廳"),
+        ("2029-03-17", "週六", "10:00", "11:30", DEFAULT_VENUE),
+    ]
+    assert [(s["sessionIndex"], s["title"]) for s in created] == [
+        (1, "成人芭蕾基礎班 (第 1 堂)"),
+        (3, "成人芭蕾基礎班 (第 3 堂)"),
+    ]
+    for s in created:
+        assert s["id"].startswith("session-")
+        assert len(s["id"]) == len("session-") + 32
+        assert (s["courseId"], s["status"], s["maxCapacity"], s["otherCost"]) == (
+            COURSE_1, "scheduled", 10, 0,
+        )
+        assert (s["venueCost"], s["teacherFee"], s["feePerStudent"], s["minThreshold"]) == (
+            1500, 3000, 700, 5,
+        )
+        assert _count(db_session, "attendance_records", f"session_id = '{s['id']}'") == 1
+        assert _count(
+            db_session,
+            "attendance_records",
+            f"session_id = '{s['id']}' AND student_id = 'stu-poll-1' "
+            "AND status = 'registered' AND deducted_count = 0",
+        ) == 1
+
+    cur = db_session.engine.get_connection().cursor()
+    cur.execute("SELECT session_index, title FROM class_sessions WHERE id = 'ses-existing';")
+    assert tuple(cur.fetchone()) == (2, "成人芭蕾基礎班 (第 2 堂)")
+    detail = client.get(f"{POLLS_URL}/{import_poll}", headers=teacher_headers).json()
+    assert detail["importedAt"] == body["poll"]["importedAt"]
+
+    again = _import(client, teacher_headers, import_poll, [_draft("imp-s2", "2029-03-10")])
+    assert again.status_code == 409
+    assert "已匯入" in again.json()["detail"]
+    assert _count(db_session, "class_sessions", f"course_id = '{COURSE_1}'") == 3
+
+
+def test_import_sessions_is_staff_only(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    linked_student_headers: dict,
+    import_poll: str,
+):
+    """Students get 403, anonymous callers 401, an unknown poll 404; an admin may import."""
+    drafts = [_draft("imp-s1", "2029-03-03")]
+
+    assert _import(client, linked_student_headers, import_poll, drafts).status_code == 403
+    anonymous = client.post(f"{POLLS_URL}/{import_poll}/import-sessions", json={"sessions": drafts})
+    assert anonymous.status_code == 401
+    assert _import(client, teacher_headers, "no-such-poll", drafts).status_code == 404
+    assert _count(db_session, "class_sessions") == 0
+
+    admin_headers = _login(client, {"role": "admin"})
+    assert _import(client, admin_headers, import_poll, drafts).status_code == 201
+    assert _count(db_session, "class_sessions") == 1
+
+
+def test_import_sessions_rejects_open_unconfirmed_empty_and_foreign_drafts(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    import_poll: str,
+):
+    """An open poll, no confirmed slot, no drafts, an unconfirmed or repeated source slot: all 400."""
+    opened = _create_poll_with_slots(
+        client, teacher_headers, "imp-open", COURSE_1,
+        [_slot("imp-open-s1", "2029-04-07", "10:00", "11:30")],
+    )
+    assert opened.status_code == 201, opened.text
+    open_resp = _import(client, teacher_headers, "imp-open", [_draft("imp-open-s1", "2029-04-07")])
+    assert open_resp.status_code == 400
+
+    _create_poll(client, teacher_headers, "imp-none", COURSE_1, ["imp-none-s1"])
+    assert _close_with_ids(client, teacher_headers, "imp-none", []).status_code == 200
+    none_resp = _import(client, teacher_headers, "imp-none", [_draft("imp-none-s1", "2029-04-14")])
+    assert none_resp.status_code == 400
+
+    rejected_drafts = [
+        [],
+        [_draft("imp-s4", "2029-03-24")],
+        [_draft("imp-open-s1", "2029-04-07")],
+        [_draft("imp-s1", "2029-03-03"), _draft("imp-s1", "2029-03-05")],
+    ]
+    for drafts in rejected_drafts:
+        assert _import(client, teacher_headers, import_poll, drafts).status_code == 400, drafts
+
+    assert _count(db_session, "class_sessions") == 0
+    assert _count(db_session, "attendance_records") == 0
+    assert _count(db_session, "schedule_polls", "imported_at IS NOT NULL") == 0
+
+
+def test_import_sessions_overlap_conflicts_write_nothing(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    import_poll: str,
+):
+    """Drafts overlapping each other or a non-cancelled session of the course are 409 with the
+    conflict count and write nothing; cancelled sessions and other courses do not block."""
+    overlapping = [
+        _draft("imp-s1", "2029-03-03", "10:00", "11:30"),
+        _draft("imp-s2", "2029-03-03", "11:00", "12:00"),
+    ]
+    mutual = _import(client, teacher_headers, import_poll, overlapping)
+    assert mutual.status_code == 409
+    assert "課堂草稿彼此衝突" in mutual.json()["detail"]
+
+    _add_course_session(db_session, "ses-busy", "2029-03-03", "11:00", "12:00")
+    _add_course_session(db_session, "ses-touching", "2029-03-10", "11:30", "12:30")
+    _add_course_session(
+        db_session, "ses-other-course", "2029-03-17", "10:00", "11:30", course_id=COURSE_2
+    )
+    drafts = [
+        _draft("imp-s1", "2029-03-03"),
+        _draft("imp-s2", "2029-03-10"),
+        _draft("imp-s3", "2029-03-17"),
+    ]
+    clash = _import(client, teacher_headers, import_poll, drafts)
+    assert clash.status_code == 409
+    assert "有 1 筆" in clash.json()["detail"]
+    assert _count(db_session, "class_sessions") == 3
+    assert _count(db_session, "attendance_records") == 0
+    assert _count(db_session, "schedule_polls", "imported_at IS NOT NULL") == 0
+
+    db_session.get(ClassSession, "ses-busy").status = "cancelled"
+    db_session.commit()
+    accepted = _import(client, teacher_headers, import_poll, drafts)
+    assert accepted.status_code == 201, accepted.text
+    assert len(accepted.json()["createdSessions"]) == 3
+
+
+def test_import_sessions_rejects_poll_imported_by_concurrent_request(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    import_poll: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An import that landed after this request loaded the poll is seen inside the lock: 409."""
+    _run_sql_after_poll_is_loaded(
+        monkeypatch,
+        "UPDATE schedule_polls SET imported_at = '2029-01-01T00:00:00' WHERE id = 'imp-poll';",
+    )
+
+    resp = _import(client, teacher_headers, import_poll, [_draft("imp-s1", "2029-03-03")])
+
+    assert resp.status_code == 409
+    assert "已匯入" in resp.json()["detail"]
+    assert _count(db_session, "class_sessions") == 0
+    assert _count(
+        db_session, "schedule_polls", "imported_at = '2029-01-01T00:00:00'"
+    ) == 1
+
+
+def test_import_sessions_after_poll_deleted_concurrently_is_404(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    import_poll: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A poll deleted after the import request loaded it is 404; no session is created."""
+    _run_sql_after_poll_is_loaded(monkeypatch, "DELETE FROM schedule_polls WHERE id = 'imp-poll';")
+
+    resp = _import(client, teacher_headers, import_poll, [_draft("imp-s1", "2029-03-03")])
+
+    assert resp.status_code == 404
+    assert _count(db_session, "class_sessions") == 0
+    assert _count(db_session, "schedule_polls", "id = 'imp-poll'") == 0
+
+
+def test_import_sessions_commit_failure_rolls_everything_back(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    import_poll: str,
+):
+    """A write failing mid-commit leaves no session, no roster row and the poll not imported."""
+    drafts = [_draft("imp-s1", "2029-03-03"), _draft("imp-s2", "2029-03-10")]
+    conn = db_session.engine.get_connection()
+    conn.execute(
+        "CREATE TRIGGER fail_roster_insert BEFORE INSERT ON attendance_records "
+        "BEGIN SELECT RAISE(ABORT, 'roster write failed'); END;"
+    )
+    conn.commit()
+
+    with pytest.raises(sqlite3.IntegrityError):
+        _import(client, teacher_headers, import_poll, drafts)
+
+    assert _count(db_session, "class_sessions") == 0
+    assert _count(db_session, "attendance_records") == 0
+    assert _count(db_session, "schedule_polls", "imported_at IS NOT NULL") == 0
+
+    conn.execute("DROP TRIGGER fail_roster_insert;")
+    conn.commit()
+    retry = _import(client, teacher_headers, import_poll, drafts)
+    assert retry.status_code == 201, retry.text
+    assert _count(db_session, "class_sessions") == 2
+    assert _count(db_session, "attendance_records") == 2
+
+
+def test_import_draft_input_bounds_are_422(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    import_poll: str,
+):
+    """null / blank / over-long venue, impossible dates or times and over 50 drafts are 422."""
+    url = f"{POLLS_URL}/{import_poll}/import-sessions"
+    bad_fields = [
+        {"venueName": None},
+        {"venueName": "   "},
+        {"venueName": "廳" * 121},
+        {"date": "2029-02-30"},
+        {"date": "2029/03/03"},
+        {"startTime": "11:30"},
+        {"startTime": "12:00"},
+        {"endTime": "24:00"},
+        {"sourceSlotId": "  "},
+    ]
+    for bad_field in bad_fields:
+        body = {"sessions": [{**_draft("imp-s1", "2029-03-03"), **bad_field}]}
+        assert client.post(url, headers=teacher_headers, json=body).status_code == 422, bad_field
+    too_many = {"sessions": [_draft("imp-s1", "2029-03-03")] * 51}
+    assert client.post(url, headers=teacher_headers, json=too_many).status_code == 422
+    assert _count(db_session, "class_sessions") == 0
+
+    longest = {"sessions": [_draft("imp-s1", "2029-03-03", venue="廳" * 120)]}
+    assert client.post(url, headers=teacher_headers, json=longest).status_code == 201
+
+
+def test_import_normalises_unpadded_times_and_orders_sessions_by_start(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    import_poll: str,
+):
+    """An unpadded draft time such as 9:00 is stored as 09:00, so it sorts before 10:30."""
+    resp = _import(
+        client,
+        teacher_headers,
+        import_poll,
+        [
+            _draft("imp-s2", "2029-03-03", "10:30", "11:30"),
+            _draft("imp-s1", "2029-03-03", "9:00", "10:00"),
+        ],
+    )
+
+    assert resp.status_code == 201, resp.text
+    assert [s["startTime"] for s in resp.json()["createdSessions"]] == ["09:00", "10:30"]
+    assert _count(
+        db_session,
+        "class_sessions",
+        f"course_id = '{COURSE_1}' AND date = '2029-03-03' AND start_time = '09:00'",
+    ) == 1
+
+
+def test_import_rejects_fullwidth_digit_times_as_422(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    import_poll: str,
+):
+    """Full-width digits in a draft time are not clock digits: 422 and nothing is written."""
+    resp = _import(
+        client,
+        teacher_headers,
+        import_poll,
+        [_draft("imp-s1", "2029-03-03", start="０９:００")],
+    )
+
+    assert resp.status_code == 422
+    assert _count(db_session, "class_sessions") == 0

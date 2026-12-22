@@ -1,7 +1,13 @@
 import { Component, ChangeDetectionStrategy, inject, computed, effect, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
-import { AuthService, BalletStateService, StudentWithActivePack, isConfirmedSlot } from '@libs/ballet/data-access';
+import {
+  AuthService,
+  BalletStateService,
+  StudentCoursePollOverview,
+  StudentWithActivePack,
+  isConfirmedSlot
+} from '@libs/ballet/data-access';
 
 @Component({
   selector: 'app-student-portal',
@@ -26,6 +32,11 @@ export class StudentPortalComponent {
 
   /** 每門已報名課程之最新時段調查（僅已綁定學員） */
   readonly myCoursePolls = this.state.myCoursePolls;
+
+  /** 僅保留有已截止調查之課程；開放中調查改由專屬連結填寫，不在此顯示 */
+  readonly closedCoursePolls = computed<StudentCoursePollOverview[]>(() =>
+    this.myCoursePolls().filter(c => !!c.latestClosedPoll)
+  );
 
   /** 範本用：判斷時段是否為已截止調查之正式開課時段（支援多筆與舊資料 selectedSlotId） */
   readonly isConfirmedSlot = isConfirmedSlot;

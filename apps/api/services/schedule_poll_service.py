@@ -1,8 +1,13 @@
 """apps/api/services/schedule_poll_service.py
 Schedule poll read models (staff tallies, student-scoped views, latest results per course),
-confirmed-slot normalization, and time-slot conflict validation.
+confirmed-slot normalization, time-slot conflict validation, personal student links,
+vote recording, and the one-time import of confirmed slots as class sessions.
 """
 import json
+import secrets
+import sqlite3
+import uuid
+from datetime import datetime
 from typing import Dict, Iterable, List, NoReturn, Optional, Protocol, Tuple
 
 from fastapi import HTTPException, status
@@ -10,16 +15,32 @@ from fastapi import HTTPException, status
 from database import Session
 from models.course import Course
 from models.course_enrollment import CourseEnrollment
-from models.schedule_poll import PollResponse, PollTimeSlot, SchedulePoll
+from models.schedule_poll import PollResponse, PollStudentLink, PollTimeSlot, SchedulePoll
+from models.session import ClassSession
+from models.student import Student
 from schemas.schedule_poll import (
+    PollImportSessionDraft,
+    PollImportSessionsRequest,
+    PollImportSessionsResponse,
+    PollStudentLinkItem,
+    PollStudentLinksResponse,
     PollTimeSlotInput,
     PollTimeSlotResponse,
+    PublicStudentPollResponse,
     SchedulePollCloseRequest,
     SchedulePollResponse,
     StudentCoursePollOverview,
     StudentPollSlotView,
     StudentSchedulePollResponse,
 )
+from schemas.session import ClassSessionResponse
+from services.session_service import (
+    compute_day_of_week_zh,
+    populate_session_roster,
+    reindex_course_sessions,
+)
+
+IMPORTED_SESSION_MAX_CAPACITY = 10
 
 
 class _SlotLike(Protocol):
@@ -254,6 +275,7 @@ class SchedulePollService:
             updated_at=str(poll.updated_at) if poll.updated_at else None,
             slots=enriched_slots,
             total_voters=len(distinct_voters),
+            imported_at=str(poll.imported_at) if poll.imported_at else None,
         )
 
     @staticmethod
@@ -393,3 +415,369 @@ class SchedulePollService:
     def _recency_key(poll: SchedulePoll) -> Tuple[str, str]:
         """Sort key: creation timestamp (ISO string), then id as a deterministic tie-break."""
         return (str(poll.created_at or ""), poll.id)
+
+    @staticmethod
+    def _links_of_poll(db: Session, poll_id: str) -> List[PollStudentLink]:
+        """List every personal link issued for a poll."""
+        return db.query(PollStudentLink).filter(PollStudentLink.poll_id == poll_id).all()
+
+    @staticmethod
+    def _reload_poll_or_404(db: Session, poll: SchedulePoll) -> SchedulePoll:
+        """Re-read the poll row by id; 404 when it was deleted after the caller loaded it."""
+        reloaded = db.query(SchedulePoll).filter(SchedulePoll.id == poll.id).first()
+        if reloaded is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"找不到開課時段意願調查: {poll.id}",
+            )
+        return reloaded
+
+    @staticmethod
+    def ensure_student_links(
+        db: Session,
+        poll: SchedulePoll,
+        *,
+        commit: bool = True,
+    ) -> List[PollStudentLink]:
+        """Issue a personal link to every active student of the poll's course that lacks one.
+
+        Existing links keep their token. With ``commit=False`` the new links are only staged in
+        the session. A concurrent issuer winning the (poll, student) unique constraint is not an
+        error: the transaction is rolled back and the links already stored are returned.
+        """
+        if not poll.course_id:
+            return SchedulePollService._links_of_poll(db, poll.id)
+
+        with db.engine._lock:
+            if commit:
+                # commit() upserts every loaded row: re-read the poll first so a concurrent
+                # delete, close or import is neither written back nor issued links.
+                poll = SchedulePollService._reload_poll_or_404(db, poll)
+            links = SchedulePollService._links_of_poll(db, poll.id)
+            linked_student_ids = {link.student_id for link in links}
+            enrollments = (
+                db.query(CourseEnrollment)
+                .filter(
+                    CourseEnrollment.course_id == poll.course_id,
+                    CourseEnrollment.status == "active",
+                )
+                .all()
+            )
+            created: List[PollStudentLink] = []
+            for student_id in sorted({e.student_id for e in enrollments}):
+                if student_id in linked_student_ids or db.get(Student, student_id) is None:
+                    continue
+                new_id = f"plink-{uuid.uuid4().hex}"
+                assert db.get(PollStudentLink, new_id) is None, "poll student link id collision"
+                link = PollStudentLink(
+                    id=new_id,
+                    poll_id=poll.id,
+                    student_id=student_id,
+                    token=secrets.token_urlsafe(32),
+                )
+                db.add(link)
+                created.append(link)
+
+            if created and commit:
+                try:
+                    db.commit()
+                except sqlite3.IntegrityError:
+                    db.rollback()
+                    return SchedulePollService._links_of_poll(db, poll.id)
+                except Exception:
+                    db.rollback()
+                    raise
+            return links + created
+
+    @staticmethod
+    def record_poll_vote(
+        db: Session,
+        poll: SchedulePoll,
+        *,
+        student_id: Optional[str],
+        student_name: str,
+        slot_ids: List[str],
+        comment: str = "",
+        not_enrolled_error: Optional[HTTPException] = None,
+    ) -> None:
+        """Replace one voter's answer on an open poll with the given slots.
+
+        The voter is ``student_id`` when given, otherwise the name-only voter ``student_name``
+        (staff proxy vote). Raises 409 on a closed poll and 400 on an empty or foreign slot list.
+        When ``not_enrolled_error`` is given, a ``student_id`` voter who is no longer actively
+        enrolled in the poll's course is rejected with that error before anything is written.
+        """
+        with db.engine._lock:
+            # Reload first: the checks and the commit below must see the stored poll.
+            poll = SchedulePollService._reload_poll_or_404(db, poll)
+            if (
+                student_id
+                and not_enrolled_error is not None
+                and not SchedulePollService.is_visible_to_student(db, poll, student_id)
+            ):
+                raise not_enrolled_error
+            if poll.status == "closed":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="此調查已截止，無法再進行投票",
+                )
+            if not slot_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="請至少勾選一個可出席時段",
+                )
+
+            poll_slots = db.query(PollTimeSlot).filter(PollTimeSlot.poll_id == poll.id).all()
+            valid_slot_ids = {s.id for s in poll_slots}
+            invalid_slot_ids = [sid for sid in slot_ids if sid not in valid_slot_ids]
+            if invalid_slot_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"無效的時段選擇: {', '.join(invalid_slot_ids)}",
+                )
+
+            if student_id:
+                previous = (
+                    db.query(PollResponse)
+                    .filter(
+                        PollResponse.poll_id == poll.id,
+                        PollResponse.student_id == student_id,
+                    )
+                    .all()
+                )
+            else:
+                previous = [
+                    resp
+                    for resp in db.query(PollResponse).filter(PollResponse.poll_id == poll.id).all()
+                    if not resp.student_id and resp.student_name == student_name
+                ]
+            for resp in previous:
+                db.delete(resp)
+
+            now_iso = datetime.now().isoformat()
+            for slot_id in list(dict.fromkeys(slot_ids)):
+                resp_id = f"resp-{uuid.uuid4().hex}"
+                assert db.get(PollResponse, resp_id) is None, "poll response id collision"
+                db.add(
+                    PollResponse(
+                        id=resp_id,
+                        poll_id=poll.id,
+                        slot_id=slot_id,
+                        student_id=student_id or None,
+                        student_name=student_name,
+                        comment=comment or "",
+                        voted_at=now_iso,
+                    )
+                )
+
+            poll.updated_at = now_iso
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
+    @staticmethod
+    def build_student_links_response(db: Session, poll: SchedulePoll) -> PollStudentLinksResponse:
+        """Build the staff list of personal links with each student's answer.
+
+        While the poll is open, active students without a link get one first. Only students
+        that still exist and are actively enrolled in the poll's course are listed and counted.
+        """
+        with db.engine._lock:
+            poll = SchedulePollService._reload_poll_or_404(db, poll)
+            if poll.status == "open":
+                links = SchedulePollService.ensure_student_links(db, poll, commit=True)
+            else:
+                links = SchedulePollService._links_of_poll(db, poll.id)
+
+        slot_order = [
+            s.id for s in db.query(PollTimeSlot).filter(PollTimeSlot.poll_id == poll.id).all()
+        ]
+        responses_by_student: Dict[str, List[PollResponse]] = {}
+        for resp in db.query(PollResponse).filter(PollResponse.poll_id == poll.id).all():
+            if resp.student_id:
+                responses_by_student.setdefault(resp.student_id, []).append(resp)
+
+        items: List[PollStudentLinkItem] = []
+        for link in links:
+            student = db.query(Student).filter(Student.id == link.student_id).first()
+            if student is None or not SchedulePollService.is_visible_to_student(
+                db, poll, link.student_id
+            ):
+                continue
+            own = responses_by_student.get(link.student_id, [])
+            own_slot_ids = {r.slot_id for r in own}
+            items.append(
+                PollStudentLinkItem(
+                    student_id=student.id,
+                    student_name=student.name,
+                    phone=student.phone,
+                    token=link.token,
+                    has_responded=bool(own),
+                    selected_slot_ids=[sid for sid in slot_order if sid in own_slot_ids],
+                    comment=next((r.comment for r in own if r.comment), ""),
+                    voted_at=max((str(r.voted_at) for r in own if r.voted_at), default=None),
+                )
+            )
+        items.sort(key=lambda item: (item.student_name, item.student_id))
+
+        return PollStudentLinksResponse(
+            poll_id=poll.id,
+            course_id=poll.course_id,
+            total_students=len(items),
+            responded_count=sum(1 for item in items if item.has_responded),
+            items=items,
+        )
+
+    @staticmethod
+    def build_public_student_poll_response(
+        db: Session,
+        poll: SchedulePoll,
+        student: Student,
+    ) -> PublicStudentPollResponse:
+        """Build the personal-link view: the student view plus the link owner's own name."""
+        student_view = SchedulePollService.build_student_poll_response(db, poll, student.id)
+        return PublicStudentPollResponse(**student_view.model_dump(), student_name=student.name)
+
+    @staticmethod
+    def _validate_import_drafts(
+        db: Session,
+        poll: SchedulePoll,
+        course: Course,
+        drafts: List[PollImportSessionDraft],
+    ) -> None:
+        """Reject drafts that are empty or not one-per-confirmed-slot (400), or that overlap
+        each other or a non-cancelled session of the course (409)."""
+        poll_slot_ids = {
+            s.id for s in db.query(PollTimeSlot).filter(PollTimeSlot.poll_id == poll.id).all()
+        }
+        confirmed_ids = {
+            sid for sid in SchedulePollService.get_selected_slot_ids(poll) if sid in poll_slot_ids
+        }
+        if not confirmed_ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="此調查沒有已確認的開課時段，無法匯入課程",
+            )
+        if not drafts:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="請至少保留一筆課堂草稿",
+            )
+
+        seen_slot_ids = set()
+        for draft in drafts:
+            if draft.source_slot_id not in confirmed_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"時段 '{draft.source_slot_id}' 不是此調查已確認的開課時段",
+                )
+            if draft.source_slot_id in seen_slot_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"時段 '{draft.source_slot_id}' 重複出現在課堂草稿中",
+                )
+            seen_slot_ids.add(draft.source_slot_id)
+
+        pair = SchedulePollService._find_overlapping_pair(drafts)
+        if pair:
+            draft_a, draft_b = pair
+            SchedulePollService._raise_conflict(
+                f"課堂草稿彼此衝突：{draft_a.date} {draft_a.start_time}-{draft_a.end_time} 與 "
+                f"{draft_b.start_time}-{draft_b.end_time} 時段重疊"
+            )
+
+        existing_sessions = (
+            db.query(ClassSession)
+            .filter(ClassSession.course_id == course.id, ClassSession.status != "cancelled")
+            .all()
+        )
+        conflict_count = sum(
+            1
+            for draft in drafts
+            if any(SchedulePollService._overlaps(draft, existing) for existing in existing_sessions)
+        )
+        if conflict_count > 0:
+            SchedulePollService._raise_conflict(
+                f"有 {conflict_count} 筆課堂草稿與該課程既有課堂時間重疊，已取消本次匯入"
+            )
+
+    @staticmethod
+    def import_poll_sessions(
+        db: Session,
+        poll: SchedulePoll,
+        payload: PollImportSessionsRequest,
+    ) -> PollImportSessionsResponse:
+        """Create the poll's course sessions from the reviewed drafts, once per poll.
+
+        Requires a closed, not yet imported poll (400 / 409). Sessions take the course defaults,
+        get the active roster and re-index the course; everything commits in one transaction.
+        """
+        # Process-wide lock from the first check to the commit, so two imports cannot both pass.
+        with db.engine._lock:
+            poll = SchedulePollService._reload_poll_or_404(db, poll)
+            if poll.status != "closed":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="調查尚未結案，無法匯入課程",
+                )
+            if poll.imported_at is not None:
+                SchedulePollService._raise_conflict("此調查已匯入課程，不可重複匯入")
+            if not poll.course_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="此調查未綁定課程，無法匯入課程",
+                )
+            course = db.query(Course).filter(Course.id == poll.course_id).first()
+            if course is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"找不到指定的課程: {poll.course_id}",
+                )
+            SchedulePollService._validate_import_drafts(db, poll, course, payload.sessions)
+
+            created_sessions: List[ClassSession] = []
+            for index, draft in enumerate(payload.sessions, start=1):
+                session_id = f"session-{uuid.uuid4().hex}"
+                assert db.get(ClassSession, session_id) is None, "class session id collision"
+                session = ClassSession(
+                    id=session_id,
+                    course_id=course.id,
+                    date=draft.date,
+                    day_of_week=compute_day_of_week_zh(draft.date),
+                    start_time=draft.start_time,
+                    end_time=draft.end_time,
+                    title=f"{course.title} (第 {index} 堂)",
+                    venue_name=draft.venue_name,
+                    venue_cost=course.default_venue_cost,
+                    teacher_fee=course.default_teacher_fee,
+                    fee_per_student=course.default_fee_per_student,
+                    min_threshold=course.min_threshold,
+                    max_capacity=IMPORTED_SESSION_MAX_CAPACITY,
+                    other_cost=0,
+                    status="scheduled",
+                )
+                db.add(session)
+                created_sessions.append(session)
+
+            for session in created_sessions:
+                populate_session_roster(db, session)
+            reindex_course_sessions(db, course.id, created_sessions)
+
+            now_iso = datetime.now().isoformat()
+            poll.imported_at = now_iso
+            poll.updated_at = now_iso
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
+        for session in created_sessions:
+            db.refresh(session)
+        created_sessions.sort(key=lambda s: (s.date, s.start_time))
+        return PollImportSessionsResponse(
+            poll=SchedulePollService.build_poll_response(db, poll),
+            created_sessions=[ClassSessionResponse.model_validate(s) for s in created_sessions],
+        )

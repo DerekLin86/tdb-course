@@ -6,13 +6,13 @@ import { TicketPackAdjustDelta } from '../types/api.type';
 import { CreateTeacherProfilePayload, TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
 import {
   SchedulePoll,
-  StudentSchedulePoll,
   StudentCoursePollOverview,
   CreateSchedulePollParams,
-  SubmitPollVoteParams,
   SchedulePollSummary,
   SchedulePollAction,
-  SchedulePollActionResult
+  SchedulePollActionResult,
+  PollStudentLinksResponse,
+  PollImportSessionDraft
 } from '../types/schedule-poll.type';
 import { getConfirmedSlotIds } from '../utils/schedule-poll-slot.util';
 import {
@@ -82,10 +82,8 @@ export class BalletStateService {
     const list = this._teacherProfiles();
     return list.find(p => p.id === this._selectedTeacherProfileId()) ?? list[0] ?? EMPTY_TEACHER_PROFILE;
   });
-  /** 教務（admin / teacher）視角調查清單，含登記名冊；不寫入 localStorage */
+  /** 教務（admin / teacher）調查清單，含登記名冊；不寫入 localStorage */
   readonly schedulePolls = signal<SchedulePoll[]>([]);
-  /** 學員視角調查清單，僅含彙總人數與本人作答 */
-  readonly studentPolls = signal<StudentSchedulePoll[]>([]);
   /** 學員專區：每門已報名課程之最新進行中 / 已截止調查 */
   readonly myCoursePolls = signal<StudentCoursePollOverview[]>([]);
   readonly selectedPollId = signal<string>('');
@@ -94,14 +92,17 @@ export class BalletStateService {
   /** 刪除請求進行中之調查 ID；進行中停用刪除操作 */
   readonly deletingPollId = signal<string | null>(null);
   private pollsLoadSeq = 0;
+  /** 教務視角：最近一次載入之調查學員專屬連結與作答；不寫入 localStorage */
+  readonly pollStudentLinks = signal<PollStudentLinksResponse | null>(null);
+  readonly pollStudentLinksLoading = signal<boolean>(false);
+  readonly pollStudentLinksError = signal<string | null>(null);
+  /** 課堂匯入請求進行中之調查 ID；進行中停用匯入操作 */
+  readonly importingPollId = signal<string | null>(null);
+  private pollLinksLoadSeq = 0;
+  private pollRefreshSeq = 0;
 
   readonly currentPoll = computed<SchedulePoll | null>(() => {
     const polls = this.schedulePolls();
-    return polls.find(p => p.id === this.selectedPollId()) || polls[0] || null;
-  });
-
-  readonly currentStudentPoll = computed<StudentSchedulePoll | null>(() => {
-    const polls = this.studentPolls();
     return polls.find(p => p.id === this.selectedPollId()) || polls[0] || null;
   });
 
@@ -2611,15 +2612,14 @@ export class BalletStateService {
     this.selectedPollId.set(pollId);
   }
 
-  /** 依登入角色載入調查清單：學員填入 studentPolls，教務填入 schedulePolls */
+  /** 載入教務（admin / teacher）調查清單；非教務身分清空清單且不發出請求 */
   loadSchedulePolls(courseId?: string): void {
     if (!this.api?.isAvailable) return;
     // 每次載入遞增序號；較舊請求或登入身分已變更時之回應一律丟棄
     const seq = ++this.pollsLoadSeq;
     const user = this.auth?.currentUser() ?? null;
-    if (!user || (user.role === 'student' && !user.isLinked)) {
+    if (!user || (user.role !== 'admin' && user.role !== 'teacher')) {
       this.schedulePolls.set([]);
-      this.studentPolls.set([]);
       this.pollsLoading.set(false);
       return;
     }
@@ -2633,30 +2633,10 @@ export class BalletStateService {
     };
 
     this.pollsLoading.set(true);
-    if (user.role === 'student') {
-      this.api.getStudentSchedulePolls(courseId).subscribe({
-        next: polls => {
-          settle();
-          if (isStale()) return;
-          this.schedulePolls.set([]);
-          this.studentPolls.set(polls);
-          this.ensureSelectedPoll(polls);
-        },
-        error: err => {
-          settle();
-          if (isStale()) return;
-          this.studentPolls.set([]);
-          console.warn('Load student schedule polls failed', err);
-        }
-      });
-      return;
-    }
-
     this.api.getSchedulePolls(courseId).subscribe({
       next: polls => {
         settle();
         if (isStale()) return;
-        this.studentPolls.set([]);
         this.schedulePolls.set(polls);
         this.ensureSelectedPoll(polls);
       },
@@ -2697,46 +2677,6 @@ export class BalletStateService {
     });
   }
 
-  submitPollVote(pollId: string, params: SubmitPollVoteParams): void {
-    this.pollActionResult.set(null);
-    if (!params.slotIds || params.slotIds.length === 0) {
-      this.reportPollAction('vote', 'error', '請至少勾選一個可出席時段', pollId);
-      return;
-    }
-    if (!this.api?.isAvailable) {
-      this.reportPollAction('vote', 'error', SCHEDULE_POLL_OFFLINE_MESSAGE, pollId);
-      return;
-    }
-
-    const successMessage = '感謝填寫！您的時段意願已成功登記。';
-    const onError = (err: unknown) => {
-      this.reportPollAction('vote', 'error', this.pollErrorMessage(err, '時段登記失敗，請稍後再試', 'vote'), pollId);
-      if (err instanceof HttpErrorResponse && err.status === 409) {
-        // 調查已於他處截止：重新載入以切換為唯讀狀態
-        this.loadSchedulePolls();
-      }
-    };
-
-    if (this.auth?.isStudent()) {
-      this.api.submitStudentPollVote(pollId, params).subscribe({
-        next: poll => {
-          this.studentPolls.update(list => this.upsertPoll(list, poll));
-          this.reportPollAction('vote', 'success', successMessage, poll.id);
-        },
-        error: onError
-      });
-      return;
-    }
-
-    this.api.submitPollVote(pollId, params).subscribe({
-      next: poll => {
-        this.schedulePolls.update(list => this.upsertPoll(list, poll));
-        this.reportPollAction('vote', 'success', successMessage, poll.id);
-      },
-      error: onError
-    });
-  }
-
   /** 結案並確認 0..N 個正式開課時段；相容傳入單一時段 ID */
   closeSchedulePoll(pollId: string, selectedSlotIds?: string[] | string | null): void {
     this.pollActionResult.set(null);
@@ -2770,6 +2710,9 @@ export class BalletStateService {
         const removed = this.schedulePolls().find(p => p.id === pollId);
         this.schedulePolls.update(list => list.filter(p => p.id !== pollId));
         this.ensureSelectedPoll(this.schedulePolls());
+        if (this.pollStudentLinks()?.pollId === pollId) {
+          this.pollStudentLinks.set(null);
+        }
         const message = removed ? `已刪除「${removed.title}」時段意願調查` : '已刪除時段意願調查';
         this.reportPollAction('delete', 'success', message, pollId);
       },
@@ -2782,6 +2725,108 @@ export class BalletStateService {
         }
       }
     });
+  }
+
+  /**
+   * 教務：重新取得單一調查並取代清單中之該筆，使票數與名冊和學員連結為同一時點之資料。
+   * 較舊請求、登入身分已變更或該調查已自清單移除時丟棄回應；失敗時保留既有資料。
+   */
+  refreshSchedulePoll(pollId: string): void {
+    const seq = ++this.pollRefreshSeq;
+    const user = this.auth?.currentUser() ?? null;
+    const isStaff = user?.role === 'admin' || user?.role === 'teacher';
+    if (!this.api?.isAvailable || !pollId || !user || !isStaff) return;
+
+    this.api.getSchedulePollById(pollId).subscribe({
+      next: poll => {
+        if (seq !== this.pollRefreshSeq || this.auth?.currentUser()?.id !== user.id) return;
+        this.schedulePolls.update(list => (list.some(p => p.id === poll.id) ? this.upsertPoll(list, poll) : list));
+      },
+      error: err => console.warn('Refresh schedule poll failed', err)
+    });
+  }
+
+  /** 教務：載入調查之學員專屬連結與作答；失敗時清空並顯示錯誤，不以其他資料替代 */
+  loadPollStudentLinks(pollId: string): void {
+    const seq = ++this.pollLinksLoadSeq;
+    const user = this.auth?.currentUser() ?? null;
+    const isStaff = user?.role === 'admin' || user?.role === 'teacher';
+    if (!this.api?.isAvailable || !pollId || !user || !isStaff) {
+      this.pollStudentLinks.set(null);
+      this.pollStudentLinksError.set(null);
+      this.pollStudentLinksLoading.set(false);
+      return;
+    }
+
+    // 較舊請求或登入身分已變更時之回應一律丟棄
+    const isStale = (): boolean => seq !== this.pollLinksLoadSeq || this.auth?.currentUser()?.id !== user.id;
+    const settle = (): void => {
+      if (seq === this.pollLinksLoadSeq) this.pollStudentLinksLoading.set(false);
+    };
+
+    this.pollStudentLinksLoading.set(true);
+    this.pollStudentLinksError.set(null);
+    this.api.getSchedulePollLinks(pollId).subscribe({
+      next: links => {
+        settle();
+        if (isStale()) return;
+        this.pollStudentLinks.set(links);
+      },
+      error: err => {
+        settle();
+        if (isStale()) return;
+        this.pollStudentLinks.set(null);
+        this.pollStudentLinksError.set(this.pollLinksErrorMessage(err));
+      }
+    });
+  }
+
+  /**
+   * 將已結案調查之課堂草稿匯入所屬課程。
+   * 以伺服器回應為準（非樂觀寫入）：成功後更新調查並重新取得課堂清單，失敗時不更動任何狀態。
+   */
+  importPollSessions(pollId: string, sessions: PollImportSessionDraft[]): void {
+    if (this.importingPollId() !== null) return;
+    this.pollActionResult.set(null);
+    if (!this.api?.isAvailable) {
+      this.reportPollAction('import', 'error', SCHEDULE_POLL_OFFLINE_MESSAGE, pollId);
+      return;
+    }
+    const api = this.api;
+    this.importingPollId.set(pollId);
+    api.importPollSessions(pollId, { sessions }).subscribe({
+      next: res => {
+        this.importingPollId.set(null);
+        this.schedulePolls.update(list => this.upsertPoll(list, res.poll));
+        const created = res.createdSessions ?? [];
+        this.reportPollAction('import', 'success', `已將 ${created.length} 堂課加入課程`, pollId);
+        // 伺服器會重編該課程既有課堂之堂次與標題，故重新取得完整清單
+        api.getSessions().subscribe({
+          next: list => this.sessions.set(list),
+          error: () => {
+            const createdIds = new Set(created.map(s => s.id));
+            this.sessions.update(list => [...list.filter(s => !createdIds.has(s.id)), ...created]);
+          }
+        });
+      },
+      error: err => {
+        this.importingPollId.set(null);
+        this.reportPollAction('import', 'error', this.pollErrorMessage(err, '匯入課堂失敗，請稍後再試', 'import'), pollId);
+        if (err instanceof HttpErrorResponse && err.status === 409) {
+          // 已由他人匯入或時段重疊：重新取得該調查以同步 importedAt
+          this.refreshSchedulePoll(pollId);
+        }
+      }
+    });
+  }
+
+  private pollLinksErrorMessage(err: unknown): string {
+    if (err instanceof HttpErrorResponse) {
+      if ([0, 502, 503, 504].includes(err.status)) return SCHEDULE_POLL_OFFLINE_MESSAGE;
+      const detail = (err.error as { detail?: unknown } | null)?.detail;
+      if (typeof detail === 'string' && detail) return detail;
+    }
+    return '學員專屬連結載入失敗，請稍後再試';
   }
 
   /** 保留已選取（含 ?pollId=）且存在之調查，否則改選第一筆 */
@@ -2808,15 +2853,17 @@ export class BalletStateService {
   }
 
   /**
-   * 409：建立 / 結案時透傳後端 detail（時段衝突原因含課程與調查名稱），
-   * 其餘 409（如投票時調查已截止）統一顯示 SCHEDULE_POLL_CLOSED_MESSAGE。
+   * 409：建立 / 結案 / 匯入時透傳後端 detail（時段衝突原因、重疊筆數或已匯入），
+   * 其餘 409 統一顯示 SCHEDULE_POLL_CLOSED_MESSAGE。
    */
   private pollErrorMessage(err: unknown, fallback: string, action: SchedulePollAction): string {
     if (err instanceof HttpErrorResponse) {
       const detail = (err.error as { detail?: unknown } | null)?.detail;
       const detailText = typeof detail === 'string' && detail ? detail : null;
       if (err.status === 409) {
-        return detailText && (action === 'create' || action === 'close') ? detailText : SCHEDULE_POLL_CLOSED_MESSAGE;
+        return detailText && (action === 'create' || action === 'close' || action === 'import')
+          ? detailText
+          : SCHEDULE_POLL_CLOSED_MESSAGE;
       }
       if (detailText) return detailText;
     }

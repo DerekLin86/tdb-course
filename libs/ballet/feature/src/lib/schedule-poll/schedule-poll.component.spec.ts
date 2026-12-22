@@ -8,17 +8,17 @@ import {
   AuthService,
   BalletApiService,
   Course,
+  PollStudentLinksResponse,
   SchedulePoll,
-  StudentSchedulePoll,
   StudentWithActivePack,
   User
 } from '@libs/ballet/data-access';
 
 const TEACHER: User = { id: 'usr-teacher-1', displayName: '王美玲老師', role: 'teacher', isLinked: true };
+const ADMIN: User = { id: 'usr-admin-1', displayName: '管理員', role: 'admin', isLinked: true };
 const STUDENT: User = {
   id: 'usr-student-3', displayName: '林秋月', role: 'student', isLinked: true, studentId: 'stu-3', studentName: '林秋月'
 };
-const UNLINKED: User = { id: 'usr-line-pending', displayName: 'LINE User', role: 'student', isLinked: false };
 
 const COURSES: Course[] = [
   { id: 'course-1', title: '成人優雅芭蕾美姿體雕班', description: '', totalSessions: 8, defaultVenueCost: 2000,
@@ -60,38 +60,31 @@ function staffPolls(): SchedulePoll[] {
   ];
 }
 
-function toStudentPoll(poll: SchedulePoll, mySlotIds: string[]): StudentSchedulePoll {
-  return {
-    id: poll.id, courseId: poll.courseId, courseTitle: poll.courseTitle, title: poll.title,
-    description: poll.description, startDate: poll.startDate, endDate: poll.endDate,
-    minThreshold: poll.minThreshold, status: poll.status, selectedSlotIds: poll.selectedSlotIds,
-    selectedSlotId: poll.selectedSlotId,
-    totalVoters: poll.totalVoters, mySlotIds, hasResponded: mySlotIds.length > 0, myComment: '',
-    slots: poll.slots.map(s => ({
-      id: s.id, pollId: s.pollId, date: s.date, dayOfWeek: s.dayOfWeek, startTime: s.startTime,
-      endTime: s.endTime, venueName: s.venueName, voteCount: s.voteCount, meetsThreshold: s.meetsThreshold
-    }))
-  };
-}
-
-function studentPolls(): StudentSchedulePoll[] {
-  const [open, closed] = staffPolls();
-  return [toStudentPoll(open, ['slot-o2']), toStudentPoll(closed, ['slot-c1'])];
-}
-
 function createApiStub(): jasmine.SpyObj<BalletApiService> {
   const api = jasmine.createSpyObj<BalletApiService>('BalletApiService', [
     'getCourses', 'getStudents', 'getSessions', 'getSessionAttendance',
-    'getSchedulePolls', 'getStudentSchedulePolls', 'createSchedulePoll',
-    'submitPollVote', 'submitStudentPollVote', 'closeSchedulePoll', 'deleteSchedulePoll'
+    'getSchedulePolls', 'createSchedulePoll',
+    'closeSchedulePoll', 'deleteSchedulePoll', 'getSchedulePollLinks', 'importPollSessions',
+    'getSchedulePollById'
   ], { isAvailable: true, baseUrl: 'http://localhost:8010/api/v1' });
+  // 預設單筆調查與清單一致（取自當下之清單 stub）；不存在時回 404
+  api.getSchedulePollById.and.callFake(pollId => {
+    let found: SchedulePoll | undefined;
+    api.getSchedulePolls().subscribe(list => (found = list.find(p => p.id === pollId)));
+    return found
+      ? of(found)
+      : throwError(() => new HttpErrorResponse({ status: 404, statusText: 'Not Found', error: null }));
+  });
   api.deleteSchedulePoll.and.returnValue(of(undefined));
+  // 預設無學員連結：統計回退為全體學員名冊
+  api.getSchedulePollLinks.and.callFake(() =>
+    of({ pollId: 'poll-open', courseId: 'course-1', totalStudents: 0, respondedCount: 0, items: [] })
+  );
   api.getCourses.and.callFake(() => of(COURSES));
   api.getStudents.and.callFake(() => of(STUDENTS));
   api.getSessions.and.returnValue(of([]));
   api.getSessionAttendance.and.returnValue(of([]));
   api.getSchedulePolls.and.callFake(() => of(staffPolls()));
-  api.getStudentSchedulePolls.and.callFake(() => of(studentPolls()));
   return api;
 }
 
@@ -291,106 +284,29 @@ describe('SchedulePollComponent', () => {
     expect(el.querySelector('.poll-empty-card .create-poll-btn')).not.toBeNull();
   });
 
-  it('should lock student role to current user studentId, hide identity card and teacher decision tab', () => {
-    const el = loginAs(STUDENT);
+  it('教師與管理員進入即顯示決策彙總，頁面無檢視模式切換與學員填寫區塊', () => {
+    [ADMIN, TEACHER].forEach(user => {
+      const el = loginAs(user);
+      ['.teacher-flow-section', '.summary-overview-card', '.ranking-matrix-list'].forEach(selector =>
+        expect(el.querySelector(selector)).withContext(`${user.role} ${selector}`).not.toBeNull()
+      );
+      [
+        '[role="tablist"]', '.mode-tabs', '.student-flow-section', '.slot-selection-panel',
+        '.identity-card', '.submit-action-bar', '.line-binding-notice'
+      ].forEach(selector =>
+        expect(el.querySelector(selector)).withContext(`${user.role} ${selector}`).toBeNull()
+      );
+      expect(el.textContent).withContext(user.role).not.toContain('學員意願填寫');
+    });
 
-    expect(component.isStudentRole()).toBeTrue();
-    expect(component.isTeacherOrAdmin()).toBeFalse();
-    expect(component.viewMode()).toBe('student');
-    expect(component.selectedStudentId()).toBe('stu-3');
-    expect(component.activeStudentName()).toBe('林秋月');
-
-    component.onStudentChange('stu-1');
-    expect(component.selectedStudentId()).toBe('stu-3');
-
-    component.switchViewMode('teacher');
-    expect(component.viewMode()).toBe('student');
-
-    expect(el.querySelector('.mode-tab-btn[aria-selected="false"]')).toBeNull();
-    expect(el.querySelector('.identity-card')).toBeNull();
-    expect(el.textContent).not.toContain('選擇既有學員');
-  });
-
-  it('學員應讀取 studentPolls（非教務清單），開放中調查以 mySlotIds 預填', () => {
-    const el = loginAs(STUDENT);
-    expect(api.getStudentSchedulePolls).toHaveBeenCalled();
-    expect(component.schedulePolls()).toEqual([]);
-    expect(component.activePoll()?.id).toBe('poll-open');
-    expect(component.isSlotSelected('slot-o2')).toBeTrue();
-    expect(component.isSlotSelected('slot-o1')).toBeFalse();
-    expect(el.querySelector('.slot-selection-panel')).not.toBeNull();
-    expect(el.querySelector('.primary-submit-btn')).not.toBeNull();
-    expect(el.querySelector('.line-binding-notice')).toBeNull();
-  });
-
-  it('學員送出時段應呼叫學員投票 API 並以回應更新本人作答', () => {
-    api.submitStudentPollVote.and.callFake((_pollId, payload) =>
-      of({ ...studentPolls()[0], mySlotIds: payload.slotIds, hasResponded: true })
-    );
-    loginAs(STUDENT);
-
-    component.toggleSlotSelection('slot-o1');
-    component.submitVote();
-    fixture.detectChanges();
-
-    expect(api.submitStudentPollVote).toHaveBeenCalledWith(
-      'poll-open', jasmine.objectContaining({ studentId: 'stu-3', slotIds: ['slot-o2', 'slot-o1'] })
-    );
-    expect(api.submitPollVote).not.toHaveBeenCalled();
-    expect(component.actionFeedback()?.type).toBe('success');
-    expect(component.currentStudentPoll()?.mySlotIds).toEqual(['slot-o2', 'slot-o1']);
-  });
-
-  it('已截止調查於學員模式為唯讀：無送出按鈕、時段停用、顯示「已截止」與本人作答', () => {
-    const el = loginAs(STUDENT);
+    // 調查清單只隨身分變更重新載入，切換調查不重新載入
+    api.getSchedulePollById.and.callFake(pollId => of(staffPolls().find(p => p.id === pollId) as SchedulePoll));
+    const listLoads = api.getSchedulePolls.calls.count();
     component.onPollChange('poll-closed');
     fixture.detectChanges();
 
-    expect(component.activePoll()?.status).toBe('closed');
-    expect(el.querySelector('.primary-submit-btn')).toBeNull();
-    expect(el.querySelector('.closed-notice')?.textContent).toContain('已截止');
-
-    const cards = Array.from(el.querySelectorAll('.slot-card'));
-    expect(cards.length).toBe(2);
-    cards.forEach(card => {
-      expect(card.classList.contains('disabled')).toBeTrue();
-      expect(card.getAttribute('aria-disabled')).toBe('true');
-    });
-
-    expect(el.querySelector('.my-answer-box')?.textContent).toContain('2026-11-26');
-    expect(component.isSlotSelected('slot-c1')).toBeTrue();
-
-    component.toggleSlotSelection('slot-c2');
-    expect(component.isSlotSelected('slot-c2')).toBeFalse();
-    component.submitVote();
-    expect(api.submitStudentPollVote).not.toHaveBeenCalled();
-  });
-
-  it('後端回 409 時顯示「此調查已截止，無法再修改」並重新載入', () => {
-    api.submitStudentPollVote.and.returnValue(throwError(() => new HttpErrorResponse({
-      status: 409, statusText: 'Conflict', error: { detail: '此調查已截止，無法再進行投票' }
-    })));
-    const el = loginAs(STUDENT);
-
-    component.submitVote();
-    fixture.detectChanges();
-
-    expect(component.actionFeedback()).toEqual({ type: 'error', message: '此調查已截止，無法再修改' });
-    expect(el.querySelector('.feedback-banner')?.textContent).toContain('此調查已截止，無法再修改');
-    expect(api.getStudentSchedulePolls.calls.count()).toBeGreaterThan(1);
-  });
-
-  it('should default to teacher view for teacher/admin role, and prevent teacher from voting on behalf of students', () => {
-    loginAs(TEACHER);
-    expect(component.isTeacherOrAdmin()).toBeTrue();
-    expect(component.viewMode()).toBe('teacher');
-
-    component.submitVote();
-    fixture.detectChanges();
-
-    expect(component.actionFeedback()?.type).toBe('error');
-    expect(component.actionFeedback()?.message).toContain('不可代學員投票');
-    expect(api.submitPollVote).not.toHaveBeenCalled();
+    expect(component.selectedPollId()).toBe('poll-closed');
+    expect(api.getSchedulePolls.calls.count()).toBe(listLoads);
   });
 
   it('should accurately calculate response turnout rate, qualified slots count, and popular qualifying slot', () => {
@@ -405,18 +321,6 @@ describe('SchedulePollComponent', () => {
   it('should list unresponded students correctly', () => {
     loginAs(TEACHER);
     expect(component.unrespondedStudents().map(s => s.id)).toEqual(['stu-3']);
-  });
-
-  it('should retain student preview mode when teacher switches polls (untracked effect guard)', () => {
-    loginAs(TEACHER);
-    expect(component.viewMode()).toBe('teacher');
-
-    component.switchViewMode('student');
-    component.onPollChange('poll-closed');
-    fixture.detectChanges();
-
-    expect(component.viewMode()).toBe('student');
-    expect(component.selectedPollId()).toBe('poll-closed');
   });
 
   it('should only count enrolled students in respondedCount', () => {
@@ -437,38 +341,6 @@ describe('SchedulePollComponent', () => {
     component.submitCreatePoll();
     expect(api.closeSchedulePoll).not.toHaveBeenCalled();
     expect(api.createSchedulePoll).not.toHaveBeenCalled();
-  });
-
-  it('should hide slot panel and identity card for unlinked student, show LINE binding notice, and block voting', () => {
-    const el = loginAs(UNLINKED);
-
-    expect(el.querySelector('.slot-selection-panel')).toBeNull();
-    expect(el.querySelector('.identity-card')).toBeNull();
-    expect(el.querySelector('.poll-empty-card')).toBeNull();
-    const notice = el.querySelector('.line-binding-notice');
-    expect(notice).not.toBeNull();
-    expect(notice?.getAttribute('role')).toBe('note');
-    expect(notice?.textContent).toContain('尚未完成 LINE 帳號綁定');
-    expect(notice?.querySelector('a[href="/member"]')?.textContent).toContain('前往會員專區');
-
-    component.toggleSlotSelection('slot-o1');
-    component.submitVote();
-    fixture.detectChanges();
-
-    expect(api.submitStudentPollVote).not.toHaveBeenCalled();
-    expect(api.submitPollVote).not.toHaveBeenCalled();
-    expect(component.actionFeedback()?.type).not.toBe('success');
-  });
-
-  it('should keep identity picker and slot panel for teacher in student preview mode', () => {
-    const el = loginAs(TEACHER);
-    component.switchViewMode('student');
-    fixture.detectChanges();
-
-    expect(el.querySelector('.identity-card')).not.toBeNull();
-    expect(el.querySelector('.slot-selection-panel')).not.toBeNull();
-    expect(el.querySelector('.teacher-preview-notice')).not.toBeNull();
-    expect(el.querySelector('.line-binding-notice')).toBeNull();
   });
 
   describe('多確認時段結案與時段衝突預檢', () => {
@@ -695,49 +567,362 @@ describe('SchedulePollComponent', () => {
       expect(component.isCreateModalOpen()).toBeTrue();
       expect(el.querySelector('.modal-error-hint')?.textContent).toContain('其他調查');
     });
+  });
 
-    it('學員視角下已結案調查之多個確認時段皆標示「正式開課時段」', () => {
-      const [open, closed] = staffPolls();
-      api.getStudentSchedulePolls.and.returnValue(of([
-        toStudentPoll(open, []),
-        toStudentPoll({ ...closed, selectedSlotIds: ['slot-c1', 'slot-c2'], selectedSlotId: 'slot-c1' }, ['slot-c1'])
-      ]));
-      const el = loginAs(STUDENT);
-      component.onPollChange('poll-closed');
-      fixture.detectChanges();
+  describe('學員專屬連結與回覆明細', () => {
+    function linksFor(pollId: string): PollStudentLinksResponse {
+      return {
+        pollId, courseId: 'course-1', totalStudents: 2, respondedCount: 1,
+        items: [
+          { studentId: 'stu-1', studentName: '陳秀琴', phone: null, token: 'tok-stu-1', hasResponded: true,
+            selectedSlotIds: ['slot-o1', 'slot-o2'], comment: '週末皆可', votedAt: '2026-12-02T10:00:00' },
+          { studentId: 'stu-9', studentName: '新進學員', phone: '0911000999', token: 'tok-stu-9', hasResponded: false,
+            selectedSlotIds: [], comment: '', votedAt: null }
+        ]
+      };
+    }
 
-      expect(el.querySelectorAll('.slot-card.confirmed').length).toBe(2);
-      const tags = el.querySelectorAll('.official-slot-tag');
-      expect(tags.length).toBe(2);
-      expect(tags[0].textContent).toContain('正式開課時段');
+    it('教務載入當前調查之連結並傳入子元件，顯示每位學員之連結與回覆狀態', () => {
+      api.getSchedulePollLinks.and.callFake(pollId => of(linksFor(pollId)));
+      const el = loginAs(TEACHER);
+
+      expect(api.getSchedulePollLinks).toHaveBeenCalledWith('poll-open');
+      const card = el.querySelector('lib-poll-student-links-card');
+      expect(card).not.toBeNull();
+      const rows = card?.querySelectorAll('.student-link-row') ?? [];
+      expect(rows.length).toBe(2);
+      expect(rows[0].textContent).toContain('陳秀琴');
+      expect(rows[0].textContent).toContain('已回覆');
+      expect(rows[0].querySelector('.student-link-url')?.textContent).toContain('/poll/tok-stu-1');
+      expect(rows[0].querySelector('.student-response-detail')?.textContent).toContain('週末皆可');
+      expect(rows[1].textContent).toContain('未回覆');
+      expect(rows[1].querySelector('.student-response-detail')).toBeNull();
     });
 
-    it('學員視角下舊資料僅有 selectedSlotId 時仍標示該時段為正式開課時段', () => {
-      const el = loginAs(STUDENT);
+    it('有連結時回覆統計改以連結名冊計算，未回覆名單含不在學員快取中之學員', () => {
+      api.getSchedulePollLinks.and.callFake(pollId => of(linksFor(pollId)));
+      const el = loginAs(TEACHER);
+
+      expect(component.totalActiveStudentsCount()).toBe(2);
+      expect(component.respondedCount()).toBe(1);
+      expect(component.responseTurnoutRate()).toBe(50);
+      expect(component.unrespondedStudents()).toEqual([
+        { id: 'stu-9', name: '新進學員', phone: '0911000999', registeredAt: '' }
+      ]);
+      const tags = el.querySelectorAll('.unresponded-student-tag');
+      expect(tags.length).toBe(1);
+      expect(tags[0].textContent).toContain('新進學員');
+      expect(tags[0].textContent).toContain('0911000999');
+    });
+
+    it('無連結之調查回退為全體學員名冊計算，子元件顯示空狀態而非空清單', () => {
+      const el = loginAs(TEACHER);
+
+      expect(component.activePollLinks()).toBeNull();
+      expect(component.totalActiveStudentsCount()).toBe(3);
+      expect(component.respondedCount()).toBe(2);
+      expect(component.unrespondedStudents().map(s => s.id)).toEqual(['stu-3']);
+      expect(el.querySelector('lib-poll-student-links-card .student-links-list')).toBeNull();
+      expect(el.querySelector('lib-poll-student-links-card .links-empty-hint')).not.toBeNull();
+    });
+
+    it('已載入之連結屬於其他調查時不傳入子元件，統計回退為全體學員名冊', () => {
+      api.getSchedulePollLinks.and.callFake(() => of(linksFor('poll-other')));
+      const el = loginAs(TEACHER);
+
+      expect(stateService.pollStudentLinks()?.pollId).toBe('poll-other');
+      expect(component.currentPollLinks()).toBeNull();
+      expect(component.totalActiveStudentsCount()).toBe(3);
+      expect(el.querySelectorAll('lib-poll-student-links-card .student-link-row').length).toBe(0);
+    });
+
+    it('切換調查時重新載入該調查之連結；學員身分不載入連結', () => {
+      api.getSchedulePollLinks.and.callFake(pollId => of(linksFor(pollId)));
+      loginAs(TEACHER);
       component.onPollChange('poll-closed');
       fixture.detectChanges();
+      expect(api.getSchedulePollLinks.calls.mostRecent().args).toEqual(['poll-closed']);
+      expect(component.currentPollLinks()?.pollId).toBe('poll-closed');
 
-      const confirmed = el.querySelectorAll('.slot-card.confirmed');
-      expect(confirmed.length).toBe(1);
-      expect(confirmed[0].textContent).toContain('2026-11-26');
-      expect(el.querySelectorAll('.official-slot-tag').length).toBe(1);
+      api.getSchedulePollLinks.calls.reset();
+      loginAs(STUDENT);
+      expect(api.getSchedulePollLinks).not.toHaveBeenCalled();
+    });
+
+    describe('切換調查時同步重新取得調查與連結', () => {
+      /** poll-closed 於頁面開啟期間新增 stu-1 之回覆 */
+      function closedAfterNewVote(): SchedulePoll {
+        const closed = staffPolls()[1];
+        return {
+          ...closed, totalVoters: 2,
+          slots: closed.slots.map(s => s.id !== 'slot-c2' ? s : {
+            ...s, voteCount: 1, voterNames: ['陳秀琴'], voterStudentIds: ['stu-1']
+          })
+        };
+      }
+      function closedLinks(): PollStudentLinksResponse {
+        return {
+          pollId: 'poll-closed', courseId: 'course-2', totalStudents: 2, respondedCount: 2,
+          items: [
+            { studentId: 'stu-1', studentName: '陳秀琴', phone: null, token: 'tok-c-1', hasResponded: true,
+              selectedSlotIds: ['slot-c2'], comment: '', votedAt: '2026-11-10T10:00:00' },
+            { studentId: 'stu-3', studentName: '林秋月', phone: null, token: 'tok-c-3', hasResponded: true,
+              selectedSlotIds: ['slot-c1'], comment: '', votedAt: '2026-11-09T10:00:00' }
+          ]
+        };
+      }
+
+      it('切換後統計、未回覆名單、排序矩陣與連結卡片一致，且套用回應後不重複請求', () => {
+        const el = loginAs(TEACHER);
+        api.getSchedulePollById.calls.reset();
+        api.getSchedulePollLinks.calls.reset();
+        api.getSchedulePollById.and.callFake(() => of(closedAfterNewVote()));
+        api.getSchedulePollLinks.and.callFake(() => of(closedLinks()));
+
+        component.onPollChange('poll-closed');
+        fixture.detectChanges();
+        fixture.detectChanges();
+
+        expect(api.getSchedulePollById.calls.allArgs()).toEqual([['poll-closed']]);
+        expect(api.getSchedulePollLinks.calls.allArgs()).toEqual([['poll-closed']]);
+        expect(component.respondedCount()).toBe(2);
+        expect(component.totalActiveStudentsCount()).toBe(2);
+        expect(component.unrespondedStudents()).toEqual([]);
+        expect(el.querySelector('.all-responded-hint')).not.toBeNull();
+        expect(el.querySelectorAll('.unresponded-student-tag').length).toBe(0);
+        const responded = el.querySelectorAll('lib-poll-student-links-card .response-status-tag.responded');
+        expect(responded.length).toBe(2);
+        expect(el.querySelector('lib-poll-student-links-card .links-count-chip')?.textContent).toContain('已回覆 2 / 2 位');
+        expect(Array.from(el.querySelectorAll('.matrix-slot-card .voter-tag')).map(t => t.textContent)).toContain('陳秀琴');
+
+        // 調查物件被取代後再次變更偵測，不得再發出請求
+        fixture.detectChanges();
+        TestBed.flushEffects();
+        expect(api.getSchedulePollById).toHaveBeenCalledTimes(1);
+        expect(api.getSchedulePollLinks).toHaveBeenCalledTimes(1);
+      });
+
+      it('先前選取之調查其回應晚到時不覆寫目前調查', () => {
+        loginAs(TEACHER);
+        const pending: Record<string, Subject<SchedulePoll>> = {
+          'poll-closed': new Subject<SchedulePoll>(), 'poll-open': new Subject<SchedulePoll>()
+        };
+        api.getSchedulePollById.and.callFake(pollId => pending[pollId].asObservable());
+
+        component.onPollChange('poll-closed');
+        fixture.detectChanges();
+        component.onPollChange('poll-open');
+        fixture.detectChanges();
+
+        pending['poll-open'].next({ ...staffPolls()[0], totalVoters: 3 });
+        pending['poll-closed'].next({ ...closedAfterNewVote(), title: '過期回應' });
+        fixture.detectChanges();
+
+        expect(component.currentPoll()?.id).toBe('poll-open');
+        expect(component.currentPoll()?.totalVoters).toBe(3);
+        expect(component.schedulePolls().find(p => p.id === 'poll-closed')?.title).toBe('足尖班時段調查');
+        expect(component.schedulePolls().map(p => p.id)).toEqual(['poll-open', 'poll-closed']);
+      });
+
+      it('重新取得調查失敗時保留既有調查資料，頁面不變為空狀態', () => {
+        const el = loginAs(TEACHER);
+        api.getSchedulePollById.and.returnValue(throwError(() => new HttpErrorResponse({
+          status: 500, statusText: 'Internal Server Error', error: null
+        })));
+
+        component.onPollChange('poll-closed');
+        fixture.detectChanges();
+
+        expect(component.currentPoll()?.id).toBe('poll-closed');
+        expect(el.querySelector('.poll-meta-card')).not.toBeNull();
+        expect(el.querySelector('.poll-empty-card')).toBeNull();
+        expect(el.querySelector('.feedback-banner')).toBeNull();
+      });
+    });
+
+    it('登入身分不再是教務時清除已載入之學員連結', () => {
+      api.getSchedulePollLinks.and.callFake(pollId => of(linksFor(pollId)));
+      loginAs(TEACHER);
+      expect(stateService.pollStudentLinks()?.items[0].token).toBe('tok-stu-1');
+
+      loginAs(STUDENT);
+      expect(stateService.pollStudentLinks()).toBeNull();
+
+      loginAs(TEACHER);
+      expect(stateService.pollStudentLinks()?.pollId).toBe('poll-open');
+      authService.currentUser.set(null);
+      fixture.detectChanges();
+      expect(stateService.pollStudentLinks()).toBeNull();
+    });
+
+    it('連結載入失敗時於子元件以 role="alert" 顯示錯誤，統計回退為全體學員名冊', () => {
+      api.getSchedulePollLinks.and.returnValue(throwError(() => new HttpErrorResponse({
+        status: 500, statusText: 'Internal Server Error', error: null
+      })));
+      const el = loginAs(TEACHER);
+
+      expect(el.querySelector('lib-poll-student-links-card [role="alert"]')?.textContent)
+        .toContain('學員專屬連結載入失敗，請稍後再試');
+      expect(component.totalActiveStudentsCount()).toBe(3);
+    });
+  });
+
+  describe('匯入課堂至課程', () => {
+    const closedConfirmed = (patch: Partial<SchedulePoll> = {}): SchedulePoll[] => {
+      const [open, closed] = staffPolls();
+      return [open, { ...closed, selectedSlotIds: ['slot-c1', 'slot-c2'], selectedSlotId: 'slot-c1', ...patch }];
+    };
+
+    function openClosedPoll(): HTMLElement {
+      const el = loginAs(TEACHER);
+      component.onPollChange('poll-closed');
+      fixture.detectChanges();
+      return el;
+    }
+
+    it('已結案且有確認時段之調查顯示「加入課程」', () => {
+      api.getSchedulePolls.and.callFake(() => of(closedConfirmed()));
+      const el = openClosedPoll();
+
+      expect(el.querySelector('.poll-headline .import-sessions-btn')?.textContent).toContain('加入課程');
+      expect(el.querySelector('.imported-poll-badge')).toBeNull();
+    });
+
+    it('未結案之調查不顯示「加入課程」與已匯入標記', () => {
+      api.getSchedulePolls.and.callFake(() => of(closedConfirmed()));
+      const el = loginAs(TEACHER);
+
+      expect(component.currentPoll()?.status).toBe('open');
+      expect(el.querySelector('.import-sessions-btn')).toBeNull();
+      expect(el.querySelector('.imported-poll-badge')).toBeNull();
+    });
+
+    it('已結案但無確認時段之調查不顯示「加入課程」', () => {
+      api.getSchedulePolls.and.callFake(() => of(closedConfirmed({ selectedSlotIds: [], selectedSlotId: null })));
+      const el = openClosedPoll();
+
+      expect(component.confirmedSlotsOfCurrentPoll()).toEqual([]);
+      expect(el.querySelector('.import-sessions-btn')).toBeNull();
+      expect(el.querySelector('.imported-poll-badge')).toBeNull();
+      component.openImportModal();
+      expect(component.isImportModalOpen()).toBeFalse();
+    });
+
+    it('未綁定課程之已結案調查不顯示「加入課程」，且不可開啟匯入', () => {
+      api.getSchedulePolls.and.callFake(() => of(closedConfirmed({ courseId: null, courseTitle: null })));
+      const el = openClosedPoll();
+
+      expect(component.confirmedSlotsOfCurrentPoll().length).toBe(2);
+      expect(el.querySelector('.import-sessions-btn')).toBeNull();
+      expect(el.querySelector('.imported-poll-badge')).toBeNull();
+      expect(el.querySelector('.poll-headline .delete-poll-btn')).not.toBeNull();
+      component.openImportModal();
+      expect(component.isImportModalOpen()).toBeFalse();
+    });
+
+    it('已匯入之調查顯示「已匯入課程」且不可再次開啟匯入', () => {
+      api.getSchedulePolls.and.callFake(() => of(closedConfirmed({ importedAt: '2026-12-22T09:00:00' })));
+      const el = openClosedPoll();
+
+      expect(el.querySelector('.imported-poll-badge')?.textContent).toContain('已匯入課程');
+      expect(el.querySelector('.import-sessions-btn')).toBeNull();
+      component.openImportModal();
+      expect(component.isImportModalOpen()).toBeFalse();
+    });
+
+    it('點擊「加入課程」開啟匯入彈窗，送出之草稿轉呼叫匯入 API，成功後關閉彈窗並顯示已匯入', () => {
+      api.getSchedulePolls.and.callFake(() => of(closedConfirmed()));
+      api.importPollSessions.and.callFake(pollId => of({
+        poll: { ...closedConfirmed()[1], id: pollId, importedAt: '2026-12-22T09:00:00' }, createdSessions: []
+      }));
+      const el = openClosedPoll();
+
+      (el.querySelector('.import-sessions-btn') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      const dialog = el.querySelector('lib-import-sessions-dialog');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.querySelectorAll('.import-draft-row').length).toBe(2);
+      expect(dialog?.textContent).toContain('成人芭蕾足尖技巧進階班');
+
+      const venue = dialog?.querySelector<HTMLInputElement>('#importVenue_slot-c2') as HTMLInputElement;
+      venue.value = 'C 廳';
+      venue.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      (dialog?.querySelector('.import-confirm-btn') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      expect(api.importPollSessions).toHaveBeenCalledWith('poll-closed', {
+        sessions: [
+          { sourceSlotId: 'slot-c1', date: '2026-11-26', startTime: '19:30', endTime: '21:00', venueName: 'B 廳' },
+          { sourceSlotId: 'slot-c2', date: '2026-11-27', startTime: '19:30', endTime: '21:00', venueName: 'C 廳' }
+        ]
+      });
+      expect(el.querySelector('lib-import-sessions-dialog')).toBeNull();
+      expect(el.querySelector('.imported-poll-badge')).not.toBeNull();
+      expect(el.querySelector('.import-sessions-btn')).toBeNull();
+      expect(el.querySelector('.feedback-banner')?.textContent).toContain('加入課程');
+    });
+
+    it('匯入失敗時於彈窗內以 role="alert" 顯示後端訊息，不顯示頁面橫幅且保留彈窗', () => {
+      const detail = '有 1 筆課堂草稿與該課程既有課堂時間重疊，已取消本次匯入';
+      api.getSchedulePolls.and.callFake(() => of(closedConfirmed()));
+      api.importPollSessions.and.returnValue(throwError(() => new HttpErrorResponse({
+        status: 409, statusText: 'Conflict', error: { detail }
+      })));
+      const el = openClosedPoll();
+      component.openImportModal();
+      fixture.detectChanges();
+
+      (el.querySelector('lib-import-sessions-dialog .import-confirm-btn') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      expect(el.querySelector('lib-import-sessions-dialog [role="alert"]')?.textContent).toContain(detail);
+      expect(el.querySelector('.feedback-banner')).toBeNull();
+      expect(component.isImportModalOpen()).toBeTrue();
+      expect(component.currentPoll()?.importedAt).toBeUndefined();
+    });
+
+    it('匯入請求進行中停用「加入課程」與彈窗確認按鈕', () => {
+      const pending = new Subject<never>();
+      api.getSchedulePolls.and.callFake(() => of(closedConfirmed()));
+      api.importPollSessions.and.returnValue(pending.asObservable());
+      const el = openClosedPoll();
+      component.openImportModal();
+      fixture.detectChanges();
+
+      (el.querySelector('lib-import-sessions-dialog .import-confirm-btn') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      expect((el.querySelector('.import-sessions-btn') as HTMLButtonElement).disabled).toBeTrue();
+      expect((el.querySelector('lib-import-sessions-dialog .import-confirm-btn') as HTMLButtonElement).disabled).toBeTrue();
+      pending.complete();
+    });
+
+    it('非教務呼叫 onImportSessionsSubmitted 不發出匯入請求', () => {
+      loginAs(STUDENT);
+      component.onImportSessionsSubmitted([
+        { sourceSlotId: 'slot-c1', date: '2026-11-26', startTime: '19:30', endTime: '21:00', venueName: 'B 廳' }
+      ]);
+      expect(api.importPollSessions).not.toHaveBeenCalled();
     });
   });
 
   describe('刪除調查', () => {
-    it('教務於決策彙總視角顯示「刪除調查」按鈕，切換至學員預覽時不顯示', () => {
+    it('教務顯示「刪除調查」按鈕', () => {
       const el = loginAs(TEACHER);
       expect(el.querySelector('.poll-headline .delete-poll-btn')?.textContent).toContain('刪除調查');
-
-      component.switchViewMode('student');
-      fixture.detectChanges();
-      expect(el.querySelector('.delete-poll-btn')).toBeNull();
     });
 
-    it('學員不顯示「刪除調查」按鈕', () => {
+    it('非教務身分不載入調查：僅顯示空狀態標題，無調查卡片與任何教務操作', () => {
       const el = loginAs(STUDENT);
-      expect(el.querySelector('.poll-meta-card')).not.toBeNull();
-      expect(el.querySelector('.delete-poll-btn')).toBeNull();
+
+      expect(api.getSchedulePolls).not.toHaveBeenCalled();
+      ['.poll-meta-card', '.teacher-flow-section', '.delete-poll-btn', '.create-poll-btn', '.poll-empty-text'].forEach(selector =>
+        expect(el.querySelector(selector)).withContext(selector).toBeNull()
+      );
+      expect(el.querySelector('.poll-empty-card .poll-empty-title')).not.toBeNull();
+      expect(el.querySelector('.poll-container')?.hasAttribute('data-action-bar')).toBeFalse();
     });
 
     it('開啟彈窗後焦點移至「取消」，按 Escape 關閉彈窗且不刪除', async () => {
@@ -817,6 +1002,155 @@ describe('SchedulePollComponent', () => {
       expect(el.querySelector('.feedback-banner')).toBeNull();
       expect(component.schedulePolls().some(p => p.id === 'poll-open')).toBeTrue();
       expect(stateService.deletingPollId()).toBeNull();
+    });
+  });
+
+  describe('窄版面收合區塊與底部固定操作列', () => {
+    function actionBarMode(el: HTMLElement): string | null {
+      return el.querySelector('.poll-container')?.getAttribute('data-action-bar') ?? null;
+    }
+
+    function expectCloseBar(el: HTMLElement, expected: boolean): void {
+      expect(el.querySelector('.matrix-close-action-bar') !== null).withContext('.matrix-close-action-bar').toBe(expected);
+    }
+
+    /** 使 poll-open 之兩個候選時段於同日時間重疊 */
+    function makeOpenSlotsOverlap(): void {
+      stateService.schedulePolls.update(list => list.map(p => p.id !== 'poll-open' ? p : {
+        ...p,
+        slots: p.slots.map(s => s.id === 'slot-o2' ? { ...s, date: '2026-12-05', startTime: '15:00', endTime: '16:00' } : s)
+      }));
+    }
+
+    it('未填寫名單預設收合，切換鈕以 aria-expanded 與 aria-controls 對應名單，展開後名單仍在 DOM', () => {
+      const el = loginAs(TEACHER);
+      const toggle = el.querySelector<HTMLButtonElement>('.unresponded-roster-box .roster-header .collapse-toggle')!;
+      const body = el.querySelector<HTMLElement>('.unresponded-roster-box .unresponded-tags')!;
+
+      expect(toggle.type).toBe('button');
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(body.id).toBe('unrespondedRoster');
+      expect(toggle.getAttribute('aria-controls')).toBe(body.id);
+      expect(body.classList.contains('is-collapsed')).toBeTrue();
+      expect(body.querySelectorAll('.unresponded-student-tag').length).toBe(1);
+
+      toggle.click();
+      fixture.detectChanges();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(body.classList.contains('is-collapsed')).toBeFalse();
+      expect(body.querySelectorAll('.unresponded-student-tag').length).toBe(1);
+
+      toggle.click();
+      fixture.detectChanges();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(body.classList.contains('is-collapsed')).toBeTrue();
+    });
+
+    it('全體學員皆已回覆時不渲染名單切換鈕與空名單容器，改顯示完成提示', () => {
+      const el = loginAs(TEACHER);
+      stateService.schedulePolls.update(list => list.map(p => p.id !== 'poll-open' ? p : {
+        ...p,
+        slots: p.slots.map(s => s.id === 'slot-o2'
+          ? { ...s, voterNames: [...s.voterNames, '林秋月'], voterStudentIds: [...s.voterStudentIds, 'stu-3'] }
+          : s)
+      }));
+      fixture.detectChanges();
+
+      expect(component.unrespondedStudents()).toEqual([]);
+      expect(el.querySelector('.unresponded-roster-box .collapse-toggle')).toBeNull();
+      expect(el.querySelector('.unresponded-tags')).toBeNull();
+      expect(el.querySelector('#unrespondedRoster')).toBeNull();
+      expect(el.querySelector('.unresponded-roster-box .all-responded-hint')).not.toBeNull();
+    });
+
+    it('各時段登記名冊預設收合，切換鈕標示人數且各時段獨立展開', () => {
+      const el = loginAs(TEACHER);
+      const toggles = Array.from(el.querySelectorAll<HTMLButtonElement>('.matrix-slot-card .voters-roster .collapse-toggle'));
+      expect(toggles.length).toBe(2);
+      expect(toggles[0].type).toBe('button');
+      expect(toggles[0].textContent).toContain('登記名冊（2 人）');
+      expect(toggles[1].textContent).toContain('登記名冊（1 人）');
+      expect(toggles.map(t => t.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
+      expect(toggles.map(t => t.getAttribute('aria-controls'))).toEqual(['voterRoster_slot-o1', 'voterRoster_slot-o2']);
+
+      const bodies = toggles.map(t => el.querySelector<HTMLElement>('#' + t.getAttribute('aria-controls'))!);
+      bodies.forEach(body => {
+        expect(body.classList.contains('voter-tags')).toBeTrue();
+        expect(body.classList.contains('is-collapsed')).toBeTrue();
+      });
+      expect(bodies[0].querySelectorAll('.voter-tag').length).toBe(2);
+      expect(el.querySelectorAll('.voters-roster.has-toggle').length).toBe(2);
+
+      toggles[0].click();
+      fixture.detectChanges();
+      expect(toggles[0].getAttribute('aria-expanded')).toBe('true');
+      expect(bodies[0].classList.contains('is-collapsed')).toBeFalse();
+      expect(bodies[0].querySelectorAll('.voter-tag').length).toBe(2);
+      expect(toggles[1].getAttribute('aria-expanded')).toBe('false');
+      expect(bodies[1].classList.contains('is-collapsed')).toBeTrue();
+    });
+
+    it('無人登記之時段不渲染名冊切換鈕與空名冊容器，保留標籤與提示文字', () => {
+      const el = loginAs(TEACHER);
+      component.onPollChange('poll-closed');
+      fixture.detectChanges();
+
+      const rosters = el.querySelectorAll('.matrix-slot-card .voters-roster');
+      expect(rosters.length).toBe(2);
+      expect(rosters[0].querySelector('.collapse-toggle')).not.toBeNull();
+
+      const empty = rosters[1];
+      expect(empty.classList.contains('has-toggle')).toBeFalse();
+      expect(empty.querySelector('.collapse-toggle')).toBeNull();
+      expect(empty.querySelector('.voter-tags')).toBeNull();
+      expect(el.querySelector('#voterRoster_slot-c2')).toBeNull();
+      expect(empty.querySelector('.roster-label')).not.toBeNull();
+      expect(empty.querySelector('.empty-voter-hint')?.textContent).toContain('尚無學員登記本時段');
+    });
+
+    it('教師於開放中調查標示 teacher 操作列，勾選重疊時段後改為 teacher-alert', () => {
+      const el = loginAs(TEACHER);
+      expect(actionBarMode(el)).toBe('teacher');
+      expectCloseBar(el, true);
+
+      makeOpenSlotsOverlap();
+      component.toggleConfirmSlot('slot-o1');
+      component.toggleConfirmSlot('slot-o2');
+      fixture.detectChanges();
+      expect(actionBarMode(el)).toBe('teacher-alert');
+      expectCloseBar(el, true);
+
+      component.toggleConfirmSlot('slot-o2');
+      fixture.detectChanges();
+      expect(actionBarMode(el)).toBe('teacher');
+      expectCloseBar(el, true);
+    });
+
+    it('教師檢視已結案調查或無任何調查時不標示操作列', () => {
+      const el = loginAs(TEACHER);
+
+      component.onPollChange('poll-closed');
+      fixture.detectChanges();
+      expect(actionBarMode(el)).toBeNull();
+      expectCloseBar(el, false);
+
+      stateService.schedulePolls.set([]);
+      fixture.detectChanges();
+      expect(el.querySelector('.poll-empty-card')).not.toBeNull();
+      expect(actionBarMode(el)).toBeNull();
+    });
+
+    it('衝突警告以 role="alert" 呈現於結案操作列內，且結案按鈕停用', () => {
+      const el = loginAs(TEACHER);
+      makeOpenSlotsOverlap();
+      component.toggleConfirmSlot('slot-o1');
+      component.toggleConfirmSlot('slot-o2');
+      fixture.detectChanges();
+
+      const bar = el.querySelector('.matrix-close-action-bar');
+      expect(bar?.querySelector('.slot-conflict-warning[role="alert"]')?.textContent).toContain('時段衝突');
+      expect(bar?.querySelector('.close-bar-title')?.textContent).toContain('2 組');
+      expect(bar?.querySelector<HTMLButtonElement>('.close-poll-btn')?.disabled).toBeTrue();
     });
   });
 });

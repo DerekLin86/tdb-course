@@ -1,16 +1,12 @@
 """apps/api/routers/sessions.py
 REST router for class sessions, break-even financials, and emergency cancellation.
 """
-from datetime import datetime
-import re
 from typing import List, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from database import Session, get_db, desc, asc
 from models.session import ClassSession
-from models.student import Student
 from models.attendance import AttendanceRecord
-from models.course_enrollment import CourseEnrollment
 from schemas.session import (
     ClassSessionCreate,
     ClassSessionBatchCreate,
@@ -22,6 +18,7 @@ from schemas.session import (
 )
 from services.financial_service import FinancialService
 from services.attendance_service import AttendanceService
+from services import session_service
 
 router = APIRouter(prefix="/sessions", tags=["Class Sessions & Financials"])
 
@@ -55,41 +52,8 @@ def _generate_session_id(
 
 
 def _populate_session_roster(db: Session, session: ClassSession) -> None:
-    """Automatically populates attendance records (status='registered', deducted_count=0,
-    remark='期班建立課堂自動帶入名冊') for all active enrolled students in the course.
-    """
-    if not session.course_id:
-        return
-
-    enrollments = db.query(CourseEnrollment).filter(
-        CourseEnrollment.course_id == session.course_id,
-        CourseEnrollment.status == "active"
-    ).all()
-
-    now_iso = datetime.now().isoformat()
-    for enr in enrollments:
-        student = db.get(Student, enr.student_id)
-        if not student:
-            continue
-
-        existing_att = db.query(AttendanceRecord).filter(
-            AttendanceRecord.session_id == session.id,
-            AttendanceRecord.student_id == student.id
-        ).first()
-
-        if not existing_att:
-            new_att = AttendanceRecord(
-                id=f"att-{session.id}-{student.id}",
-                session_id=session.id,
-                student_id=student.id,
-                student_name=student.name,
-                status="registered",
-                deducted_count=0,
-                remark="期班建立課堂自動帶入名冊",
-                created_at=now_iso,
-                updated_at=now_iso,
-            )
-            db.add(new_att)
+    """Delegates to session_service.populate_session_roster."""
+    session_service.populate_session_roster(db, session)
 
 
 def _reindex_course_sessions(
@@ -97,31 +61,8 @@ def _reindex_course_sessions(
     course_id: str,
     pending_sessions: Optional[List[ClassSession]] = None
 ) -> None:
-    """Re-indexes session_index chronologically (1, 2, 3...) for all sessions belonging to the course
-    based on asc(date), asc(start_time), and updates auto-generated titles if appropriate.
-    """
-    existing_sessions = db.query(ClassSession).filter(
-        ClassSession.course_id == course_id
-    ).all()
-
-    sessions_map = {s.id: s for s in existing_sessions}
-    if pending_sessions:
-        for s in pending_sessions:
-            if s.course_id == course_id:
-                sessions_map[s.id] = s
-
-    # Filter out any sessions marked for deletion in the current DB transaction
-    deleted_ids = {getattr(d, 'id', None) for d in getattr(db, '_deleted', [])}
-    for d_id in deleted_ids:
-        sessions_map.pop(d_id, None)
-
-    all_sessions = list(sessions_map.values())
-    all_sessions.sort(key=lambda s: (s.date, s.start_time))
-
-    for idx, s in enumerate(all_sessions, start=1):
-        s.session_index = idx
-        if s.title and re.search(r'第\s*\d+\s*堂', s.title):
-            s.title = re.sub(r'第\s*\d+\s*堂', f'第 {idx} 堂', s.title)
+    """Delegates to session_service.reindex_course_sessions."""
+    session_service.reindex_course_sessions(db, course_id, pending_sessions)
 
 
 @router.get("", response_model=List[ClassSessionResponse])

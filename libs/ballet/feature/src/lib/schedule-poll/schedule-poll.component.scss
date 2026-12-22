@@ -3,6 +3,8 @@
 // Adhering strictly to TDB Quiet Luxury Design Tokens
 // =============================================================================
 
+@use 'responsive' as *;
+
 .poll-container {
   max-width: var(--container-max-width, 1120px);
   margin: 0 auto;
@@ -52,46 +54,6 @@
     color: var(--text-muted, #64748b);
     line-height: 1.5;
     margin: 0;
-  }
-}
-
-.mode-tabs {
-  display: inline-flex;
-  background: rgba(240, 244, 249, 0.8);
-  padding: 0.25rem;
-  border-radius: var(--radius-md, 12px);
-  border: 1px solid var(--border-subtle, #e5ecf3);
-  gap: 0.25rem;
-
-  .mode-tab-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.5rem 1rem;
-    border: none;
-    background: transparent;
-    border-radius: var(--radius-sm, 8px);
-    font-size: 0.85rem;
-    font-weight: 500;
-    color: var(--text-muted, #64748b);
-    cursor: pointer;
-    transition: all 0.2s ease;
-
-    .tab-icon {
-      width: 1rem;
-      height: 1rem;
-    }
-
-    &:hover {
-      color: var(--text-title, #263342);
-    }
-
-    &.active {
-      background: var(--card-bg, #ffffff);
-      color: var(--primary, #8e5b69);
-      font-weight: 600;
-      box-shadow: 0 2px 8px rgba(38, 51, 66, 0.06);
-    }
   }
 }
 
@@ -249,284 +211,12 @@ textarea.form-control {
   resize: vertical;
 }
 
-.student-flow-section,
 .teacher-flow-section {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
 }
 
-.identity-card {
-  background: var(--card-bg, #ffffff);
-  border: 1px solid var(--border-subtle, #e5ecf3);
-  border-radius: var(--radius-lg, 16px);
-  padding: 1.25rem 1.5rem;
-  box-shadow: 0 4px 16px -2px rgba(38, 51, 66, 0.03);
-
-  .identity-header {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 1rem;
-
-    .identity-icon {
-      width: 1.25rem;
-      height: 1.25rem;
-      color: var(--primary, #8e5b69);
-      flex-shrink: 0;
-    }
-
-    .identity-title {
-      margin: 0;
-      font-size: 0.95rem;
-      font-weight: 600;
-      color: var(--text-title, #263342);
-    }
-
-    .identity-hint {
-      margin: 0.15rem 0 0;
-      font-size: 0.8rem;
-      color: var(--text-muted, #64748b);
-    }
-  }
-
-  .identity-form-row {
-    display: flex;
-    gap: 1.25rem;
-    flex-wrap: wrap;
-
-    .form-group {
-      flex: 1;
-      min-width: 240px;
-      display: flex;
-      flex-direction: column;
-      gap: 0.4rem;
-
-      .form-label {
-        font-size: 0.8rem;
-        font-weight: 600;
-        color: var(--text-body, #475569);
-      }
-    }
-  }
-}
-
-.slot-selection-panel {
-  background: var(--card-bg, #ffffff);
-  border: 1px solid var(--border-subtle, #e5ecf3);
-  border-radius: var(--radius-lg, 16px);
-  padding: 1.35rem 1.5rem;
-  box-shadow: 0 4px 16px -2px rgba(38, 51, 66, 0.03);
-
-  .panel-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 1.25rem;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-
-    .panel-title {
-      margin: 0;
-      font-size: 0.95rem;
-      font-weight: 600;
-      color: var(--text-title, #263342);
-    }
-
-    .selection-count {
-      font-size: 0.8rem;
-      font-weight: 600;
-      color: var(--primary, #8e5b69);
-      background: var(--primary-light, #f7eef1);
-      padding: 0.2rem 0.65rem;
-      border-radius: var(--radius-pill, 9999px);
-    }
-  }
-
-  .closed-notice {
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-    padding: 0.75rem 1rem;
-    background: #f8fafc;
-    border: 1px solid var(--border-subtle, #e5ecf3);
-    border-radius: var(--radius-sm, 8px);
-    font-size: 0.85rem;
-    color: var(--text-muted, #64748b);
-    margin-bottom: 1.25rem;
-
-    .closed-icon {
-      width: 1.1rem;
-      height: 1.1rem;
-      flex-shrink: 0;
-      color: var(--text-muted, #64748b);
-    }
-  }
-}
-
-.slot-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 1rem;
-  margin-bottom: 1.5rem;
-
-  .slot-card {
-    position: relative;
-    border: 1px solid var(--border-subtle, #e5ecf3);
-    border-radius: var(--radius-lg, 16px);
-    background: var(--card-bg, #ffffff);
-    padding: 1.15rem;
-    cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-    user-select: none;
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-
-    &:hover:not(.disabled) {
-      transform: translateY(-2px);
-      box-shadow: 0 6px 18px rgba(38, 51, 66, 0.06);
-      border-color: var(--primary-border, #d4b8c0);
-    }
-
-    &.selected {
-      border-color: var(--primary, #8e5b69);
-      background: var(--primary-light, #f7eef1);
-      box-shadow: 0 4px 14px rgba(142, 91, 105, 0.12);
-    }
-
-    &.confirmed {
-      border-color: #3d7554;
-      background: rgba(61, 117, 84, 0.04);
-    }
-
-    &.disabled {
-      cursor: not-allowed;
-      opacity: 0.85;
-    }
-
-    &:focus-visible {
-      outline: none;
-      box-shadow: 0 0 0 3px rgba(142, 91, 105, 0.2);
-    }
-
-    .slot-card-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-
-      .date-chip {
-        display: inline-flex;
-        align-items: baseline;
-        gap: 0.4rem;
-
-        .chip-date {
-          font-size: 0.95rem;
-          font-weight: 700;
-          color: var(--text-title, #263342);
-        }
-
-        .chip-day {
-          font-size: 0.75rem;
-          font-weight: 600;
-          color: var(--text-muted, #64748b);
-        }
-      }
-    }
-
-    .custom-checkbox {
-      width: 20px;
-      height: 20px;
-      border: 1.5px solid var(--border-subtle, #cbd5e1);
-      border-radius: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: all 0.2s ease;
-      background: #ffffff;
-
-      .check-svg {
-        width: 14px;
-        height: 14px;
-        stroke: #ffffff;
-      }
-
-      &.checked {
-        background: var(--primary, #8e5b69);
-        border-color: var(--primary, #8e5b69);
-        color: #ffffff;
-      }
-    }
-
-    .slot-card-body {
-      display: flex;
-      flex-direction: column;
-      gap: 0.4rem;
-
-      .time-row,
-      .venue-row {
-        display: flex;
-        align-items: center;
-        gap: 0.45rem;
-        font-size: 0.825rem;
-        color: var(--text-body, #475569);
-
-        .slot-icon {
-          width: 0.95rem;
-          height: 0.95rem;
-          color: var(--text-muted, #64748b);
-          flex-shrink: 0;
-        }
-      }
-
-      .time-range {
-        font-weight: 600;
-        color: var(--text-title, #263342);
-      }
-
-      .venue-text {
-        color: var(--text-muted, #64748b);
-      }
-    }
-
-    .slot-card-footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding-top: 0.65rem;
-      border-top: 1px dashed var(--border-subtle, #e5ecf3);
-      gap: 0.5rem;
-      flex-wrap: wrap;
-
-      .vote-count-chip {
-        font-size: 0.75rem;
-        font-weight: 600;
-        color: var(--text-muted, #64748b);
-
-        &.threshold-met {
-          color: #3d7554;
-          font-weight: 700;
-        }
-      }
-
-      .official-slot-tag {
-        font-size: 0.7rem;
-        font-weight: 700;
-        color: #ffffff;
-        background: #3d7554;
-        padding: 0.15rem 0.5rem;
-        border-radius: var(--radius-pill, 9999px);
-      }
-    }
-  }
-}
-
-.submit-action-bar {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.primary-submit-btn,
 .create-poll-btn,
 .confirm-slot-btn,
 .confirm-modal-btn {
@@ -877,13 +567,6 @@ textarea.form-control {
   .slot-conflict-warning {
     flex-basis: 100%;
   }
-
-  @media (max-width: 640px) {
-    .close-poll-btn {
-      width: 100%;
-      min-height: 48px;
-    }
-  }
 }
 
 // Slot conflict hints (quiet dusty-mauve tone, no high-saturation warning colours)
@@ -897,97 +580,6 @@ textarea.form-control {
   border: 1px solid rgba(142, 91, 105, 0.25);
   font-size: 0.8rem;
   line-height: 1.45;
-}
-
-// LINE binding gate notice for unlinked students
-.line-binding-notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 0.85rem;
-  padding: 1.25rem 1.5rem;
-  background: rgba(240, 244, 249, 0.85);
-  border: 1px solid var(--border-subtle, #e5ecf3);
-  border-radius: var(--radius-lg, 16px);
-  color: var(--text-muted, #64748b);
-
-  .notice-icon {
-    width: 1.25rem;
-    height: 1.25rem;
-    margin-top: 0.15rem;
-    color: var(--primary, #8e5b69);
-    flex-shrink: 0;
-  }
-
-  .notice-body {
-    display: flex;
-    flex: 1 1 14rem;
-    flex-direction: column;
-    gap: 0.3rem;
-    min-width: 0;
-  }
-
-  .notice-title {
-    margin: 0;
-    font-size: 0.95rem;
-    font-weight: 700;
-    color: var(--text-title, #263342);
-  }
-
-  .notice-text {
-    margin: 0;
-    font-size: 0.825rem;
-    line-height: 1.6;
-    color: var(--text-body, #475569);
-  }
-
-  .notice-action-btn {
-    align-self: center;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: var(--input-height-base, 44px);
-    padding: 0.55rem 1.1rem;
-    background: var(--primary, #8e5b69);
-    color: #ffffff;
-    border-radius: var(--btn-radius, 8px);
-    font-size: 0.85rem;
-    font-weight: 600;
-    text-decoration: none;
-    white-space: nowrap;
-    touch-action: manipulation;
-    transition: background-color 0.2s ease;
-
-    &:hover {
-      background: var(--primary-hover, #784855);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--primary, #8e5b69);
-      outline-offset: 2px;
-    }
-  }
-}
-
-// Teacher preview notice in student flow
-.teacher-preview-notice {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.65rem 1rem;
-  background: rgba(240, 244, 249, 0.85);
-  border: 1px solid var(--border-subtle, #cbd5e1);
-  border-radius: var(--radius-sm, 8px);
-  color: var(--text-muted, #64748b);
-  font-size: 0.825rem;
-  margin-bottom: 1.25rem;
-
-  .notice-icon {
-    width: 1rem;
-    height: 1rem;
-    color: var(--primary, #8e5b69);
-    flex-shrink: 0;
-  }
 }
 
 // Teacher summary overview card
@@ -2064,61 +1656,8 @@ textarea.form-control {
 
 // iOS UX Guard: Prevent iOS Safari Auto-Zoom on form input focus
 // -----------------------------------------------------------------------------
-// Closed-state own answer, empty state, modal inline error
+// Empty state, modal inline error
 // -----------------------------------------------------------------------------
-.poll-container > .line-binding-notice {
-  margin-bottom: 1.5rem;
-}
-
-.closed-state-label {
-  display: inline-block;
-  margin-right: 0.5rem;
-  padding: 0.1rem 0.55rem;
-  border-radius: var(--radius-pill, 9999px);
-  background: var(--primary-light, #f7eef1);
-  color: var(--primary, #8e5b69);
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-
-.my-answer-box {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  padding: 0.75rem 1rem;
-  margin-bottom: 1.25rem;
-  background: var(--card-bg, #ffffff);
-  border: 1px solid var(--primary-border, #d4b8c0);
-  border-radius: var(--radius-md, 12px);
-
-  .my-answer-label {
-    font-size: 0.85rem;
-    font-weight: 700;
-    color: var(--text-title, #263342);
-  }
-
-  .my-answer-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-
-  .my-answer-chip {
-    padding: 0.25rem 0.75rem;
-    border-radius: var(--radius-pill, 9999px);
-    background: var(--primary-light, #f7eef1);
-    color: var(--primary, #8e5b69);
-    font-size: 0.85rem;
-    font-weight: 600;
-  }
-
-  .my-answer-empty {
-    font-size: 0.85rem;
-    color: var(--text-muted, #64748b);
-  }
-}
-
 .poll-empty-card {
   display: flex;
   flex-direction: column;
@@ -2188,6 +1727,54 @@ textarea.form-control {
   }
 }
 
+// Import sessions: trigger and imported marker sit beside the delete trigger
+.import-sessions-btn,
+.imported-poll-badge {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min);
+  padding: 0.4rem 0.95rem;
+  border-radius: var(--btn-radius);
+  font-size: 0.8rem;
+  font-weight: 600;
+
+  + .delete-poll-btn {
+    margin-left: 0;
+  }
+}
+
+.import-sessions-btn {
+  background: var(--primary);
+  color: #ffffff;
+  border: 1px solid var(--primary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  touch-action: manipulation;
+
+  &:hover:not(:disabled) {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+.imported-poll-badge {
+  background: var(--primary-light);
+  color: var(--primary);
+  border: 1px solid var(--primary-border);
+}
+
 .modal-backdrop .modal-card.modal-delete-poll {
   @media (min-width: 641px) {
     max-width: 520px;
@@ -2226,19 +1813,16 @@ textarea.form-control {
 // iOS Touch UX: eliminate 300ms tap delay & remove grey tap overlay
 button,
 [role="button"],
-.mode-tab-btn,
 .batch-generate-btn,
 .duplicate-week-btn,
 .delete-slot-btn,
 .add-slot-btn,
 .create-poll-btn,
 .confirm-slot-btn,
-.primary-submit-btn,
 .confirm-modal-btn,
 .cancel-modal-btn,
 .close-modal-btn,
-.delete-poll-btn,
-.slot-card {
+.delete-poll-btn {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
@@ -2259,30 +1843,371 @@ button,
   }
 }
 
+// Collapse toggles belong to the narrow layouts only; on desktop every
+// collapsible body stays expanded.
+.collapse-toggle {
+  display: none;
+}
+
+// Bottom space reserved under the content for the fixed action bar, per bar mode
+$action-bar-reserve: (
+  'teacher': 6.5rem,
+  'teacher-alert': 12rem
+);
+
 // Responsive Tablet (iPad) & Mobile (iPhone) Breakpoints
-@media (min-width: 641px) and (max-width: 1024px) {
-  .poll-container {
-    padding: 1.25rem 1.5rem 3.5rem;
+@media (max-width: 1024px) {
+  .poll-header {
+    gap: 0.75rem 1rem;
+    margin-bottom: 1rem;
+
+    .subtitle-badge {
+      margin-bottom: 0.35rem;
+    }
+
+    .main-title {
+      font-size: 1.15rem;
+      margin-bottom: 0.2rem;
+    }
+
+    .description {
+      font-size: 0.8rem;
+      line-height: 1.4;
+    }
+  }
+
+  .feedback-banner {
+    padding: 0.6rem 0.9rem;
+    margin-bottom: 1rem;
   }
 
   .poll-meta-card {
-    grid-template-columns: 1fr;
-    gap: 1.25rem;
+    // minmax(0, …) lets a long option label shrink the select instead of widening the card
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 1rem 1.15rem;
+    margin-bottom: 1rem;
 
+    .poll-selector-row {
+      gap: 0.5rem 0.75rem;
+      margin-bottom: 0.6rem;
+
+      .poll-select-input {
+        flex: 1 1 12rem;
+        min-width: 0;
+      }
+    }
+
+    .poll-headline .poll-name {
+      font-size: 1rem;
+    }
+
+    .poll-desc {
+      font-size: 0.8rem;
+    }
+
+    // Stat boxes collapse into one row of inline chips
     .meta-stats-grid {
-      justify-content: flex-start;
-      gap: 1rem;
+      flex-wrap: wrap;
+      gap: 0.5rem;
 
       .stat-box {
-        flex: 1;
-        min-width: 110px;
+        display: inline-flex;
+        align-items: baseline;
+        gap: 0.35rem;
+        min-width: 0;
+        padding: 0.3rem 0.75rem;
+        border-radius: var(--radius-pill, 9999px);
+
+        .stat-num {
+          font-size: 0.9rem;
+          margin-bottom: 0;
+        }
       }
     }
   }
 
-  .slot-cards-grid {
-    grid-template-columns: repeat(2, 1fr);
+  .teacher-flow-section {
     gap: 1rem;
+  }
+
+  .collapse-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+    min-height: var(--touch-target-min, 44px);
+    padding: 0.4rem 0.8rem;
+    background: var(--card-bg, #ffffff);
+    color: var(--primary, #8e5b69);
+    border: 1px solid var(--primary-border, #d4b8c0);
+    border-radius: var(--btn-radius, 8px);
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+
+    .toggle-chevron {
+      width: 0.95rem;
+      height: 0.95rem;
+      transition: transform 0.2s ease;
+    }
+
+    &[aria-expanded='true'] .toggle-chevron {
+      transform: rotate(180deg);
+    }
+
+    &:hover {
+      background: var(--primary-light, #f7eef1);
+      border-color: var(--primary, #8e5b69);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--primary, #8e5b69);
+      outline-offset: 2px;
+    }
+  }
+
+  .summary-overview-card {
+    padding: 1rem 1.15rem;
+    gap: 0.85rem;
+
+    .overview-header {
+      gap: 0.6rem;
+
+      .overview-title-group {
+        gap: 0.6rem;
+
+        .overview-icon-box {
+          width: 2rem;
+          height: 2rem;
+        }
+
+        .overview-title {
+          margin-bottom: 0.1rem;
+          font-size: 0.95rem;
+        }
+
+        .overview-desc {
+          font-size: 0.75rem;
+          line-height: 1.4;
+        }
+      }
+
+      .turnout-badge-wrap {
+        padding: 0.3rem 0.7rem;
+
+        .turnout-value {
+          font-size: 1.05rem;
+        }
+      }
+    }
+
+    .overview-kpi-grid {
+      gap: 0.6rem;
+
+      .kpi-card {
+        padding: 0.7rem 0.85rem;
+        gap: 0.45rem;
+
+        .kpi-header {
+          flex-wrap: wrap;
+          gap: 0.2rem 0.5rem;
+        }
+
+        .kpi-highlight-num .num {
+          font-size: 1.25rem;
+        }
+
+        .recommendation-content .rec-slot-meta {
+          flex-wrap: wrap;
+          gap: 0.15rem 0.5rem;
+        }
+      }
+    }
+
+    .unresponded-roster-box {
+      padding: 0.5rem 0.85rem;
+      gap: 0.5rem;
+
+      .roster-header {
+        gap: 0.5rem;
+
+        .roster-title-wrap {
+          flex-wrap: wrap;
+          min-width: 0;
+        }
+      }
+
+      .unresponded-tags.is-collapsed {
+        display: none;
+      }
+    }
+  }
+
+  .decision-header-card {
+    padding: 0.85rem 1.15rem;
+
+    .decision-sub {
+      font-size: 0.78rem;
+    }
+  }
+
+  .ranking-matrix-list {
+    gap: 0.6rem;
+
+    .matrix-slot-card .slot-main-info .voters-breakdown .voters-roster.has-toggle {
+      .roster-label,
+      .voter-tags.is-collapsed {
+        display: none;
+      }
+
+      // An expanded roster drops below its toggle and takes the full row
+      .voter-tags {
+        flex: 1 1 100%;
+      }
+    }
+  }
+
+  // Keeps a focused control clear of the fixed action bar when it is scrolled into view
+  @each $mode, $reserve in $action-bar-reserve {
+    .poll-container[data-action-bar='#{$mode}'] {
+      .collapse-toggle,
+      .confirm-slot-btn {
+        scroll-margin-bottom: calc(#{$reserve} + var(--safe-bottom, 0px));
+      }
+    }
+  }
+
+  // Primary action pinned to the viewport bottom. `position: sticky` cannot be
+  // used: the app shell's main region clips overflow-x, which makes it the
+  // sticky scrollport while the document itself scrolls.
+  .poll-container[data-action-bar] {
+    .matrix-close-action-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 900;
+      margin: 0;
+      padding: 0.625rem calc(1.5rem + var(--safe-right, 0px)) 0.625rem calc(1.5rem + var(--safe-left, 0px));
+      // The bar's own surface extends through the bottom safe area
+      padding-bottom: calc(0.625rem + var(--safe-bottom, 0px));
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 0;
+      border-top: 1px solid var(--border-subtle, #e5ecf3);
+      border-radius: 0;
+      box-shadow: 0 -4px 18px rgba(38, 51, 66, 0.06);
+    }
+
+    .matrix-close-action-bar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 0.5rem 0.75rem;
+
+      .close-bar-title {
+        font-size: 0.85rem;
+      }
+
+      .close-bar-hint {
+        font-size: 0.72rem;
+        line-height: 1.35;
+      }
+
+      // Long conflict messages scroll inside the bar so its height stays bounded
+      .slot-conflict-warning {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        max-height: 5.5rem;
+        overflow-y: auto;
+      }
+    }
+  }
+}
+
+// The bottom tab bar is shown up to this width; the action bar sits above it
+// and the tab bar covers the bottom safe area instead.
+@include iphone {
+  .poll-container[data-action-bar] {
+    .matrix-close-action-bar {
+      bottom: calc(var(--bottom-tabbar-height, 60px) + var(--safe-bottom, 0px));
+      padding-bottom: 0.625rem;
+    }
+  }
+
+  @each $mode, $reserve in $action-bar-reserve {
+    .poll-container[data-action-bar='#{$mode}'] {
+      .collapse-toggle,
+      .confirm-slot-btn {
+        scroll-margin-bottom: calc(#{$reserve} + var(--bottom-tabbar-height, 60px) + var(--safe-bottom, 0px));
+      }
+    }
+  }
+}
+
+@media (min-width: 641px) and (max-width: 1024px) {
+  .poll-container {
+    padding: 1.25rem 1.5rem 3.5rem;
+
+    @each $mode, $reserve in $action-bar-reserve {
+      &[data-action-bar='#{$mode}'] {
+        padding-bottom: calc(3.5rem + #{$reserve});
+      }
+    }
+  }
+
+  .poll-header {
+    flex-wrap: nowrap;
+    align-items: center;
+
+    .header-titles {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+  }
+
+  .summary-overview-card .overview-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ranking-matrix-list .matrix-slot-card {
+    gap: 0.85rem;
+    padding: 0.85rem 1.15rem;
+
+    .rank-badge-col {
+      min-width: 2.75rem;
+    }
+
+    .slot-main-info {
+      gap: 0.4rem;
+
+      // Threshold pill and roster toggle share one row
+      .voters-breakdown {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.3rem 0.85rem;
+
+        .voters-roster.has-toggle {
+          display: contents;
+        }
+      }
+    }
+  }
+}
+
+// Above the tab-bar breakpoint the bar grows by the bottom safe area
+@include tablet-ipad {
+  @each $mode, $reserve in $action-bar-reserve {
+    .poll-container[data-action-bar='#{$mode}'] {
+      padding-bottom: calc(3.5rem + #{$reserve} + var(--safe-bottom, 0px));
+    }
   }
 }
 
@@ -2290,104 +2215,161 @@ button,
   .poll-container {
     padding: 0.85rem 0.85rem calc(3rem + env(safe-area-inset-bottom, 0px));
     gap: 1.15rem;
+
+    @each $mode, $reserve in $action-bar-reserve {
+      &[data-action-bar='#{$mode}'] {
+        padding-bottom: calc(3rem + env(safe-area-inset-bottom, 0px) + #{$reserve});
+      }
+    }
+
+    &[data-action-bar] {
+      .matrix-close-action-bar {
+        padding-left: calc(0.85rem + var(--safe-left, 0px));
+        padding-right: calc(0.85rem + var(--safe-right, 0px));
+      }
+    }
   }
 
   .poll-header {
     flex-direction: column;
-    gap: 1rem;
+    gap: 0.6rem;
 
-    .mode-tabs {
-      width: 100%;
-      justify-content: stretch;
-
-      .mode-tab-btn {
-        flex: 1;
-        justify-content: center;
-        min-height: 48px;
-      }
+    .main-title {
+      font-size: 1.05rem;
     }
   }
 
   .poll-meta-card {
-    grid-template-columns: 1fr;
-    padding: 1rem 1.15rem;
+    padding: 0.85rem 0.9rem;
 
+    // Label and select share a row; the create button takes its own row
     .poll-selector-row {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 0.6rem;
+      .poll-select-input {
+        flex-basis: 0;
+      }
 
-      .poll-select-input,
       .create-poll-btn {
-        width: 100%;
-        min-height: 48px;
+        flex: 1 0 100%;
       }
     }
 
     .meta-stats-grid {
-      width: 100%;
-      justify-content: space-between;
+      gap: 0.35rem;
 
       .stat-box {
-        flex: 1;
-        min-width: 0;
-        padding: 0.5rem 0.35rem;
-
-        .stat-num {
-          font-size: 1.05rem;
-        }
+        padding: 0.25rem 0.5rem;
 
         .stat-label {
-          font-size: 0.7rem;
+          font-size: 0.68rem;
         }
       }
     }
   }
 
-  .slot-cards-grid {
-    grid-template-columns: 1fr;
+  .teacher-flow-section {
     gap: 0.85rem;
   }
 
-  .submit-action-bar {
-    position: sticky;
-    bottom: 0;
-    z-index: 15;
-    background: rgba(255, 255, 255, 0.95);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    padding: 0.75rem 0 calc(0.75rem + env(safe-area-inset-bottom, 0px));
-    border-top: 1px solid var(--border-subtle, #e5ecf3);
+  .summary-overview-card {
+    padding: 0.85rem 0.9rem;
+  }
 
-    .primary-submit-btn {
-      width: 100%;
-      min-height: 48px;
-      font-size: 0.925rem;
-      justify-content: center;
+  .decision-header-card {
+    padding: 0.75rem 0.9rem;
+  }
+
+  .summary-overview-card .overview-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+    .recommendation-card {
+      grid-column: 1 / -1;
     }
   }
 
+  // Rank beside the time banner, threshold pill on its own row, then the roster
+  // toggle beside the confirm toggle so visual order follows tab order
   .ranking-matrix-list .matrix-slot-card {
-    grid-template-columns: 1fr;
-    gap: 1rem;
-    padding: 1rem 1.15rem;
+    grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+    grid-template-areas:
+      'rank banner banner'
+      'pill pill pill'
+      'roster roster action';
+    gap: 0.45rem 0.6rem;
+    padding: 0.75rem 0.9rem;
 
     .rank-badge-col {
-      flex-direction: row;
-      justify-content: flex-start;
-      align-items: center;
-      gap: 0.5rem;
+      grid-area: rank;
+      align-self: start;
+      min-width: 0;
+
+      .rank-number {
+        font-size: 1rem;
+
+        &.top-one {
+          font-size: 1.15rem;
+        }
+      }
+
+      .rank-recommend-label {
+        padding: 0.1rem 0.3rem;
+        font-size: 0.6rem;
+        white-space: nowrap;
+      }
+    }
+
+    .slot-main-info {
+      display: contents;
+
+      .slot-time-banner {
+        grid-area: banner;
+        gap: 0.2rem 0.5rem;
+
+        .date-text {
+          font-size: 0.88rem;
+        }
+
+        .time-text {
+          font-size: 0.85rem;
+        }
+      }
+
+      .voters-breakdown {
+        display: contents;
+
+        .threshold-pill-row {
+          grid-area: pill;
+        }
+
+        .voters-roster {
+          grid-area: roster;
+        }
+
+        // The toggle takes the roster cell; the expanded tags get a full-width row below
+        .voters-roster.has-toggle {
+          display: contents;
+
+          .collapse-toggle {
+            grid-area: roster;
+            justify-self: start;
+            max-width: 100%;
+            white-space: normal;
+          }
+
+          .voter-tags {
+            grid-column: 1 / -1;
+          }
+        }
+      }
+    }
+
+    .slot-conflict-hint {
+      grid-column: 1 / -1;
+      margin-top: 0;
     }
 
     .decision-actions {
-      justify-content: stretch;
-
-      .confirm-slot-btn,
-      .slot-confirmed-badge {
-        width: 100%;
-        justify-content: center;
-        min-height: 48px;
-      }
+      grid-area: action;
+      align-self: start;
     }
   }
 }

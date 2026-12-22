@@ -13,27 +13,30 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterModule } from '@angular/router';
+import { ActivatedRoute } from '@angular/router';
 import {
   BalletStateService,
   AuthService,
   PollTimeSlot,
   PollTimeSlotInput,
   SchedulePoll,
-  StudentSchedulePoll,
-  StudentPollTimeSlot,
   Student,
+  Course,
   ClosedPollConfirmedSlot,
-  SCHEDULE_POLL_CLOSED_MESSAGE,
+  PollImportSessionDraft,
+  PollStudentLinkItem,
+  PollStudentLinksResponse,
   getConfirmedSlotIds,
   isConfirmedSlot,
   slotsOverlap
 } from '@libs/ballet/data-access';
+import { StudentLinksCardComponent } from './student-links-card/student-links-card.component';
+import { ImportSessionsDialogComponent } from './import-sessions-dialog/import-sessions-dialog.component';
 
 @Component({
   selector: 'lib-schedule-poll',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [CommonModule, FormsModule, StudentLinksCardComponent, ImportSessionsDialogComponent],
   templateUrl: './schedule-poll.component.html',
   styleUrl: './schedule-poll.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -45,38 +48,37 @@ export class SchedulePollComponent {
   private readonly injector = inject(Injector);
 
   readonly currentUser = this.authService.currentUser;
-  readonly isStudentRole = computed<boolean>(() => this.authService.isStudent());
   readonly isTeacherOrAdmin = computed<boolean>(() => this.authService.isAdmin() || this.authService.isTeacher());
-  readonly isUnlinkedStudent = computed<boolean>(() => this.isStudentRole() && !this.authService.isLinked());
 
   readonly schedulePolls = this.stateService.schedulePolls;
-  readonly studentPolls = this.stateService.studentPolls;
   readonly selectedPollId = this.stateService.selectedPollId;
   readonly currentPoll = this.stateService.currentPoll;
-  readonly currentStudentPoll = this.stateService.currentStudentPoll;
   readonly currentPollSummary = this.stateService.currentPollSummary;
   readonly students = this.stateService.students;
   readonly courses = this.stateService.courses;
   readonly pollsLoading = this.stateService.pollsLoading;
 
-  /** 依角色選擇清單：學員讀 studentPolls，教務讀 schedulePolls */
-  readonly visiblePolls = computed<Array<SchedulePoll | StudentSchedulePoll>>(() =>
-    this.isStudentRole() ? this.studentPolls() : this.schedulePolls()
-  );
-
-  readonly activePoll = computed<SchedulePoll | StudentSchedulePoll | null>(() =>
-    this.isStudentRole() ? this.currentStudentPoll() : this.currentPoll()
-  );
-
-  /** 學員本人於當前調查勾選之時段（截止後唯讀顯示） */
-  readonly myAnsweredSlots = computed<StudentPollTimeSlot[]>(() => {
-    const poll = this.currentStudentPoll();
-    if (!poll) return [];
-    const mine = new Set(poll.mySlotIds);
-    return poll.slots.filter(slot => mine.has(slot.id));
+  /** 已載入且屬於當前調查之學員專屬連結；其他調查或尚未載入時為 null */
+  readonly currentPollLinks = computed<PollStudentLinksResponse | null>(() => {
+    const links = this.stateService.pollStudentLinks();
+    const poll = this.currentPoll();
+    return links && poll && links.pollId === poll.id ? links : null;
   });
 
+  /** 當前調查之在籍學員連結清單；無連結（如舊有已結案調查）時為 null，統計回退為全體學員名冊 */
+  readonly activePollLinks = computed<PollStudentLinkItem[] | null>(() => {
+    const items = this.currentPollLinks()?.items ?? [];
+    return items.length > 0 ? items : null;
+  });
+
+  readonly currentPollSlots = computed<PollTimeSlot[]>(() => this.currentPoll()?.slots ?? []);
+
+  /** 僅於選取之調查改變時變動；調查內容被重新取得之資料取代時維持不變 */
+  private readonly currentPollId = computed<string | null>(() => this.currentPoll()?.id ?? null);
+
   readonly enrolledStudentIdSet = computed<Set<string>>(() => {
+    const links = this.activePollLinks();
+    if (links) return new Set(links.map(item => item.studentId));
     return new Set(this.students().map(s => s.id));
   });
 
@@ -101,7 +103,7 @@ export class SchedulePollComponent {
   });
 
   readonly totalActiveStudentsCount = computed<number>(() => {
-    return this.students().length;
+    return this.activePollLinks()?.length ?? this.students().length;
   });
 
   readonly responseTurnoutRate = computed<number>(() => {
@@ -113,7 +115,13 @@ export class SchedulePollComponent {
 
   readonly unrespondedStudents = computed<Student[]>(() => {
     const responded = this.respondedStudentIds();
-    return this.students().filter(s => !responded.has(s.id));
+    const links = this.activePollLinks();
+    if (!links) return this.students().filter(s => !responded.has(s.id));
+    const byId = new Map(this.students().map(s => [s.id, s] as const));
+    return links
+      .filter(item => !responded.has(item.studentId))
+      .map(item => byId.get(item.studentId)
+        ?? { id: item.studentId, name: item.studentName, phone: item.phone ?? undefined, registeredAt: '' });
   });
 
   readonly qualifyingSlotsCount = computed<number>(() => {
@@ -131,15 +139,20 @@ export class SchedulePollComponent {
     return top && top.voteCount > 0 ? top : null;
   });
 
-  readonly viewMode = signal<'student' | 'teacher'>('student');
-  readonly selectedStudentId = signal<string>('stu-1');
-  readonly customStudentName = signal<string>('');
-  readonly voteComment = signal<string>('');
-  /** 學員於投票視角勾選之候選時段 ID 清單（非調查結案之 poll.selectedSlotIds） */
-  readonly selectedSlotIds = signal<string[]>([]);
   /** 教師於排序矩陣勾選、擬於結案時確認開課之時段 ID 清單 */
   readonly closingSlotIds = signal<string[]>([]);
   readonly actionFeedback = signal<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  /** 窄版面可收合區塊之展開狀態；桌機版面一律展開，不受此狀態影響 */
+  readonly unrespondedExpanded = signal<boolean>(false);
+  readonly expandedVoterSlotIds = signal<ReadonlySet<string>>(new Set<string>());
+
+  /** 窄版面固定於畫面底部之結案操作列；null 表示已結案或無調查，不顯示操作列 */
+  readonly fixedActionBar = computed<'teacher' | 'teacher-alert' | null>(() => {
+    const poll = this.currentPoll();
+    if (!poll || poll.status !== 'open') return null;
+    return this.hasCloseSlotConflict() ? 'teacher-alert' : 'teacher';
+  });
 
   // Delete Poll Dialog state
   readonly deleteTargetPollId = signal<string | null>(null);
@@ -156,6 +169,31 @@ export class SchedulePollComponent {
       : null;
   });
   private readonly deleteCancelBtn = viewChild<ElementRef<HTMLButtonElement>>('deleteCancelBtn');
+
+  // Import sessions dialog state
+  readonly isImportModalOpen = signal<boolean>(false);
+  /** 當前調查之已確認開課時段（依日期與開始時間排序） */
+  readonly confirmedSlotsOfCurrentPoll = computed<PollTimeSlot[]>(() => {
+    const poll = this.currentPoll();
+    if (!poll) return [];
+    const confirmed = new Set(getConfirmedSlotIds(poll));
+    return (poll.slots ?? [])
+      .filter(slot => confirmed.has(slot.id))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
+  });
+  readonly currentPollCourse = computed<Course | null>(() => {
+    const courseId = this.currentPoll()?.courseId;
+    return courseId ? this.courses().find(c => c.id === courseId) ?? null : null;
+  });
+  /** 開啟中匯入彈窗所屬調查之匯入失敗訊息 */
+  readonly importError = computed<string | null>(() => {
+    const result = this.stateService.pollActionResult();
+    const pollId = this.currentPoll()?.id;
+    return this.isImportModalOpen() && result && pollId
+      && result.action === 'import' && result.type === 'error' && result.pollId === pollId
+      ? result.message
+      : null;
+  });
 
   // Teacher Create Poll Modal state
   readonly isCreateModalOpen = signal<boolean>(false);
@@ -264,24 +302,6 @@ export class SchedulePollComponent {
 
   readonly hasCreateSlotConflicts = computed<boolean>(() => this.createSlotConflictMap().size > 0);
 
-  readonly activeStudentName = computed(() => {
-    if (this.isStudentRole()) {
-      const user = this.currentUser();
-      if (user?.studentName) return user.studentName;
-      if (user?.studentId) {
-        const student = this.students().find(s => s.id === user.studentId);
-        if (student) return student.name;
-      }
-      if (user?.displayName) return user.displayName;
-    }
-    const id = this.selectedStudentId();
-    if (id === 'custom') {
-      return this.customStudentName().trim() || '新進學員';
-    }
-    const student = this.students().find(s => s.id === id);
-    return student ? student.name : '學員';
-  });
-
   constructor() {
     const pollIdParam = this.route.snapshot.queryParamMap.get('pollId');
     if (pollIdParam) {
@@ -290,24 +310,24 @@ export class SchedulePollComponent {
     this.stateService.pollActionResult.set(null);
 
     effect(() => {
-      const user = this.currentUser();
-      untracked(() => {
-        if (this.isTeacherOrAdmin()) {
-          this.viewMode.set('teacher');
-        } else if (this.isStudentRole()) {
-          this.viewMode.set('student');
-          if (user?.studentId) {
-            this.selectedStudentId.set(user.studentId);
-          }
-        }
-        this.stateService.loadSchedulePolls();
-      });
+      this.currentUser();
+      untracked(() => this.stateService.loadSchedulePolls());
     });
 
-    // 依當前調查之本人作答預先勾選（開放中可修改，截止後唯讀）
+    // 教務切換調查時，同時重新取得該調查與其學員專屬連結，使統計、名冊與連結卡片為同一時點之資料。
+    // 只追蹤調查 ID 與身分：重新取得之調查會取代 schedulePolls 中之物件，追蹤物件會造成重複請求。
     effect(() => {
-      this.currentStudentPoll();
-      untracked(() => this.syncStudentSelections());
+      const pollId = this.currentPollId();
+      const isStaff = this.isTeacherOrAdmin();
+      untracked(() => {
+        if (pollId && isStaff) {
+          this.stateService.refreshSchedulePoll(pollId);
+          this.stateService.loadPollStudentLinks(pollId);
+        } else if (!isStaff) {
+          // 非教務身分不得保留學員專屬連結之 token
+          this.stateService.pollStudentLinks.set(null);
+        }
+      });
     });
 
     // 以 state 回報之 API 結果更新回饋訊息
@@ -318,8 +338,14 @@ export class SchedulePollComponent {
         // 刪除失敗訊息由開啟中之刪除彈窗以 role="alert" 呈現，不重複顯示於頁面橫幅
         const shownInDeleteDialog = result.action === 'delete' && result.type === 'error'
           && result.pollId === this.deleteTargetPollId();
-        if (!shownInDeleteDialog) {
+        // 匯入失敗訊息同理，由開啟中之匯入彈窗呈現
+        const shownInImportDialog = result.action === 'import' && result.type === 'error'
+          && this.isImportModalOpen();
+        if (!shownInDeleteDialog && !shownInImportDialog) {
           this.actionFeedback.set({ type: result.type, message: result.message });
+        }
+        if (result.type === 'success' && result.action === 'import') {
+          this.isImportModalOpen.set(false);
         }
         if (result.type === 'success' && result.action === 'create') {
           this.isCreateModalOpen.set(false);
@@ -335,93 +361,10 @@ export class SchedulePollComponent {
     });
   }
 
-  switchViewMode(mode: 'student' | 'teacher'): void {
-    if (mode === 'teacher' && this.isStudentRole()) {
-      return;
-    }
-    this.viewMode.set(mode);
-    this.actionFeedback.set(null);
-  }
-
   onPollChange(pollId: string): void {
     this.stateService.selectPoll(pollId);
     this.actionFeedback.set(null);
     this.closingSlotIds.set([]);
-    this.syncStudentSelections();
-  }
-
-  onStudentChange(studentId: string): void {
-    if (this.isStudentRole()) {
-      return;
-    }
-    this.selectedStudentId.set(studentId);
-    this.actionFeedback.set(null);
-    this.syncStudentSelections();
-  }
-
-  syncStudentSelections(): void {
-    // 學員：以後端回傳之本人作答 mySlotIds 預填；教務預覽不代填
-    const poll = this.isStudentRole() ? this.currentStudentPoll() : null;
-    this.selectedSlotIds.set(poll ? [...poll.mySlotIds] : []);
-  }
-
-  toggleSlotSelection(slotId: string): void {
-    const poll = this.activePoll();
-    if (!poll || poll.status === 'closed') return;
-
-    const current = [...this.selectedSlotIds()];
-    const idx = current.indexOf(slotId);
-    if (idx !== -1) {
-      current.splice(idx, 1);
-    } else {
-      current.push(slotId);
-    }
-    this.selectedSlotIds.set(current);
-  }
-
-  isSlotSelected(slotId: string): boolean {
-    return this.selectedSlotIds().includes(slotId);
-  }
-
-  submitVote(): void {
-    const poll = this.activePoll();
-    if (!poll) return;
-
-    if (this.isTeacherOrAdmin()) {
-      this.actionFeedback.set({
-        type: 'error',
-        message: '教師或管理員不可代學員投票'
-      });
-      return;
-    }
-
-    if (this.isUnlinkedStudent()) {
-      return;
-    }
-
-    if (this.isStudentRole()) {
-      const user = this.currentUser();
-      if (user?.studentId) {
-        this.selectedStudentId.set(user.studentId);
-      }
-    }
-
-    if (poll.status === 'closed') {
-      this.actionFeedback.set({ type: 'error', message: SCHEDULE_POLL_CLOSED_MESSAGE });
-      return;
-    }
-
-    const studentId = this.selectedStudentId() === 'custom' ? undefined : this.selectedStudentId();
-    const studentName = this.activeStudentName();
-
-    this.actionFeedback.set(null);
-    this.stateService.submitPollVote(poll.id, {
-      pollId: poll.id,
-      studentId,
-      studentName,
-      slotIds: this.selectedSlotIds(),
-      comment: this.voteComment()
-    });
   }
 
   /** 教師於排序矩陣切換擬開課時段（0..N 個） */
@@ -437,6 +380,24 @@ export class SchedulePollComponent {
 
   isConfirmSlotSelected(slotId: string): boolean {
     return this.closingSlotIds().includes(slotId);
+  }
+
+  toggleUnresponded(): void {
+    this.unrespondedExpanded.update(expanded => !expanded);
+  }
+
+  toggleVoterRoster(slotId: string): void {
+    this.expandedVoterSlotIds.update(ids => {
+      const next = new Set(ids);
+      if (!next.delete(slotId)) {
+        next.add(slotId);
+      }
+      return next;
+    });
+  }
+
+  isVoterRosterExpanded(slotId: string): boolean {
+    return this.expandedVoterSlotIds().has(slotId);
   }
 
   getMatrixSlotConflictReason(slot: PollTimeSlot): string | null {
@@ -516,6 +477,26 @@ export class SchedulePollComponent {
     const pollId = this.deleteTargetPollId();
     if (!pollId || !this.isTeacherOrAdmin() || this.stateService.deletingPollId() !== null) return;
     this.stateService.deleteSchedulePoll(pollId);
+  }
+
+  openImportModal(): void {
+    const poll = this.currentPoll();
+    if (!this.isTeacherOrAdmin() || !poll || poll.status !== 'closed' || !poll.courseId || poll.importedAt) return;
+    if (this.confirmedSlotsOfCurrentPoll().length === 0 || this.stateService.importingPollId() !== null) return;
+    this.stateService.pollActionResult.set(null);
+    this.actionFeedback.set(null);
+    this.isImportModalOpen.set(true);
+  }
+
+  closeImportModal(): void {
+    this.isImportModalOpen.set(false);
+  }
+
+  /** 成功後由 pollActionResult effect 關閉彈窗並顯示訊息；失敗訊息顯示於彈窗內 */
+  onImportSessionsSubmitted(drafts: PollImportSessionDraft[]): void {
+    const poll = this.currentPoll();
+    if (!poll || !this.isTeacherOrAdmin()) return;
+    this.stateService.importPollSessions(poll.id, drafts);
   }
 
   getWeekdayName(dateStr: string): string {

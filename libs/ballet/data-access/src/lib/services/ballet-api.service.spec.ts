@@ -22,7 +22,14 @@ import {
   SystemResetResponse,
   DeleteCourseResponse,
 } from '../types/api.type';
-import { SchedulePoll, StudentSchedulePoll, StudentCoursePollOverview } from '../types/schedule-poll.type';
+import {
+  SchedulePoll,
+  StudentSchedulePoll,
+  StudentCoursePollOverview,
+  PollStudentLinksResponse,
+  PublicStudentPoll,
+  PollImportSessionsResponse
+} from '../types/schedule-poll.type';
 import { CreateTeacherProfilePayload, TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
 
 describe('BalletApiService', () => {
@@ -636,11 +643,11 @@ describe('BalletApiService', () => {
       req.flush([staffPoll]);
     });
 
-    it('getStudentSchedulePolls(courseId) 應帶 course_id 並回傳學員視角結構', () => {
-      service.getStudentSchedulePolls('course-2').subscribe(res => expect(res[0].mySlotIds).toEqual(['slot-1']));
+    it('getSchedulePolls(courseId) 應帶 course_id', () => {
+      service.getSchedulePolls('course-2').subscribe(res => expect(res).toEqual([staffPoll]));
       const req = httpMock.expectOne(r => r.url === `${baseUrl}/schedule-polls` && r.params.get('course_id') === 'course-2');
       expect(req.request.method).toBe('GET');
-      req.flush([studentPoll]);
+      req.flush([staffPoll]);
     });
 
     it('getMyLatestPolls() 應 GET /schedule-polls/me/latest', () => {
@@ -664,13 +671,50 @@ describe('BalletApiService', () => {
       req.flush(staffPoll);
     });
 
-    it('submitStudentPollVote() 應 POST /{id}/vote', () => {
-      service.submitStudentPollVote('poll-1', { studentName: '陳秀琴', slotIds: ['slot-1'] })
+    it('getSchedulePollLinks() 應 GET /schedule-polls/{id}/links', () => {
+      const links: PollStudentLinksResponse = {
+        pollId: 'poll-1', courseId: 'course-1', totalStudents: 1, respondedCount: 1,
+        items: [{
+          studentId: 'stu-1', studentName: '陳秀琴', phone: null, token: 'tok-1', hasResponded: true,
+          selectedSlotIds: ['slot-1'], comment: '', votedAt: '2026-12-02T10:00:00'
+        }]
+      };
+      service.getSchedulePollLinks('poll-1').subscribe(res => expect(res).toEqual(links));
+      const req = httpMock.expectOne(`${baseUrl}/schedule-polls/poll-1/links`);
+      expect(req.request.method).toBe('GET');
+      req.flush(links);
+    });
+
+    it('getPublicSchedulePoll() 應 GET /public/schedule-polls/{token}，token 經 URL 編碼', () => {
+      const publicPoll: PublicStudentPoll = { ...studentPoll, studentName: '陳秀琴' };
+      service.getPublicSchedulePoll('tok/1 a').subscribe(res => expect(res.studentName).toBe('陳秀琴'));
+      const req = httpMock.expectOne(`${baseUrl}/public/schedule-polls/tok%2F1%20a`);
+      expect(req.request.method).toBe('GET');
+      req.flush(publicPoll);
+    });
+
+    it('submitPublicPollVote() 應 POST /public/schedule-polls/{token}/vote，內容僅含 slotIds 與 comment', () => {
+      const publicPoll: PublicStudentPoll = { ...studentPoll, studentName: '陳秀琴' };
+      service.submitPublicPollVote('tok-1', { slotIds: ['slot-1'], comment: '平日晚上' })
         .subscribe(res => expect(res.hasResponded).toBeTrue());
-      const req = httpMock.expectOne(`${baseUrl}/schedule-polls/poll-1/vote`);
+      const req = httpMock.expectOne(`${baseUrl}/public/schedule-polls/tok-1/vote`);
       expect(req.request.method).toBe('POST');
-      expect(req.request.body.slotIds).toEqual(['slot-1']);
-      req.flush(studentPoll);
+      expect(req.request.body).toEqual({ slotIds: ['slot-1'], comment: '平日晚上' });
+      req.flush(publicPoll);
+    });
+
+    it('importPollSessions() 應 POST /schedule-polls/{id}/import-sessions 並攜帶課堂草稿', () => {
+      const drafts = [{ sourceSlotId: 'slot-1', date: '2026-12-05', startTime: '14:00', endTime: '15:30', venueName: 'A 廳' }];
+      const response: PollImportSessionsResponse = {
+        poll: { ...staffPoll, status: 'closed', importedAt: '2026-12-22T09:00:00' },
+        createdSessions: []
+      };
+      service.importPollSessions('poll-1', { sessions: drafts })
+        .subscribe(res => expect(res.poll.importedAt).toBe('2026-12-22T09:00:00'));
+      const req = httpMock.expectOne(`${baseUrl}/schedule-polls/poll-1/import-sessions`);
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body).toEqual({ sessions: drafts });
+      req.flush(response, { status: 201, statusText: 'Created' });
     });
 
     it('deleteSchedulePoll() 應 DELETE /schedule-polls/{id} 並於 204 後完成', () => {
@@ -784,7 +828,7 @@ describe('BalletApiService (HttpClient 未注入時)', () => {
   it('當 HttpClient 未提供時，時段調查查詢回傳空陣列', (done) => {
     service.getMyLatestPolls().subscribe(latest => {
       expect(latest).toEqual([]);
-      service.getStudentSchedulePolls().subscribe(polls => {
+      service.getSchedulePolls().subscribe(polls => {
         expect(polls).toEqual([]);
         done();
       });

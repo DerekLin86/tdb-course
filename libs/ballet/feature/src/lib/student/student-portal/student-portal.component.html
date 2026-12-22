@@ -215,33 +215,18 @@
         </section>
       }
 
-      <!-- 各課程時段調查結果：無資料時整個容器不渲染 -->
-      @if (myCoursePolls().length > 0) {
+      <!-- 各課程已截止時段調查結果：無資料時整個容器不渲染 -->
+      @if (closedCoursePolls().length > 0) {
         <section class="poll-results-card" aria-label="課程時段調查結果">
           <div class="card-header">
             <h2 class="card-title">課程時段調查</h2>
-            <p class="card-sub">各期班最新的時段調查進度與開課結果</p>
+            <p class="card-sub">各期班最新的時段調查開課結果</p>
           </div>
 
           <div class="course-poll-list">
-            @for (c of myCoursePolls(); track c.courseId) {
+            @for (c of closedCoursePolls(); track c.courseId) {
               <article class="course-poll-item">
                 <h3 class="course-poll-title">{{ c.courseTitle || '未命名課程' }}</h3>
-
-                @if (c.openPoll; as openPoll) {
-                  <div class="open-poll-row">
-                    <div class="open-poll-meta">
-                      <span class="poll-kind-tag">進行中</span>
-                      <span class="open-poll-name">{{ openPoll.title }}</span>
-                    </div>
-                    <span class="response-tag" [class.responded]="openPoll.hasResponded">
-                      {{ openPoll.hasResponded ? '已作答' : '未作答' }}
-                    </span>
-                    <a class="poll-link-btn" routerLink="/schedule-poll" [queryParams]="{ pollId: openPoll.id }">
-                      {{ openPoll.hasResponded ? '查看或修改' : '前往填寫' }}
-                    </a>
-                  </div>
-                }
 
                 @if (c.latestClosedPoll; as closedPoll) {
                   <div class="closed-poll-block">

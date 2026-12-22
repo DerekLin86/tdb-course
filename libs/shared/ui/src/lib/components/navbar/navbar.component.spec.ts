@@ -207,20 +207,18 @@ describe('NavbarComponent', () => {
     expect(mobileStudentTabs.length).toBe(1);
   });
 
-  describe('時段意願調查入口之 LINE 綁定提示', () => {
-    const hintText = '需以 LINE 帳號登入並完成學員綁定';
+  describe('時段意願調查入口僅教務可見', () => {
     const desktopLink = (): HTMLElement | null =>
       (fixture.nativeElement as HTMLElement).querySelector('.nav-links a[routerLink="/schedule-poll"]');
     const mobileTab = (): HTMLElement | null =>
       (fixture.nativeElement as HTMLElement).querySelector('.mobile-bottom-tabbar a[routerLink="/schedule-poll"]');
 
-    const expectHintShown = (): void => {
-      expect(desktopLink()).toBeTruthy();
-      expect(mobileTab()).toBeTruthy();
-      expect(desktopLink()?.querySelector('.link-hint')?.textContent).toContain('需 LINE 綁定');
-      expect(mobileTab()?.querySelector('.tab-hint-dot')).toBeTruthy();
-      expect(desktopLink()?.getAttribute('aria-label')).toContain(hintText);
-      expect(mobileTab()?.getAttribute('aria-label')).toContain(hintText);
+    const expectEntryHidden = (): void => {
+      expect(desktopLink()).toBeNull();
+      expect(mobileTab()).toBeNull();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('.nav-links a[routerLink="/teacher"]')).toBeTruthy();
+      expect(el.querySelector('.mobile-bottom-tabbar a[routerLink="/teacher"]')).toBeTruthy();
     };
 
     const expectHintHidden = (): void => {
@@ -232,24 +230,30 @@ describe('NavbarComponent', () => {
       expect(mobileTab()?.getAttribute('aria-label')).toBeNull();
     };
 
-    it('訪客應仍可看見入口，並顯示「需 LINE 綁定」提示', () => {
-      expectHintShown();
+    it('訪客不應看見入口（桌面與手機皆無）', () => {
+      expectEntryHidden();
     });
 
-    it('未綁定學員應仍可看見入口，並顯示「需 LINE 綁定」提示', () => {
+    it('未綁定學員不應看見入口', () => {
       authService.currentUser.set({ id: 'u-pending', displayName: 'Pending Student', role: 'student', isLinked: false });
       fixture.detectChanges();
-      expectHintShown();
+      expectEntryHidden();
     });
 
-    it('已綁定學員不應顯示提示', () => {
+    it('已綁定學員不應看見入口', () => {
       authService.currentUser.set({ id: 'u-stu', displayName: 'Student', role: 'student', isLinked: true });
+      fixture.detectChanges();
+      expectEntryHidden();
+    });
+
+    it('教師應看見入口且無綁定提示', () => {
+      authService.currentUser.set({ id: 'u-tea', displayName: 'Teacher', role: 'teacher', isLinked: true });
       fixture.detectChanges();
       expectHintHidden();
     });
 
-    it('教師不應顯示提示', () => {
-      authService.currentUser.set({ id: 'u-tea', displayName: 'Teacher', role: 'teacher', isLinked: true });
+    it('管理員應看見入口且無綁定提示', () => {
+      authService.currentUser.set({ id: 'u-adm', displayName: 'Admin', role: 'admin', isLinked: true });
       fixture.detectChanges();
       expectHintHidden();
     });

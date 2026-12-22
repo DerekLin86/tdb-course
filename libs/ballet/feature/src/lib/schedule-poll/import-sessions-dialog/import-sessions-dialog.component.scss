@@ -1,0 +1,258 @@
+.import-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(38, 51, 66, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  overscroll-behavior: contain;
+}
+
+.import-dialog-card {
+  width: 100%;
+  max-width: 720px;
+  max-height: 88vh;
+  max-height: 88dvh;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  display: flex;
+  flex-direction: column;
+  background: var(--card-bg, #ffffff);
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  border-radius: var(--radius-xl, 20px);
+  box-shadow: 0 25px 50px -12px rgba(38, 51, 66, 0.25);
+
+  // 僅為承接卡片內點擊之焦點（tabindex="-1"），不顯示外框
+  &:focus {
+    outline: none;
+  }
+}
+
+.import-dialog-header {
+  padding: 1.25rem 1.5rem;
+  border-bottom: 1px solid var(--border-subtle, #e5ecf3);
+
+  .import-dialog-title {
+    margin: 0 0 0.25rem;
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--text-title, #263342);
+  }
+
+  .import-dialog-subtitle {
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--text-muted, #64748b);
+  }
+}
+
+.import-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  padding: 1.25rem 1.5rem;
+}
+
+.course-defaults-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  border-radius: var(--radius-md, 12px);
+
+  dt {
+    font-size: 0.75rem;
+    color: var(--text-muted, #64748b);
+  }
+
+  dd {
+    margin: 0.15rem 0 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text-title, #263342);
+  }
+}
+
+.import-draft-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.85rem;
+}
+
+.import-draft-row {
+  padding: 0.9rem 1rem;
+  background: #fbfcfe;
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  border-radius: var(--radius-md, 12px);
+}
+
+.draft-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.65rem;
+
+  .draft-index {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--text-title, #263342);
+  }
+}
+
+.draft-fields {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr 1.6fr;
+  gap: 0.75rem;
+}
+
+.draft-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+
+  .draft-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-body, #475569);
+  }
+
+  .draft-input {
+    width: 100%;
+    min-height: var(--input-height-base, 44px);
+    padding: 0.45rem 0.65rem;
+    font: inherit;
+    font-size: 16px;
+    color: var(--text-title, #263342);
+    background: var(--card-bg, #ffffff);
+    border: 1px solid var(--border-subtle, #e5ecf3);
+    border-radius: var(--radius-sm, 8px);
+
+    &:focus-visible {
+      outline: none;
+      border-color: var(--primary, #8e5b69);
+      box-shadow: 0 0 0 3px rgba(142, 91, 105, 0.15);
+    }
+  }
+}
+
+.import-empty-hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-muted, #64748b);
+}
+
+.import-error {
+  margin: 0 1.5rem 0.75rem;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.85rem;
+  color: var(--primary-hover, #784855);
+  background: var(--primary-light, #f7eef1);
+  border-radius: var(--radius-sm, 8px);
+}
+
+.import-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding: 1rem 1.5rem 1.25rem;
+  border-top: 1px solid var(--border-subtle, #e5ecf3);
+}
+
+.remove-draft-btn,
+.import-cancel-btn,
+.import-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min, 44px);
+  padding: 0.5rem 1.15rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  border-radius: var(--btn-radius, 8px);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+
+  &:focus-visible {
+    outline: 2px solid var(--primary, #8e5b69);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+.remove-draft-btn {
+  padding: 0.35rem 0.85rem;
+  font-size: 0.8rem;
+  color: var(--primary, #8e5b69);
+  background: var(--card-bg, #ffffff);
+  border: 1px solid var(--primary-border, #d4b8c0);
+
+  &:hover:not(:disabled) {
+    background: var(--primary-light, #f7eef1);
+  }
+}
+
+.import-cancel-btn {
+  color: var(--text-body, #475569);
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+
+  &:hover {
+    background: #e2e8f0;
+    color: var(--text-title, #263342);
+  }
+}
+
+.import-confirm-btn {
+  color: #ffffff;
+  background: var(--primary, #8e5b69);
+  border: none;
+  box-shadow: 0 4px 12px rgba(142, 91, 105, 0.2);
+
+  &:hover:not(:disabled) {
+    background: var(--primary-hover, #784855);
+  }
+
+  &:disabled {
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .import-dialog-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .import-dialog-card {
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 20px 20px 0 0;
+    border-bottom: none;
+  }
+
+  .draft-fields {
+    grid-template-columns: 1fr 1fr;
+
+    .field-date,
+    .field-venue {
+      grid-column: 1 / -1;
+    }
+  }
+}

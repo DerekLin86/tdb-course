@@ -1,0 +1,89 @@
+<section class="student-links-card" aria-label="學員專屬連結與回覆明細">
+  <div class="links-header">
+    <div class="links-title-group">
+      <h3 class="links-title">學員專屬連結與回覆明細</h3>
+      <p class="links-desc">每位學員各有一組專屬連結，複製後轉發給學員即可免登入填寫。</p>
+    </div>
+    @if (links(); as data) {
+      @if (data.items.length > 0) {
+        <span class="links-count-chip">已回覆 {{ data.respondedCount }} / {{ data.totalStudents }} 位</span>
+      }
+    }
+    @if (hasLinkList()) {
+      <button
+        type="button"
+        class="collapse-toggle"
+        [attr.aria-expanded]="expanded()"
+        aria-controls="studentLinksList"
+        (click)="toggleExpanded()"
+      >
+        學員連結（{{ rows().length }} 位）
+        <svg class="toggle-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+    }
+  </div>
+
+  @if (copyError(); as message) {
+    <p class="links-alert copy-error" role="alert">{{ message }}</p>
+  }
+
+  @if (error(); as message) {
+    <p class="links-alert load-error" role="alert">{{ message }}</p>
+  } @else if (rows().length > 0) {
+    <ul class="student-links-list" id="studentLinksList" [class.is-collapsed]="!expanded()">
+      @for (row of rows(); track row.item.studentId) {
+        <li class="student-link-row">
+          <div class="student-link-main">
+            <div class="student-identity">
+              <span class="student-name">{{ row.item.studentName }}</span>
+              @if (row.item.phone) {
+                <span class="student-phone">{{ row.item.phone }}</span>
+              }
+              <span class="response-status-tag" [class.responded]="row.item.hasResponded">
+                {{ row.item.hasResponded ? '已回覆' : '未回覆' }}
+              </span>
+            </div>
+            <div class="student-link-actions">
+              <span class="student-link-url">{{ row.url }}</span>
+              <button
+                type="button"
+                class="copy-link-btn"
+                [attr.aria-label]="'複製 ' + row.item.studentName + ' 的專屬連結'"
+                (click)="copyStudentLink(row.item)"
+              >
+                {{ copiedStudentId() === row.item.studentId ? '已複製' : '複製連結' }}
+              </button>
+            </div>
+          </div>
+
+          @if (row.showDetail) {
+            <div class="student-response-detail">
+              @if (row.selectedSlots.length > 0) {
+                <div class="response-slots">
+                  <span class="response-label">所選時段</span>
+                  <div class="response-slot-chips">
+                    @for (slot of row.selectedSlots; track slot.id) {
+                      <span class="response-slot-chip">{{ slot.date }}（{{ slot.dayOfWeek || '候選' }}）{{ slot.startTime }} - {{ slot.endTime }}</span>
+                    }
+                  </div>
+                </div>
+              }
+              @if (row.item.comment) {
+                <div class="response-comment">
+                  <span class="response-label">留言</span>
+                  <p class="response-comment-text">{{ row.item.comment }}</p>
+                </div>
+              }
+            </div>
+          }
+        </li>
+      }
+    </ul>
+  } @else if (loading()) {
+    <p class="links-hint" role="status">學員專屬連結載入中…</p>
+  } @else {
+    <p class="links-hint links-empty-hint">此調查沒有學員專屬連結。</p>
+  }
+</section>

@@ -34,6 +34,7 @@
 8. **訂閱必須拆除**：`effect()` 內發起的訂閱以 `onCleanup(() => sub.unsubscribe())` 收尾，effect 只追蹤觸發條件（其餘讀取包在 `untracked(...)`）；元件方法內的訂閱使用 `takeUntilDestroyed(this.destroyRef)`。使用 `HttpTestingController` 的 spec 須於 `afterEach` 呼叫 `httpMock.verify()`。
 9. **樂觀更新回滾**：樂觀更新於 4xx/500 失敗時，以反向 delta 套用至「目前」狀態，不得還原呼叫前快照（整陣列或單筆皆同），以免覆蓋非同步期間的其他異動；同一筆資料請求進行中時停用其操作按鈕。失敗須在畫面上顯示錯誤（如 `role="alert"`），只寫入未被任何範本讀取的 signal（如 `lastSyncError`）視同靜默還原。spec 須斷言並行異動被保留、錯誤訊息出現於 DOM。
 10. **彈窗無障礙與樣式作用域**：新增 `role="dialog" aria-modal="true"` 彈窗時，開啟後以 `afterNextRender` 將焦點移至第一個輸入框（`(keydown.escape)` 綁在未聚焦容器上不會觸發），必填輸入加 `required` 與 `aria-required="true"`。彈窗沿用的既有 class（`.form-group`、`.form-label`、`.label-required`、`.btn-cancel`）須先 grep SCSS 確認未巢狀於其他父層（如 `.edit-card-section`），否則於彈窗作用域補規則；design token 不得自帶與 `styles.scss` 不同的 fallback（如 `var(--btn-radius, 9999px)`，實為 8px）。spec 須斷言開啟後焦點在該輸入框、Escape 關閉彈窗。
+11. **同一畫面多端點資料須同一快照**：同一畫面的統計、名單與明細若來自兩個以上端點（如 `GET /schedule-polls` 與 `GET /schedule-polls/{poll_id}/links`），須由同一觸發點一併重新載入，或全部由單一來源推導；不得一處於每次切換時重抓、另一處只在進頁時載入一次。補一個 spec：其中一個端點回傳較新的資料後，斷言各區數字與名單一致。
 
 ### Backend (`apps/api`) 規範
 1. **自製 SQLite ORM，非 SQLAlchemy**：`apps/api/database.py` 為自製 ORM。`Column(col_type, primary_key, nullable, default, unique, index, onupdate, foreign_key)` 的外鍵一律用關鍵字 `foreign_key=ForeignKey(...)`（位置參數會落入 `primary_key`），型別用 `String()`/`Text()`/`Integer()` 實例；`SelectQuery` 沒有 `.delete()`，只能 `Session.delete(instance)`；`create_all` 不產生 FK DDL；`commit()` 會 upsert 整個 identity map（含 query 讀出後被修改的物件）。引用任何 ORM API 前，先 grep `database.py` 確認方法存在。
@@ -42,12 +43,14 @@
 4. **權限收斂須盤點全部寫入路徑**：任務限制「誰能變更 X」時，計畫須以 grep 列出所有會寫入 X 的路徑並附 `file:line`：API 端點（含 batch/import 等間接建立）、呼叫這些端點的前端 state 方法、其 UI 入口與路由 guard。每條路徑標明「鎖定」或「明列排除」；task.md 未涵蓋的路徑須於計畫核准前提請使用者決定，並為每條鎖定路徑補非授權角色的負向測試。
 5. **新建主鍵須防碰撞並可回滾**：`Session.commit()` 以 `INSERT ... ON CONFLICT(id) DO UPDATE` 寫入（`database.py:480-484`），新資料主鍵碰撞會靜默覆寫既有列而不報錯。新 id 一律用完整 `uuid.uuid4().hex`（不得截斷如 `[:8]`），或 `add` 前斷言 `db.get(Model, id) is None`；同一請求新增多筆時，`commit()` 包 `try/except: db.rollback(); raise`。
 6. **字串欄位以 `StringConstraints` 驗證**：建立請求中須去空白的字串欄位用 `Annotated[str, StringConstraints(strip_whitespace=True, min_length=…, max_length=…)]`，選填者以 `= ""` 預設；不得用 `Optional[str]` 搭配自訂 `.strip()` validator（`null` 會在 validator 拋錯成 500，且 `max_length` 先於 strip 檢查）。範例見 `apps/api/schemas/teacher_profile.py:11-12`；補 `null`、純空白、超長各一個 422 測試。
+7. **鎖內重讀再寫入（identity map 寫回）**：`Session.commit()` 會 upsert identity map 內所有已載入的列（`database.py:462-487`），鎖外讀出後被並行請求刪除或修改的列，會在 commit 時復活或被舊值蓋回；`Session.refresh()` 對已不存在的列不做任何事也不報錯（`database.py:500-511`），不得當作存在性檢查。「檢查後寫入」的端點或 service 方法（含會 commit 的 GET），須將解析、檢查到 `commit()` 整段置於 `with db.engine._lock:` 內，並於鎖內以 `db.query(Model).filter(...).first()` 重讀每一筆作為判斷依據的列（poll、enrollment 等），找不到即回 404。計畫須以 grep 列出同一資料表的其他寫入函式（含本任務未變更者）並附 `file:line`，逐一標明「已在鎖內」或「本任務納入」。每個重讀點補一個「載入後被並行刪除或變更」測試，斷言回應碼且資料列未被寫回。
+8. **公開（免 JWT）端點**：以 token 識別身分的端點掛在獨立 router，token 以 `secrets.token_urlsafe(32)` 產生；身分只取自 token 解析結果，request schema 不得含 `student_id` 等身分欄位，清單欄位設 `max_length`。無效 token、資源已刪除、對象已失去資格（如非 active enrollment）一律回相同的 404；被取代的登入端點原有的資格檢查須逐條對照保留。回應 schema 另行宣告，測試以 key 集合斷言不含 `token` 與他人身分；GET 加 `Cache-Control: no-store`；補一個帶無效 `Authorization` header 的測試。
 
 ---
 
 ## 3. 品質驗證閘門 (Validation Gate)
 
-任何代碼變更在交付前，必須執行 PR 驗證指令並確保 100% 通過：
+任何代碼變更在交付前，必須執行 PR 驗證指令；通過條件為 build 0 警告、0 錯誤，且沒有任何不在任務前基準內的測試失敗：
 
 ```bash
 npm run validate:pr
@@ -56,6 +59,9 @@ npm run validate:pr
 - 包含：`nx build triple-d-ballet-class`（0 警告、0 錯誤）與 `nx run-many -t test --watch=false --browsers=ChromeHeadless`（單元測試全數 PASS）。
 - 本 repo 目前無 ESLint 設定，`validate:pr` 不含 lint；Nx 庫邊界（含 lazy-load 靜態 import）須由 `frontend-code-reviewer` 人工核對。
 - 工作樹常有無關的未提交變更：審查一律以任務檔案清單限定 `git diff <base> -- <files>`，新增的 untracked 檔案需明列；嚴禁 `git add -A`、`git checkout .`。
+- 基準比對：`validate:pr` 在乾淨的 base 上若已非 exit 0（如票卡到期日 fixture 於 2026-12-16 起過期），實作前先於乾淨工作樹量測並將失敗測試名稱逐筆存成 `baseline-failures.md`；task.md 與計畫不得寫死失敗筆數或「100% PASS」。receipt 須記錄原始 exit code、各專案通過／失敗數，以及與基準的逐筆差異（新增失敗 0 筆才算通過）。receipt 之後若再改動程式碼（含審查後修正），須重跑並更新 receipt。
+- Bundle 預算：production initial bundle 的警告門檻為 700 kB（`apps/triple-d-ballet-class/project.json:36`），超過即違反「0 警告」。新增頁面路由一律以 `loadComponent` lazy-load；receipt 記錄 initial total；餘裕低於 10 kB 時，計畫須列出減量方案或於計畫核准前提請使用者調整預算。
+- 審查發現若直接對應 task.md 某條 AC 的明文，不得列為 MINOR 留待交付後決定；須於閘門前修正，或於驗收前明確提請使用者裁示。
 
 ---
 

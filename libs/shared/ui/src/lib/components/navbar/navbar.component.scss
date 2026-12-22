@@ -86,19 +86,6 @@
       background: var(--primary-light, rgba(142, 91, 105, 0.08));
       font-weight: 600;
     }
-
-    .link-hint {
-      margin-left: 0.4rem;
-      padding: 0.1rem 0.45rem;
-      font-size: 0.7rem;
-      font-weight: 500;
-      line-height: 1.4;
-      color: var(--primary, #8e5b69);
-      background: var(--primary-light, #f7eef1);
-      border: 1px solid rgba(142, 91, 105, 0.16);
-      border-radius: var(--radius-xs, 6px);
-      white-space: nowrap;
-    }
   }
 }
 
@@ -330,17 +317,6 @@
         width: 24px;
         height: 24px;
         position: relative;
-
-        .tab-hint-dot {
-          position: absolute;
-          top: -1px;
-          right: -3px;
-          width: 7px;
-          height: 7px;
-          border-radius: 50%;
-          background: var(--primary, #8e5b69);
-          box-shadow: 0 0 0 1.5px #ffffff;
-        }
       }
 
       .tab-label {

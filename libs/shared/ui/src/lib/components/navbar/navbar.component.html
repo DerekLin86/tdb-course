@@ -65,18 +65,15 @@
           師資簡介
         </a>
 
-        <a
-          routerLink="/schedule-poll"
-          routerLinkActive="active"
-          class="nav-link"
-          [attr.aria-label]="linkedFeaturesLocked() ? '時段意願調查（' + linkedFeatureHint + '）' : null"
-          [attr.title]="linkedFeaturesLocked() ? linkedFeatureHint : null"
-        >
-          時段意願調查
-          @if (linkedFeaturesLocked()) {
-            <span class="link-hint" aria-hidden="true">需 LINE 綁定</span>
-          }
-        </a>
+        @if (auth.isAdmin() || auth.isTeacher()) {
+          <a
+            routerLink="/schedule-poll"
+            routerLinkActive="active"
+            class="nav-link"
+          >
+            時段意願調查
+          </a>
+        }
       </div>
 
       <!-- 使用者登入狀態或個人資訊入口按鈕 -->
@@ -216,25 +213,22 @@
     <span class="tab-label">師資</span>
   </a>
 
-  <a
-    routerLink="/schedule-poll"
-    routerLinkActive="active"
-    class="tab-item"
-    [attr.aria-label]="linkedFeaturesLocked() ? '意願調查（' + linkedFeatureHint + '）' : null"
-    [attr.title]="linkedFeaturesLocked() ? linkedFeatureHint : null"
-  >
-    <span class="tab-icon">
-      @if (linkedFeaturesLocked()) {
-        <span class="tab-hint-dot" aria-hidden="true"></span>
-      }
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M18 20V10"></path>
-        <path d="M12 20V4"></path>
-        <path d="M6 20v-6"></path>
-      </svg>
-    </span>
-    <span class="tab-label">意願調查</span>
-  </a>
+  @if (auth.isAdmin() || auth.isTeacher()) {
+    <a
+      routerLink="/schedule-poll"
+      routerLinkActive="active"
+      class="tab-item"
+    >
+      <span class="tab-icon">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 20V10"></path>
+          <path d="M12 20V4"></path>
+          <path d="M6 20v-6"></path>
+        </svg>
+      </span>
+      <span class="tab-label">意願調查</span>
+    </a>
+  }
 
   @if (auth.isAuthenticated()) {
     <a

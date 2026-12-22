@@ -8,3 +8,4 @@ export * from './lib/auth/auth-callback/auth-callback.component';
 export * from './lib/auth/login/login.component';
 export * from './lib/teacher-profile/teacher-profile.component';
 export * from './lib/schedule-poll/schedule-poll.component';
+export * from './lib/public-poll/public-poll.component';

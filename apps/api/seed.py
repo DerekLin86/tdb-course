@@ -1,6 +1,8 @@
 """apps/api/seed.py
 Seeds initial mock dataset matching Angular BalletStateService exact records.
 """
+import secrets
+
 from database import Session
 from models.user import User
 from models.student import Student, TicketPack
@@ -8,7 +10,7 @@ from models.session import ClassSession
 from models.attendance import AttendanceRecord
 from models.course import Course
 from models.course_enrollment import CourseEnrollment
-from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse
+from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse, PollStudentLink
 from models.teacher_profile import (
     DEFAULT_TEACHER_PROFILE_ID,
     DEFAULT_TEACHER_USER_ID,
@@ -207,6 +209,24 @@ def seed_mock_data(db: Session) -> None:
     ]
     for pr in poll_responses:
         db.merge(pr)
+
+    # 6a. Personal links of the open poll's active students. A (poll, student) pair that
+    # already has a link (e.g. issued by backfill_poll_student_links) keeps its token.
+    linked_student_ids = {
+        link.student_id
+        for link in db.query(PollStudentLink).filter(PollStudentLink.poll_id == poll.id).all()
+    }
+    for enr in enrollments:
+        if enr.course_id != poll.course_id or enr.status != 'active':
+            continue
+        if enr.student_id in linked_student_ids:
+            continue
+        db.merge(PollStudentLink(
+            id=f'plink-{poll.id}-{enr.student_id}',
+            poll_id=poll.id,
+            student_id=enr.student_id,
+            token=secrets.token_urlsafe(32),
+        ))
 
     # 6b. Closed course-2 poll with a confirmed slot (latest result for enrolled students)
     closed_poll = SchedulePoll(

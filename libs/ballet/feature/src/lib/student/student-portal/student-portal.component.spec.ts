@@ -245,7 +245,7 @@ describe('StudentPortalComponent', () => {
       expect(el.querySelector('.poll-results-card')).toBeNull();
     });
 
-    it('兩門課程渲染兩張卡片：作答狀態、填寫連結、確定時段高亮與人數，且不顯示投票者姓名', () => {
+    it('僅渲染有已截止調查之課程：無開放中調查之填寫入口，確定時段高亮與人數，且不顯示投票者姓名', () => {
       const overviews: StudentCoursePollOverview[] = [
         {
           courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班',
@@ -273,20 +273,43 @@ describe('StudentPortalComponent', () => {
       expect(card).not.toBeNull();
 
       const items = el.querySelectorAll('.course-poll-item');
-      expect(items.length).toBe(2);
-      expect(items[0].textContent).toContain('成人優雅芭蕾美姿體雕班');
-      expect(items[0].querySelector('.response-tag')?.textContent).toContain('未作答');
-      expect(items[1].querySelector('.response-tag')?.textContent).toContain('已作答');
-      expect(items[0].querySelector('a.poll-link-btn')?.getAttribute('href')).toBe('/schedule-poll?pollId=poll-open-1');
+      expect(items.length).toBe(1);
+      expect(items[0].textContent).toContain('成人芭蕾足尖技巧進階班');
+      expect(card?.textContent).not.toContain('成人優雅芭蕾美姿體雕班');
+      expect(card?.textContent).not.toContain('調查 poll-open-2');
+      expect(el.querySelector('.open-poll-row')).toBeNull();
+      expect(el.querySelector('.response-tag')).toBeNull();
+      expect(el.querySelector('a.poll-link-btn')).toBeNull();
+      expect(el.querySelector('a[href^="/schedule-poll"]')).toBeNull();
 
-      expect(items[1].querySelectorAll('.result-slot').length).toBe(2);
-      const confirmed = items[1].querySelectorAll('.result-slot.confirmed');
+      expect(items[0].querySelectorAll('.result-slot').length).toBe(2);
+      const confirmed = items[0].querySelectorAll('.result-slot.confirmed');
       expect(confirmed.length).toBe(1);
       expect(confirmed[0].textContent).toContain('2026-11-21');
       expect(confirmed[0].textContent).toContain('3 人');
 
       expect(card?.textContent).not.toContain('王美玲');
       expect(card?.textContent).not.toContain('林秋月');
+    });
+
+    it('所有課程皆僅有開放中調查時不渲染 .poll-results-card 容器，亦無填寫入口', () => {
+      const overviews: StudentCoursePollOverview[] = [
+        { courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班', openPoll: poll('poll-open-1', 'course-1', 'open'), latestClosedPoll: null },
+        {
+          courseId: 'course-2', courseTitle: '成人芭蕾足尖技巧進階班',
+          openPoll: poll('poll-open-2', 'course-2', 'open', { hasResponded: true }), latestClosedPoll: null
+        }
+      ];
+
+      TestBed.inject(HttpTestingController).expectOne(latestUrl).flush(overviews);
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(stateService.myCoursePolls().length).toBe(2);
+      expect(component.closedCoursePolls()).toEqual([]);
+      expect(el.querySelector('.poll-results-card')).toBeNull();
+      expect(el.querySelector('.course-poll-item')).toBeNull();
+      expect(el.querySelector('a[href^="/schedule-poll"]')).toBeNull();
     });
 
     it('已截止調查含多個 selectedSlotIds 時，所有確認時段皆高亮並標示「確定開課」', () => {

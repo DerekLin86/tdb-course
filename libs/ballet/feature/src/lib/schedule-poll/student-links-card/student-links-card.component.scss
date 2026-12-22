@@ -1,0 +1,309 @@
+.student-links-card {
+  background: var(--card-bg, #ffffff);
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  border-radius: var(--radius-lg, 16px);
+  padding: 1.25rem 1.5rem;
+  box-shadow: 0 4px 16px -2px rgba(38, 51, 66, 0.03);
+}
+
+.links-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+
+  .links-title {
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-title, #263342);
+  }
+
+  .links-desc {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text-muted, #64748b);
+  }
+
+  .links-count-chip {
+    padding: 0.2rem 0.65rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--primary, #8e5b69);
+    background: var(--primary-light, #f7eef1);
+    border-radius: var(--radius-pill, 9999px);
+    white-space: nowrap;
+  }
+}
+
+.links-alert {
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.85rem;
+  color: var(--primary-hover, #784855);
+  background: var(--primary-light, #f7eef1);
+  border-radius: var(--radius-sm, 8px);
+}
+
+.links-hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-muted, #64748b);
+}
+
+.student-links-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.student-link-row {
+  padding: 0.85rem 1rem;
+  background: #fbfcfe;
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  border-radius: var(--radius-md, 12px);
+}
+
+.student-link-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+}
+
+.student-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+
+  .student-name {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text-title, #263342);
+  }
+
+  .student-phone {
+    font-size: 0.8rem;
+    color: var(--text-muted, #64748b);
+  }
+}
+
+.response-status-tag {
+  padding: 0.15rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+  border: 1px solid var(--border-subtle, #e5ecf3);
+  border-radius: var(--radius-pill, 9999px);
+  white-space: nowrap;
+
+  &.responded {
+    color: var(--primary, #8e5b69);
+    border-color: var(--primary-border, #d4b8c0);
+    background: var(--primary-light, #f7eef1);
+  }
+}
+
+.student-link-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  flex: 1 1 280px;
+  justify-content: flex-end;
+}
+
+.student-link-url {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--text-muted, #64748b);
+  text-align: right;
+  user-select: all;
+}
+
+.copy-link-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min, 44px);
+  padding: 0.4rem 0.95rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--primary, #8e5b69);
+  background: var(--card-bg, #ffffff);
+  border: 1px solid var(--primary-border, #d4b8c0);
+  border-radius: var(--btn-radius, 8px);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+
+  &:hover {
+    background: var(--primary-light, #f7eef1);
+    border-color: var(--primary, #8e5b69);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--primary, #8e5b69);
+    outline-offset: 2px;
+  }
+}
+
+.student-response-detail {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--border-subtle, #e5ecf3);
+
+  .response-slots,
+  .response-comment {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.6rem;
+  }
+
+  .response-label {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--text-muted, #64748b);
+  }
+
+  .response-slot-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .response-slot-chip {
+    padding: 0.15rem 0.6rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--primary, #8e5b69);
+    background: var(--primary-light, #f7eef1);
+    border-radius: var(--radius-pill, 9999px);
+  }
+
+  .response-comment-text {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-body, #475569);
+    overflow-wrap: anywhere;
+  }
+}
+
+// The list toggle belongs to the narrow layouts only; on desktop the list stays expanded
+.collapse-toggle {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .student-links-card {
+    padding: 1rem 1.15rem;
+  }
+
+  .links-header {
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.6rem;
+
+    .links-title-group {
+      flex: 1 1 16rem;
+      min-width: 0;
+    }
+
+    .links-title {
+      margin-bottom: 0.15rem;
+      font-size: 0.95rem;
+    }
+
+    .links-desc {
+      font-size: 0.75rem;
+    }
+  }
+
+  .collapse-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+    min-height: var(--touch-target-min, 44px);
+    padding: 0.4rem 0.8rem;
+    background: var(--card-bg, #ffffff);
+    color: var(--primary, #8e5b69);
+    border: 1px solid var(--primary-border, #d4b8c0);
+    border-radius: var(--btn-radius, 8px);
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+
+    .toggle-chevron {
+      width: 0.95rem;
+      height: 0.95rem;
+      transition: transform 0.2s ease;
+    }
+
+    &[aria-expanded='true'] .toggle-chevron {
+      transform: rotate(180deg);
+    }
+
+    &:hover {
+      background: var(--primary-light, #f7eef1);
+      border-color: var(--primary, #8e5b69);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--primary, #8e5b69);
+      outline-offset: 2px;
+    }
+  }
+
+  .student-links-list {
+    gap: 0.5rem;
+
+    &.is-collapsed {
+      display: none;
+    }
+  }
+
+  .student-link-row {
+    padding: 0.6rem 0.85rem;
+  }
+
+  .student-response-detail {
+    margin-top: 0.5rem;
+    padding-top: 0.5rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .student-links-card {
+    padding: 0.85rem 0.9rem;
+  }
+
+  .student-link-actions {
+    flex: 1 1 100%;
+  }
+
+  .student-link-url {
+    text-align: left;
+  }
+}

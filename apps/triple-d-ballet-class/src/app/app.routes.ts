@@ -86,8 +86,14 @@ export const routes: Routes = [
     path: 'schedule-poll',
     loadComponent: () =>
       import('@libs/ballet/feature').then(m => m.SchedulePollComponent),
-    canActivate: [authGuard],
+    canActivate: [teacherGuard],
     title: '時段意願調查 | Triple-D 芭蕾'
+  },
+  {
+    path: 'poll/:token',
+    loadComponent: () =>
+      import('@libs/ballet/feature').then(m => m.PublicPollComponent),
+    title: '時段意願調查填寫 | Triple-D 芭蕾'
   },
   {
     path: 'student',

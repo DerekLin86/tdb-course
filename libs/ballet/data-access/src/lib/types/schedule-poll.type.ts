@@ -1,3 +1,5 @@
+import { ClassSession } from './attendance.type';
+
 export type PollStatus = 'open' | 'closed';
 
 export interface PollTimeSlotInput {
@@ -48,6 +50,8 @@ export interface SchedulePoll {
   closedAt?: string | null;
   slots: PollTimeSlot[];
   totalVoters: number;
+  /** 課堂已匯入所屬課程之時間；未匯入為 null */
+  importedAt?: string | null;
 }
 
 /** 學員視角調查：含本人作答，不含其他學員資料 */
@@ -93,14 +97,6 @@ export interface CreateSchedulePollParams {
   slots: PollTimeSlotInput[];
 }
 
-export interface SubmitPollVoteParams {
-  pollId?: string;
-  studentId?: string;
-  studentName: string;
-  slotIds: string[];
-  comment?: string;
-}
-
 export interface CloseSchedulePollParams {
   /** 結案時確認之開課時段 ID 清單（允許空陣列：不選定任何時段直接結案） */
   selectedSlotIds?: string[];
@@ -142,9 +138,59 @@ export interface ClosedPollConfirmedSlot {
   slot: PollTimeSlot;
 }
 
-export type SchedulePollAction = 'create' | 'vote' | 'close' | 'delete';
+/** 教務視角：單一學員之專屬連結與作答內容 */
+export interface PollStudentLinkItem {
+  studentId: string;
+  studentName: string;
+  phone?: string | null;
+  token: string;
+  hasResponded: boolean;
+  selectedSlotIds: string[];
+  comment: string;
+  votedAt?: string | null;
+}
 
-/** state 對 create / vote / close / delete 之非同步結果回報 */
+/** GET /schedule-polls/{id}/links：調查所屬課程在籍學員之專屬連結與回覆統計 */
+export interface PollStudentLinksResponse {
+  pollId: string;
+  courseId: string | null;
+  totalStudents: number;
+  respondedCount: number;
+  items: PollStudentLinkItem[];
+}
+
+/** 專屬連結（免登入）視角調查：學員視角加上連結所屬學員姓名 */
+export interface PublicStudentPoll extends StudentSchedulePoll {
+  studentName: string;
+}
+
+/** 專屬連結投票內容：不含學員身分，一律記於連結所屬學員 */
+export interface PublicPollVoteParams {
+  slotIds: string[];
+  comment?: string;
+}
+
+/** 由已確認時段產生之課堂草稿（可修改日期、起訖時間與場地） */
+export interface PollImportSessionDraft {
+  sourceSlotId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  venueName: string;
+}
+
+export interface PollImportSessionsParams {
+  sessions: PollImportSessionDraft[];
+}
+
+export interface PollImportSessionsResponse {
+  poll: SchedulePoll;
+  createdSessions: ClassSession[];
+}
+
+export type SchedulePollAction = 'create' | 'vote' | 'close' | 'delete' | 'import';
+
+/** state 對 create / vote / close / delete / import 之非同步結果回報 */
 export interface SchedulePollActionResult {
   action: SchedulePollAction;
   type: 'success' | 'error';

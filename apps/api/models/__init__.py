@@ -6,7 +6,7 @@ from models.session import ClassSession
 from models.attendance import AttendanceRecord
 from models.course import Course
 from models.course_enrollment import CourseEnrollment
-from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse
+from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse, PollStudentLink
 from models.teacher_profile import TeacherProfileModel, build_default_teacher_profile
 
 __all__ = [
@@ -21,6 +21,7 @@ __all__ = [
     "SchedulePoll",
     "PollTimeSlot",
     "PollResponse",
+    "PollStudentLink",
     "TeacherProfileModel",
     "build_default_teacher_profile",
 ]

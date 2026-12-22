@@ -1,15 +1,21 @@
-"""FastAPI router endpoints for Schedule Polls, Student Voting, and Teacher Decision Summary."""
+"""FastAPI router endpoints for Schedule Polls: staff management and proxy voting, personal
+student links with their login-free public endpoints, and import of confirmed slots."""
 import json
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from database import Session, get_db
 from models.course import Course
-from models.schedule_poll import PollResponse, PollTimeSlot, SchedulePoll
+from models.schedule_poll import PollResponse, PollStudentLink, PollTimeSlot, SchedulePoll
 from models.student import Student
 from models.user import User
 from schemas.schedule_poll import (
+    PollImportSessionsRequest,
+    PollImportSessionsResponse,
+    PollStudentLinksResponse,
+    PublicPollVoteRequest,
+    PublicStudentPollResponse,
     SchedulePollCloseRequest,
     SchedulePollCreate,
     SchedulePollResponse,
@@ -24,6 +30,12 @@ router = APIRouter(
     prefix="/schedule-polls",
     tags=["Schedule Polls"],
     dependencies=[Depends(require_linked_user)],
+)
+
+# Personal-link endpoints: no JWT dependency at all, the token in the path is the credential.
+public_router = APIRouter(
+    prefix="/public/schedule-polls",
+    tags=["Public Schedule Polls"],
 )
 
 
@@ -46,6 +58,40 @@ def _get_poll_or_404(db: Session, poll_id: str) -> SchedulePoll:
     if not poll:
         raise _poll_not_found(poll_id)
     return poll
+
+
+def _public_link_not_found() -> HTTPException:
+    """Build the standard 404 for an unusable personal link."""
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="找不到此意願調查連結，可能連結無效或調查已刪除",
+    )
+
+
+def _resolve_public_link_or_404(
+    db: Session,
+    token: str,
+) -> Tuple[PollStudentLink, SchedulePoll, Student]:
+    """Resolve a personal link token to its link, poll and student.
+
+    Raises the same 404 for an unknown token, a deleted poll or student, and a student who is
+    no longer actively enrolled in the poll's course.
+    """
+    link = db.query(PollStudentLink).filter(PollStudentLink.token == token).first()
+    poll = (
+        db.query(SchedulePoll).filter(SchedulePoll.id == link.poll_id).first() if link else None
+    )
+    student = (
+        db.query(Student).filter(Student.id == link.student_id).first() if link else None
+    )
+    if (
+        link is None
+        or poll is None
+        or student is None
+        or not SchedulePollService.is_visible_to_student(db, poll, student.id)
+    ):
+        raise _public_link_not_found()
+    return link, poll, student
 
 
 def _role_shaped_poll(db: Session, poll: SchedulePoll, current_user: User) -> Dict[str, Any]:
@@ -111,53 +157,60 @@ def create_schedule_poll(
             detail="開課意願調查必須提供至少一個可選時段",
         )
 
-    if db.get(Course, payload.course_id) is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"找不到指定的課程: {payload.course_id}",
+    with db.engine._lock:
+        if db.get(Course, payload.course_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"找不到指定的課程: {payload.course_id}",
+            )
+
+        poll_id = payload.id or f"poll-{uuid.uuid4().hex[:8]}"
+        existing = db.query(SchedulePoll).filter(SchedulePoll.id == poll_id).first()
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"調查 ID '{poll_id}' 已存在",
+            )
+
+        SchedulePollService.validate_create_slots(db, payload.slots)
+
+        now_iso = datetime.now().isoformat()
+        poll = SchedulePoll(
+            id=poll_id,
+            course_id=payload.course_id,
+            title=payload.title,
+            description=payload.description or "",
+            start_date=payload.start_date,
+            end_date=payload.end_date,
+            min_threshold=payload.min_threshold or 0,
+            status="open",
+            selected_slot_id=None,
+            selected_slot_ids=None,
+            created_at=now_iso,
+            updated_at=now_iso,
         )
+        db.add(poll)
 
-    poll_id = payload.id or f"poll-{uuid.uuid4().hex[:8]}"
-    existing = db.query(SchedulePoll).filter(SchedulePoll.id == poll_id).first()
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"調查 ID '{poll_id}' 已存在",
-        )
+        for slot_input in payload.slots:
+            slot_id = slot_input.id or f"slot-{uuid.uuid4().hex[:8]}"
+            slot = PollTimeSlot(
+                id=slot_id,
+                poll_id=poll_id,
+                date=slot_input.date,
+                day_of_week=slot_input.day_of_week,
+                start_time=slot_input.start_time,
+                end_time=slot_input.end_time,
+                venue_name=slot_input.venue_name or "敦南日光舞蹈排練室 A 廳",
+            )
+            db.add(slot)
 
-    SchedulePollService.validate_create_slots(db, payload.slots)
+        SchedulePollService.ensure_student_links(db, poll, commit=False)
 
-    now_iso = datetime.now().isoformat()
-    poll = SchedulePoll(
-        id=poll_id,
-        course_id=payload.course_id,
-        title=payload.title,
-        description=payload.description or "",
-        start_date=payload.start_date,
-        end_date=payload.end_date,
-        min_threshold=payload.min_threshold or 0,
-        status="open",
-        selected_slot_id=None,
-        selected_slot_ids=None,
-        created_at=now_iso,
-        updated_at=now_iso,
-    )
-    db.add(poll)
-
-    for slot_input in payload.slots:
-        slot_id = slot_input.id or f"slot-{uuid.uuid4().hex[:8]}"
-        slot = PollTimeSlot(
-            id=slot_id,
-            poll_id=poll_id,
-            date=slot_input.date,
-            day_of_week=slot_input.day_of_week,
-            start_time=slot_input.start_time,
-            end_time=slot_input.end_time,
-            venue_name=slot_input.venue_name or "敦南日光舞蹈排練室 A 廳",
-        )
-        db.add(slot)
-
-    db.commit()
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
     return SchedulePollService.build_poll_response(db, poll)
 
 
@@ -181,97 +234,72 @@ def vote_schedule_poll(
     poll_id: str,
     payload: SchedulePollVoteRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_linked_user),
+    current_user: User = Depends(require_teacher_or_admin),
 ) -> Dict[str, Any]:
-    """Submit availability vote; students vote as their linked record, staff may proxy-vote.
+    """Staff proxy vote for a named student; students answer through their personal link.
 
     Idempotently replaces previous votes from the same voter while the poll is open.
     """
-    poll = _get_poll_or_404(db, poll_id)
-
-    voter_student_id = payload.student_id
-    voter_name = payload.student_name
-    if _is_student(current_user):
-        student = (
-            db.query(Student)
-            .filter(Student.id == current_user.student_id)
-            .first()
-        )
-        if not student:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="帳號審核中：您綁定的學員檔案不存在，請聯絡教室管理員確認權限",
-            )
-        if not SchedulePollService.is_visible_to_student(db, poll, student.id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="您未報名此調查所屬課程，無法參與投票",
-            )
-        voter_student_id = student.id
-        voter_name = student.name
-    elif voter_student_id and not SchedulePollService.is_visible_to_student(
-        db, poll, voter_student_id
-    ):
-        raise HTTPException(
+    voter_student_id = payload.student_id or None
+    not_enrolled_error = (
+        HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"學員 {voter_student_id} 未報名此調查所屬課程，無法代為投票",
         )
-
-    if poll.status == "closed":
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="此調查已截止，無法再進行投票",
-        )
-
-    if not payload.slot_ids:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="請至少勾選一個可出席時段",
-        )
-
-    poll_slots = (
-        db.query(PollTimeSlot)
-        .filter(PollTimeSlot.poll_id == poll_id)
-        .all()
+        if voter_student_id
+        else None
     )
-    valid_slot_ids = {s.id for s in poll_slots}
-    invalid_slot_ids = [sid for sid in payload.slot_ids if sid not in valid_slot_ids]
-    if invalid_slot_ids:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"無效的時段選擇: {', '.join(invalid_slot_ids)}",
-        )
+    with db.engine._lock:
+        poll = _get_poll_or_404(db, poll_id)
+        if not_enrolled_error is not None and not SchedulePollService.is_visible_to_student(
+            db, poll, voter_student_id
+        ):
+            raise not_enrolled_error
 
-    existing_responses = (
-        db.query(PollResponse)
-        .filter(PollResponse.poll_id == poll_id)
-        .all()
-    )
-    for resp in existing_responses:
-        if voter_student_id:
-            should_delete = resp.student_id == voter_student_id
-        else:
-            should_delete = not resp.student_id and resp.student_name == voter_name
-        if should_delete:
-            db.delete(resp)
-
-    now_iso = datetime.now().isoformat()
-    unique_slot_ids = list(dict.fromkeys(payload.slot_ids))
-    for slot_id in unique_slot_ids:
-        new_resp = PollResponse(
-            id=f"resp-{uuid.uuid4().hex[:8]}",
-            poll_id=poll.id,
-            slot_id=slot_id,
+        SchedulePollService.record_poll_vote(
+            db,
+            poll,
             student_id=voter_student_id,
-            student_name=voter_name,
+            student_name=payload.student_name,
+            slot_ids=payload.slot_ids,
             comment=payload.comment or "",
-            voted_at=now_iso,
+            not_enrolled_error=not_enrolled_error,
         )
-        db.add(new_resp)
-
-    poll.updated_at = now_iso
-    db.commit()
     return _role_shaped_poll(db, poll, current_user)
+
+
+@router.get(
+    "/{poll_id}/links",
+    response_model=PollStudentLinksResponse,
+    dependencies=[Depends(require_teacher_or_admin)],
+)
+def get_schedule_poll_links(
+    poll_id: str,
+    db: Session = Depends(get_db),
+) -> PollStudentLinksResponse:
+    """List each active student's personal link and answer; open polls issue missing links."""
+    poll = _get_poll_or_404(db, poll_id)
+    return SchedulePollService.build_student_links_response(db, poll)
+
+
+@router.post(
+    "/{poll_id}/import-sessions",
+    response_model=PollImportSessionsResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_teacher_or_admin)],
+)
+def import_schedule_poll_sessions(
+    poll_id: str,
+    payload: PollImportSessionsRequest,
+    db: Session = Depends(get_db),
+) -> PollImportSessionsResponse:
+    """Create the course's class sessions from a closed poll's confirmed slots, once per poll.
+
+    400 for an open poll, no confirmed slot, empty drafts or a draft outside the confirmed
+    slots; 409 for a repeated import or a time overlap. Nothing is written on any error.
+    """
+    poll = _get_poll_or_404(db, poll_id)
+    return SchedulePollService.import_poll_sessions(db, poll, payload)
 
 
 @router.get(
@@ -324,32 +352,33 @@ def close_schedule_poll(
     Every id must belong to this poll (400). Overlapping selections, or a clash with another
     closed poll's confirmed slots, are rejected with 409.
     """
-    poll = _get_poll_or_404(db, poll_id)
-    resolved_ids = SchedulePollService.resolve_close_slot_ids(payload)
+    with db.engine._lock:
+        poll = _get_poll_or_404(db, poll_id)
+        resolved_ids = SchedulePollService.resolve_close_slot_ids(payload)
 
-    selected_slots: List[PollTimeSlot] = []
-    if resolved_ids:
-        poll_slots = (
-            db.query(PollTimeSlot)
-            .filter(PollTimeSlot.poll_id == poll_id)
-            .all()
-        )
-        slots_by_id = {s.id: s for s in poll_slots}
-        for slot_id in resolved_ids:
-            if slot_id not in slots_by_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"選定的時段 ID '{slot_id}' 不存在於此調查中",
-                )
-            selected_slots.append(slots_by_id[slot_id])
+        selected_slots: List[PollTimeSlot] = []
+        if resolved_ids:
+            poll_slots = (
+                db.query(PollTimeSlot)
+                .filter(PollTimeSlot.poll_id == poll_id)
+                .all()
+            )
+            slots_by_id = {s.id: s for s in poll_slots}
+            for slot_id in resolved_ids:
+                if slot_id not in slots_by_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"選定的時段 ID '{slot_id}' 不存在於此調查中",
+                    )
+                selected_slots.append(slots_by_id[slot_id])
 
-    SchedulePollService.validate_close_slots(db, poll, selected_slots)
+        SchedulePollService.validate_close_slots(db, poll, selected_slots)
 
-    poll.status = "closed"
-    poll.selected_slot_ids = json.dumps(resolved_ids, ensure_ascii=False)
-    poll.selected_slot_id = resolved_ids[0] if resolved_ids else None
-    poll.updated_at = datetime.now().isoformat()
-    db.commit()
+        poll.status = "closed"
+        poll.selected_slot_ids = json.dumps(resolved_ids, ensure_ascii=False)
+        poll.selected_slot_id = resolved_ids[0] if resolved_ids else None
+        poll.updated_at = datetime.now().isoformat()
+        db.commit()
     return SchedulePollService.build_poll_response(db, poll)
 
 
@@ -359,14 +388,15 @@ def close_schedule_poll(
     dependencies=[Depends(require_teacher_or_admin)],
 )
 def delete_schedule_poll(poll_id: str, db: Session = Depends(get_db)) -> Response:
-    """Delete a poll in any status together with its candidate slots and votes.
+    """Delete a poll in any status together with its candidate slots, votes and student links.
 
     Deleting a closed poll frees its confirmed slots for other polls to close on.
     """
     poll = _get_poll_or_404(db, poll_id)
     responses = db.query(PollResponse).filter(PollResponse.poll_id == poll_id).all()
     slots = db.query(PollTimeSlot).filter(PollTimeSlot.poll_id == poll_id).all()
-    for row in [*responses, *slots, poll]:
+    links = db.query(PollStudentLink).filter(PollStudentLink.poll_id == poll_id).all()
+    for row in [*responses, *links, *slots, poll]:
         db.delete(row)
     try:
         db.commit()
@@ -374,3 +404,36 @@ def delete_schedule_poll(poll_id: str, db: Session = Depends(get_db)) -> Respons
         db.rollback()
         raise
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@public_router.get("/{token}", response_model=PublicStudentPollResponse)
+def get_public_schedule_poll(
+    token: str,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> PublicStudentPollResponse:
+    """Login-free poll view of a personal link: aggregate tallies and the owner's own answer."""
+    _, poll, student = _resolve_public_link_or_404(db, token)
+    response.headers["Cache-Control"] = "no-store"
+    return SchedulePollService.build_public_student_poll_response(db, poll, student)
+
+
+@public_router.post("/{token}/vote", response_model=PublicStudentPollResponse)
+def vote_public_schedule_poll(
+    token: str,
+    payload: PublicPollVoteRequest,
+    db: Session = Depends(get_db),
+) -> PublicStudentPollResponse:
+    """Submit or replace the link owner's answer while the poll is open (409 once closed)."""
+    with db.engine._lock:
+        _, poll, student = _resolve_public_link_or_404(db, token)
+        SchedulePollService.record_poll_vote(
+            db,
+            poll,
+            student_id=student.id,
+            student_name=student.name,
+            slot_ids=payload.slot_ids,
+            comment=payload.comment,
+            not_enrolled_error=_public_link_not_found(),
+        )
+        return SchedulePollService.build_public_student_poll_response(db, poll, student)

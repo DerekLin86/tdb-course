@@ -5,7 +5,14 @@ import { provideHttpClientTesting, HttpTestingController } from '@angular/common
 import { BalletStateService, SCHEDULE_POLL_CLOSED_MESSAGE } from './ballet-state.service';
 import { BalletApiService } from './ballet-api.service';
 import { AuthService } from './auth.service';
-import { SchedulePoll, StudentSchedulePoll, StudentCoursePollOverview, PollStatus } from '../types/schedule-poll.type';
+import {
+  SchedulePoll,
+  StudentSchedulePoll,
+  StudentCoursePollOverview,
+  PollStatus,
+  PollStudentLinksResponse,
+  PollImportSessionDraft
+} from '../types/schedule-poll.type';
 import { User } from '../types/user.type';
 import { StudentWithActivePack, TicketPack } from '../types/student.type';
 import { ClassSession, AttendanceRecord, StudentBatchImportItem } from '../types/attendance.type';
@@ -2030,7 +2037,6 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
 
   it('不再內建 mock 調查：初始清單為空、selectedPollId 為空字串，未登入不發出請求', () => {
     expect(service.schedulePolls()).toEqual([]);
-    expect(service.studentPolls()).toEqual([]);
     expect(service.selectedPollId()).toBe('');
     expect('getDefaultSchedulePolls' in service).toBeFalse();
     httpMock.expectNone(pollsUrl);
@@ -2042,20 +2048,18 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
     httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a'), staffPoll('poll-b')]);
 
     expect(service.schedulePolls().length).toBe(2);
-    expect(service.studentPolls()).toEqual([]);
     expect(service.selectedPollId()).toBe('poll-a');
     expect(service.currentPollSummary()?.rankedSlots[0].id).toBe('poll-a-s1');
     expect(service.pollsLoading()).toBeFalse();
   });
 
-  it('學員身分 loadSchedulePolls() 應填入 studentPolls，currentPollSummary 不取用學員資料', () => {
+  it('學員身分 loadSchedulePolls() 不發出請求，schedulePolls 維持為空', () => {
     auth.currentUser.set(student);
     service.loadSchedulePolls();
-    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a')]);
 
-    expect(service.studentPolls().length).toBe(1);
+    httpMock.expectNone(pollsUrl);
     expect(service.schedulePolls()).toEqual([]);
-    expect(service.currentStudentPoll()?.mySlotIds).toEqual(['poll-a-s1']);
+    expect(service.pollsLoading()).toBeFalse();
     expect(service.currentPollSummary()).toBeNull();
   });
 
@@ -2067,15 +2071,15 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
   });
 
   it('selectedPollId 保留已預選且存在之 ?pollId=，不存在時改選第一筆', () => {
-    auth.currentUser.set(student);
+    auth.currentUser.set(teacher);
     service.selectPoll('poll-b');
     service.loadSchedulePolls();
-    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a'), studentPoll('poll-b')]);
+    httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a'), staffPoll('poll-b')]);
     expect(service.selectedPollId()).toBe('poll-b');
 
     service.selectPoll('poll-missing');
     service.loadSchedulePolls();
-    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a')]);
+    httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a')]);
     expect(service.selectedPollId()).toBe('poll-a');
   });
 
@@ -2104,35 +2108,6 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
     expect(service.schedulePolls()[0].id).toBe('poll-new');
     expect(service.selectedPollId()).toBe('poll-new');
     expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'create', type: 'success', pollId: 'poll-new' }));
-  });
-
-  it('學員 submitPollVote() 成功時以回應取代 studentPolls 中之調查', () => {
-    auth.currentUser.set(student);
-    service.loadSchedulePolls();
-    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a')]);
-
-    service.submitPollVote('poll-a', { studentName: '陳秀琴', slotIds: ['poll-a-s2'] });
-    httpMock.expectOne(`${pollsUrl}/poll-a/vote`).flush({ ...studentPoll('poll-a'), mySlotIds: ['poll-a-s2'] });
-
-    expect(service.currentStudentPoll()?.mySlotIds).toEqual(['poll-a-s2']);
-    expect(service.pollActionResult()?.type).toBe('success');
-  });
-
-  it('學員 submitPollVote() 遇 409 應回報「此調查已截止，無法再修改」並重新載入', () => {
-    auth.currentUser.set(student);
-    service.loadSchedulePolls();
-    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a')]);
-
-    service.submitPollVote('poll-a', { studentName: '陳秀琴', slotIds: ['poll-a-s2'] });
-    httpMock.expectOne(`${pollsUrl}/poll-a/vote`).flush(
-      { detail: '此調查已截止，無法再進行投票' },
-      { status: 409, statusText: 'Conflict' }
-    );
-
-    expect(SCHEDULE_POLL_CLOSED_MESSAGE).toBe('此調查已截止，無法再修改');
-    expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ type: 'error', message: SCHEDULE_POLL_CLOSED_MESSAGE }));
-    httpMock.expectOne(pollsUrl).flush([studentPoll('poll-a', 'closed')]);
-    expect(service.currentStudentPoll()?.status).toBe('closed');
   });
 
   it('closeSchedulePoll() 應 PATCH /close 並以回應更新 schedulePolls', () => {
@@ -2206,7 +2181,7 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
     expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'close', type: 'error', message: SCHEDULE_POLL_CLOSED_MESSAGE }));
   });
 
-  it('角色切換後遲到之教務回應應被丟棄，兩份清單皆不採用', () => {
+  it('角色切換後遲到之教務回應應被丟棄', () => {
     auth.currentUser.set(teacher);
     service.loadSchedulePolls();
     const staleReq = httpMock.expectOne(pollsUrl);
@@ -2215,21 +2190,19 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
     staleReq.flush([staffPoll('poll-a')]);
 
     expect(service.schedulePolls()).toEqual([]);
-    expect(service.studentPolls()).toEqual([]);
   });
 
-  it('切換為學員並重新載入後，遲到之教務回應不得覆寫學員資料', () => {
+  it('切換為學員並重新載入後不發出請求，遲到之教務回應不得寫入 schedulePolls', () => {
     auth.currentUser.set(teacher);
     service.loadSchedulePolls();
     auth.currentUser.set(student);
     service.loadSchedulePolls();
 
-    const [staleReq, freshReq] = httpMock.match(pollsUrl);
-    freshReq.flush([studentPoll('poll-s')]);
-    staleReq.flush([staffPoll('poll-a')]);
+    const requests = httpMock.match(pollsUrl);
+    expect(requests.length).toBe(1);
+    requests[0].flush([staffPoll('poll-a')]);
 
     expect(service.schedulePolls()).toEqual([]);
-    expect(service.studentPolls().map(p => p.id)).toEqual(['poll-s']);
     expect(service.pollsLoading()).toBeFalse();
   });
 
@@ -2301,6 +2274,298 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
       httpMock.expectOne(pollsUrl).flush([staffPoll('poll-b')]);
       expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-b']);
       expect(service.selectedPollId()).toBe('poll-b');
+    });
+
+    it('刪除遇 409 且帶 detail 時不透傳，顯示 SCHEDULE_POLL_CLOSED_MESSAGE', () => {
+      const detail = '此調查目前無法刪除';
+      service.deleteSchedulePoll('poll-a');
+      httpMock.expectOne(deleteUrl('poll-a')).flush({ detail }, { status: 409, statusText: 'Conflict' });
+
+      expect(service.pollActionResult()).toEqual(jasmine.objectContaining({
+        action: 'delete', type: 'error', message: SCHEDULE_POLL_CLOSED_MESSAGE, pollId: 'poll-a'
+      }));
+      expect(service.pollActionResult()?.message).not.toBe(detail);
+      expect(service.deletingPollId()).toBeNull();
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-a', 'poll-b']);
+      httpMock.expectNone(pollsUrl);
+    });
+  });
+
+  describe('loadPollStudentLinks()', () => {
+    const linksUrl = (id: string): string => `${pollsUrl}/${id}/links`;
+    const links = (pollId: string, studentName = '陳秀琴'): PollStudentLinksResponse => ({
+      pollId, courseId: 'course-1', totalStudents: 1, respondedCount: 0,
+      items: [{
+        studentId: 'stu-1', studentName, phone: null, token: `tok-${pollId}`, hasResponded: false,
+        selectedSlotIds: [], comment: '', votedAt: null
+      }]
+    });
+
+    beforeEach(() => {
+      httpMock.expectOne(`${baseUrl}/courses`).flush([]);
+      httpMock.expectOne(`${baseUrl}/students`).flush([]);
+      httpMock.expectOne(`${baseUrl}/sessions`).flush([]);
+    });
+
+    afterEach(() => {
+      httpMock.verify();
+    });
+
+    it('教務載入時 GET /{id}/links 並填入 pollStudentLinks', () => {
+      auth.currentUser.set(teacher);
+      service.loadPollStudentLinks('poll-a');
+      expect(service.pollStudentLinksLoading()).toBeTrue();
+
+      const req = httpMock.expectOne(linksUrl('poll-a'));
+      expect(req.request.method).toBe('GET');
+      req.flush(links('poll-a'));
+
+      expect(service.pollStudentLinks()?.pollId).toBe('poll-a');
+      expect(service.pollStudentLinks()?.items[0].token).toBe('tok-poll-a');
+      expect(service.pollStudentLinksLoading()).toBeFalse();
+      expect(service.pollStudentLinksError()).toBeNull();
+    });
+
+    it('學員與未登入不發出請求，且清空既有連結', () => {
+      service.pollStudentLinks.set(links('poll-a'));
+      auth.currentUser.set(student);
+      service.loadPollStudentLinks('poll-a');
+      httpMock.expectNone(linksUrl('poll-a'));
+      expect(service.pollStudentLinks()).toBeNull();
+
+      service.pollStudentLinks.set(links('poll-a'));
+      auth.currentUser.set(null);
+      service.loadPollStudentLinks('poll-a');
+      httpMock.expectNone(linksUrl('poll-a'));
+      expect(service.pollStudentLinks()).toBeNull();
+    });
+
+    it('較舊請求之回應晚到時應被丟棄，保留最新調查之連結', () => {
+      auth.currentUser.set(teacher);
+      service.loadPollStudentLinks('poll-a');
+      service.loadPollStudentLinks('poll-b');
+      const older = httpMock.expectOne(linksUrl('poll-a'));
+      const newer = httpMock.expectOne(linksUrl('poll-b'));
+
+      newer.flush(links('poll-b'));
+      older.flush(links('poll-a', '過期回應'));
+
+      expect(service.pollStudentLinks()?.pollId).toBe('poll-b');
+      expect(service.pollStudentLinksLoading()).toBeFalse();
+    });
+
+    it('伺服器錯誤（500）時清空連結並顯示錯誤，不以其他資料替代', () => {
+      auth.currentUser.set(teacher);
+      service.pollStudentLinks.set(links('poll-a'));
+      service.loadPollStudentLinks('poll-a');
+      httpMock.expectOne(linksUrl('poll-a')).flush(null, { status: 500, statusText: 'Internal Server Error' });
+
+      expect(service.pollStudentLinks()).toBeNull();
+      expect(service.pollStudentLinksError()).toBe('學員專屬連結載入失敗，請稍後再試');
+      expect(service.pollStudentLinksLoading()).toBeFalse();
+    });
+
+    it('無法連線時清空連結並顯示連線錯誤，不以其他資料替代', () => {
+      auth.currentUser.set(teacher);
+      service.pollStudentLinks.set(links('poll-a'));
+      service.loadPollStudentLinks('poll-a');
+      httpMock.expectOne(linksUrl('poll-a')).error(new ProgressEvent('error'));
+
+      expect(service.pollStudentLinks()).toBeNull();
+      expect(service.pollStudentLinksError()).toBe('目前無法連線至伺服器，請稍後再試');
+    });
+
+    it('刪除調查成功後清空該調查之連結', () => {
+      auth.currentUser.set(teacher);
+      service.loadSchedulePolls();
+      httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a'), staffPoll('poll-b')]);
+      service.loadPollStudentLinks('poll-a');
+      httpMock.expectOne(linksUrl('poll-a')).flush(links('poll-a'));
+
+      service.deleteSchedulePoll('poll-a');
+      httpMock.expectOne(`${pollsUrl}/poll-a`).flush(null, { status: 204, statusText: 'No Content' });
+
+      expect(service.pollStudentLinks()).toBeNull();
+    });
+  });
+
+  describe('refreshSchedulePoll()', () => {
+    const pollUrl = (id: string): string => `${pollsUrl}/${id}`;
+
+    beforeEach(() => {
+      httpMock.expectOne(`${baseUrl}/courses`).flush([]);
+      httpMock.expectOne(`${baseUrl}/students`).flush([]);
+      httpMock.expectOne(`${baseUrl}/sessions`).flush([]);
+      auth.currentUser.set(teacher);
+      service.loadSchedulePolls();
+      httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a'), staffPoll('poll-b')]);
+    });
+
+    afterEach(() => {
+      httpMock.verify();
+    });
+
+    it('GET /{id} 並以回應取代清單中之該筆，不更動順序與選取', () => {
+      service.selectPoll('poll-b');
+      service.refreshSchedulePoll('poll-b');
+      const req = httpMock.expectOne(pollUrl('poll-b'));
+      expect(req.request.method).toBe('GET');
+      req.flush({ ...staffPoll('poll-b'), totalVoters: 5 });
+
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-a', 'poll-b']);
+      expect(service.currentPoll()?.totalVoters).toBe(5);
+      expect(service.selectedPollId()).toBe('poll-b');
+    });
+
+    it('較舊請求之回應晚到時丟棄，不覆寫任何調查', () => {
+      service.refreshSchedulePoll('poll-a');
+      service.refreshSchedulePoll('poll-b');
+      const older = httpMock.expectOne(pollUrl('poll-a'));
+      const newer = httpMock.expectOne(pollUrl('poll-b'));
+
+      newer.flush({ ...staffPoll('poll-b'), totalVoters: 7 });
+      older.flush({ ...staffPoll('poll-a'), totalVoters: 9 });
+
+      expect(service.schedulePolls().find(p => p.id === 'poll-b')?.totalVoters).toBe(7);
+      expect(service.schedulePolls().find(p => p.id === 'poll-a')?.totalVoters).toBe(2);
+    });
+
+    it('失敗時保留既有調查資料；調查已自清單移除時不重新加入', () => {
+      service.refreshSchedulePoll('poll-a');
+      httpMock.expectOne(pollUrl('poll-a')).flush(null, { status: 500, statusText: 'Internal Server Error' });
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-a', 'poll-b']);
+      expect(service.pollActionResult()).toBeNull();
+
+      service.refreshSchedulePoll('poll-a');
+      const req = httpMock.expectOne(pollUrl('poll-a'));
+      service.schedulePolls.update(list => list.filter(p => p.id !== 'poll-a'));
+      req.flush(staffPoll('poll-a'));
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-b']);
+    });
+
+    it('學員身分不發出請求', () => {
+      auth.currentUser.set(student);
+      service.refreshSchedulePoll('poll-a');
+      httpMock.expectNone(pollUrl('poll-a'));
+    });
+  });
+
+  describe('importPollSessions()', () => {
+    const importUrl = (id: string): string => `${pollsUrl}/${id}/import-sessions`;
+    const sessionsUrl = `${baseUrl}/sessions`;
+    const drafts: PollImportSessionDraft[] = [
+      { sourceSlotId: 'poll-a-s1', date: '2026-12-05', startTime: '14:00', endTime: '15:30', venueName: 'A 廳' }
+    ];
+    const session = (id: string, sessionIndex: number): ClassSession => ({
+      id, courseId: 'course-1', sessionIndex, date: '2026-12-05', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30',
+      title: `成人優雅芭蕾美姿體雕班 (第 ${sessionIndex} 堂)`, venueName: 'A 廳', venueCost: 2000, teacherFee: 1200,
+      feePerStudent: 500, maxCapacity: 10, minThreshold: 4, status: 'scheduled'
+    });
+
+    beforeEach(() => {
+      httpMock.expectOne(`${baseUrl}/courses`).flush([]);
+      httpMock.expectOne(`${baseUrl}/students`).flush([]);
+      httpMock.expectOne(sessionsUrl).flush([]);
+      service.sessions.set([session('session-old', 1)]);
+      auth.currentUser.set(teacher);
+      service.loadSchedulePolls();
+      httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a', 'closed'), staffPoll('poll-b', 'closed')]);
+    });
+
+    afterEach(() => {
+      httpMock.verify();
+    });
+
+    it('成功時 POST 草稿、以回應更新調查，並重新 GET /sessions 同步伺服器重排後之課堂', () => {
+      service.importPollSessions('poll-a', drafts);
+      expect(service.importingPollId()).toBe('poll-a');
+
+      const req = httpMock.expectOne(importUrl('poll-a'));
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body).toEqual({ sessions: drafts });
+      req.flush(
+        { poll: { ...staffPoll('poll-a', 'closed'), importedAt: '2026-12-22T09:00:00' }, createdSessions: [session('session-new', 1)] },
+        { status: 201, statusText: 'Created' }
+      );
+
+      expect(service.importingPollId()).toBeNull();
+      expect(service.schedulePolls().find(p => p.id === 'poll-a')?.importedAt).toBe('2026-12-22T09:00:00');
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-a', 'poll-b']);
+      expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'import', type: 'success', pollId: 'poll-a' }));
+
+      httpMock.expectOne(sessionsUrl).flush([session('session-new', 1), session('session-old', 2)]);
+      expect(service.sessions().map(s => [s.id, s.sessionIndex])).toEqual([['session-new', 1], ['session-old', 2]]);
+    });
+
+    it('成功後重新取得課堂失敗時，改為併入回應中新建之課堂且不拋錯', () => {
+      service.importPollSessions('poll-a', drafts);
+      httpMock.expectOne(importUrl('poll-a')).flush(
+        { poll: { ...staffPoll('poll-a', 'closed'), importedAt: '2026-12-22T09:00:00' }, createdSessions: [session('session-new', 2)] },
+        { status: 201, statusText: 'Created' }
+      );
+      httpMock.expectOne(sessionsUrl).flush(null, { status: 500, statusText: 'Internal Server Error' });
+
+      expect(service.sessions().map(s => s.id)).toEqual(['session-old', 'session-new']);
+      expect(service.pollActionResult()?.type).toBe('success');
+    });
+
+    it('請求進行中再次呼叫不重複送出（單飛鎖定）', () => {
+      service.importPollSessions('poll-a', drafts);
+      service.importPollSessions('poll-a', drafts);
+      service.importPollSessions('poll-b', drafts);
+
+      httpMock.expectNone(importUrl('poll-b'));
+      const reqs = httpMock.match(importUrl('poll-a'));
+      expect(reqs.length).toBe(1);
+      reqs[0].flush(null, { status: 500, statusText: 'Internal Server Error' });
+      expect(service.importingPollId()).toBeNull();
+    });
+
+    it('409（已由他人匯入）時透傳後端 detail，並重新取得該調查使 importedAt 到位', () => {
+      const detail = '此調查已匯入課程，不可重複匯入';
+      service.importPollSessions('poll-a', drafts);
+      httpMock.expectOne(importUrl('poll-a')).flush({ detail }, { status: 409, statusText: 'Conflict' });
+
+      expect(service.pollActionResult()).toEqual(jasmine.objectContaining({
+        action: 'import', type: 'error', message: detail, pollId: 'poll-a'
+      }));
+      const refresh = httpMock.expectOne(`${pollsUrl}/poll-a`);
+      expect(refresh.request.method).toBe('GET');
+      refresh.flush({ ...staffPoll('poll-a', 'closed'), importedAt: '2026-12-22T08:00:00' });
+
+      expect(service.schedulePolls().find(p => p.id === 'poll-a')?.importedAt).toBe('2026-12-22T08:00:00');
+      expect(service.schedulePolls().map(p => p.id)).toEqual(['poll-a', 'poll-b']);
+      expect(service.pollActionResult()?.message).toBe(detail);
+      httpMock.expectNone(sessionsUrl);
+    });
+
+    it('409 時透傳後端 detail，且不更動 schedulePolls 與 sessions（保留期間之其他異動）', () => {
+      const detail = '有 1 筆課堂草稿與該課程既有課堂時間重疊，已取消本次匯入';
+      service.importPollSessions('poll-a', drafts);
+      const req = httpMock.expectOne(importUrl('poll-a'));
+      // 請求進行中之其他異動須被保留
+      service.sessions.update(list => [...list, session('session-concurrent', 2)]);
+      req.flush({ detail }, { status: 409, statusText: 'Conflict' });
+
+      expect(service.pollActionResult()).toEqual(jasmine.objectContaining({
+        action: 'import', type: 'error', message: detail, pollId: 'poll-a'
+      }));
+      expect(service.importingPollId()).toBeNull();
+      httpMock.expectOne(`${pollsUrl}/poll-a`).flush(staffPoll('poll-a', 'closed'));
+      expect(service.schedulePolls().find(p => p.id === 'poll-a')?.importedAt).toBeUndefined();
+      expect(service.sessions().map(s => s.id)).toEqual(['session-old', 'session-concurrent']);
+      httpMock.expectNone(sessionsUrl);
+    });
+
+    it('其他錯誤（500）回報預設訊息且不更動狀態', () => {
+      service.importPollSessions('poll-a', drafts);
+      httpMock.expectOne(importUrl('poll-a')).flush(null, { status: 500, statusText: 'Internal Server Error' });
+
+      expect(service.pollActionResult()).toEqual(jasmine.objectContaining({
+        action: 'import', type: 'error', message: '匯入課堂失敗，請稍後再試'
+      }));
+      expect(service.sessions().map(s => s.id)).toEqual(['session-old']);
+      httpMock.expectNone(sessionsUrl);
     });
   });
 

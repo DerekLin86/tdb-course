@@ -1,0 +1,155 @@
+<div class="public-poll-page">
+  @switch (loadState()) {
+    @case ('loading') {
+      <section class="public-poll-state-card" aria-live="polite">
+        <p class="state-text">調查資料載入中…</p>
+      </section>
+    }
+    @case ('not-found') {
+      <section class="public-poll-state-card link-invalid-card" role="alert">
+        <h1 class="state-title">連結無法使用</h1>
+        <p class="state-text">找不到此意願調查連結，可能連結無效或調查已刪除</p>
+      </section>
+    }
+    @case ('error') {
+      <section class="public-poll-state-card load-error-card" role="alert">
+        <h1 class="state-title">暫時無法顯示調查</h1>
+        <p class="state-text">{{ loadError() }}</p>
+        <button type="button" class="primary-submit-btn reload-btn" (click)="reload()">重新載入</button>
+      </section>
+    }
+    @default {
+      @if (poll(); as poll) {
+        <header class="public-poll-header">
+          <p class="student-greeting"><span class="student-name">{{ poll.studentName }}</span> 您好，這是您的專屬填寫連結</p>
+          @if (poll.courseTitle) {
+            <p class="course-title">{{ poll.courseTitle }}</p>
+          }
+          <div class="poll-headline">
+            <h1 class="poll-name">{{ poll.title }}</h1>
+            <span class="status-chip" [class.closed]="poll.status === 'closed'">
+              {{ poll.status === 'open' ? '開放登記中' : '已截止' }}
+            </span>
+          </div>
+          @if (poll.description) {
+            <p class="poll-desc">{{ poll.description }}</p>
+          }
+        </header>
+
+        <section class="slot-selection-panel">
+          <div class="panel-header">
+            <h2 class="panel-title">
+              {{ poll.status === 'open' ? '勾選您可以出席的時段（可複選）' : '候選時段與登記人數' }}
+            </h2>
+            @if (poll.status === 'open') {
+              <span class="selection-count">已選擇 {{ selectedSlotIds().length }} 個時段</span>
+            }
+          </div>
+
+          @if (poll.status === 'closed') {
+            <div class="closed-notice" role="status">
+              <span><strong class="closed-state-label">已截止</strong>此調查已結案，目前不接受新填寫或修改。</span>
+            </div>
+
+            <div class="my-answer-box">
+              <span class="my-answer-label">您的作答</span>
+              @if (myAnsweredSlots().length > 0) {
+                <div class="my-answer-chips">
+                  @for (slot of myAnsweredSlots(); track slot.id) {
+                    <span class="my-answer-chip">{{ slot.date }}（{{ slot.dayOfWeek || '候選' }}）{{ slot.startTime }} - {{ slot.endTime }}</span>
+                  }
+                </div>
+              } @else {
+                <span class="my-answer-empty">未作答</span>
+              }
+            </div>
+
+            @if (poll.myComment) {
+              <div class="my-comment-box">
+                <span class="my-answer-label">您的留言</span>
+                <p class="my-comment-text">{{ poll.myComment }}</p>
+              </div>
+            }
+          }
+
+          @if (poll.slots.length > 0) {
+            <div class="slot-cards-grid" role="group" aria-label="候選時段清單">
+              @for (slot of poll.slots; track slot.id) {
+                <button
+                  type="button"
+                  class="slot-card"
+                  [attr.aria-pressed]="isSlotSelected(slot.id)"
+                  [disabled]="poll.status === 'closed'"
+                  [class.selected]="isSlotSelected(slot.id)"
+                  [class.disabled]="poll.status === 'closed'"
+                  [class.confirmed]="poll.status === 'closed' && isConfirmedSlot(poll, slot.id)"
+                  (click)="toggleSlot(slot.id)"
+                >
+                  <span class="slot-card-header">
+                    <span class="date-chip">
+                      <span class="chip-date">{{ slot.date }}</span>
+                      <span class="chip-day">{{ slot.dayOfWeek || '候選' }}</span>
+                    </span>
+                    <span class="custom-checkbox" aria-hidden="true" [class.checked]="isSlotSelected(slot.id)">
+                      @if (isSlotSelected(slot.id)) {
+                        <svg class="check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                      }
+                    </span>
+                  </span>
+
+                  <span class="slot-card-body">
+                    <span class="time-range">{{ slot.startTime }} - {{ slot.endTime }}</span>
+                    <span class="venue-text">{{ slot.venueName || '本校教室' }}</span>
+                  </span>
+
+                  <span class="slot-card-footer">
+                    <span class="vote-count-chip" [class.threshold-met]="slot.meetsThreshold">
+                      目前 {{ slot.voteCount }} 人便利出席
+                    </span>
+                    @if (poll.status === 'closed' && isConfirmedSlot(poll, slot.id)) {
+                      <span class="official-slot-tag">正式開課時段</span>
+                    }
+                  </span>
+                </button>
+              }
+            </div>
+          } @else {
+            <p class="no-slots-hint">此調查目前沒有候選時段。</p>
+          }
+
+          @if (poll.status === 'open') {
+            <div class="comment-field">
+              <label class="comment-label" for="publicPollComment">留言（選填）</label>
+              <textarea
+                id="publicPollComment"
+                class="comment-input"
+                rows="3"
+                [attr.maxlength]="commentMaxLength"
+                placeholder="例：平日晚上七點後較方便"
+                [value]="comment()"
+                (input)="onCommentInput($any($event.target).value)"
+              ></textarea>
+            </div>
+          }
+
+          @if (submitError(); as message) {
+            <p class="submit-error" role="alert">{{ message }}</p>
+          }
+          @if (submitSuccess(); as message) {
+            <p class="submit-success" role="status">{{ message }}</p>
+          }
+
+          @if (poll.status === 'open') {
+            <div class="submit-action-bar">
+              <button type="button" class="primary-submit-btn" [disabled]="submitting()" (click)="submitVote()">
+                {{ submitting() ? '送出中…' : (poll.hasResponded ? '更新時段登記' : '確認送出時段登記') }}
+              </button>
+            </div>
+          }
+        </section>
+      }
+    }
+  }
+</div>

@@ -1,0 +1,131 @@
+<div
+  class="import-dialog-backdrop"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="importSessionsModalTitle"
+  (click)="closed.emit()"
+>
+  <div class="import-dialog-card" tabindex="-1" (click)="$event.stopPropagation()" (keydown.escape)="closed.emit()">
+    <div class="import-dialog-header">
+      <h3 class="import-dialog-title" id="importSessionsModalTitle">確認加入課程的課堂</h3>
+      <p class="import-dialog-subtitle">
+        將「{{ poll().title }}」已確認的時段加入{{ course()?.title ? '「' + course()?.title + '」' : '所屬課程' }}。可修改日期、時間與場地，或移除不需要的課堂。
+      </p>
+    </div>
+
+    <div class="import-dialog-body">
+      @if (course(); as c) {
+        <dl class="course-defaults-summary" aria-label="課程預設值">
+          <div class="default-item">
+            <dt>每堂場租</dt>
+            <dd>{{ c.defaultVenueCost }}</dd>
+          </div>
+          <div class="default-item">
+            <dt>每堂師資收入</dt>
+            <dd>{{ c.defaultTeacherFee }}</dd>
+          </div>
+          <div class="default-item">
+            <dt>每堂學費</dt>
+            <dd>{{ c.defaultFeePerStudent }}</dd>
+          </div>
+          <div class="default-item">
+            <dt>開班門檻</dt>
+            <dd>{{ c.minThreshold }} 人</dd>
+          </div>
+        </dl>
+      }
+
+      @if (importDrafts().length > 0) {
+        <ul class="import-draft-list">
+          @for (draft of importDrafts(); track draft.sourceSlotId; let idx = $index) {
+            <li class="import-draft-row">
+              <div class="draft-row-head">
+                <span class="draft-index">第 {{ idx + 1 }} 筆課堂</span>
+                <button
+                  type="button"
+                  class="remove-draft-btn"
+                  [disabled]="importing()"
+                  [attr.aria-label]="'移除第 ' + (idx + 1) + ' 筆課堂'"
+                  (click)="removeDraft(idx)"
+                >
+                  移除
+                </button>
+              </div>
+
+              <div class="draft-fields">
+                <div class="draft-field field-date">
+                  <label class="draft-label" [attr.for]="'importDate_' + draft.sourceSlotId">日期</label>
+                  <input
+                    #importDateInput
+                    [id]="'importDate_' + draft.sourceSlotId"
+                    type="date"
+                    class="draft-input"
+                    required
+                    aria-required="true"
+                    [value]="draft.date"
+                    (input)="updateDraftField(idx, 'date', $any($event.target).value)"
+                  />
+                </div>
+                <div class="draft-field field-time">
+                  <label class="draft-label" [attr.for]="'importStart_' + draft.sourceSlotId">開始時間</label>
+                  <input
+                    [id]="'importStart_' + draft.sourceSlotId"
+                    type="time"
+                    class="draft-input"
+                    required
+                    aria-required="true"
+                    [value]="draft.startTime"
+                    (input)="updateDraftField(idx, 'startTime', $any($event.target).value)"
+                  />
+                </div>
+                <div class="draft-field field-time">
+                  <label class="draft-label" [attr.for]="'importEnd_' + draft.sourceSlotId">結束時間</label>
+                  <input
+                    [id]="'importEnd_' + draft.sourceSlotId"
+                    type="time"
+                    class="draft-input"
+                    required
+                    aria-required="true"
+                    [value]="draft.endTime"
+                    (input)="updateDraftField(idx, 'endTime', $any($event.target).value)"
+                  />
+                </div>
+                <div class="draft-field field-venue">
+                  <label class="draft-label" [attr.for]="'importVenue_' + draft.sourceSlotId">場地</label>
+                  <input
+                    [id]="'importVenue_' + draft.sourceSlotId"
+                    type="text"
+                    class="draft-input"
+                    required
+                    aria-required="true"
+                    [attr.maxlength]="venueMaxLength"
+                    [value]="draft.venueName"
+                    (input)="updateDraftField(idx, 'venueName', $any($event.target).value)"
+                  />
+                </div>
+              </div>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="import-empty-hint">已移除所有課堂草稿，沒有可加入課程的課堂。</p>
+      }
+    </div>
+
+    @if (visibleError(); as message) {
+      <p class="import-error" role="alert">{{ message }}</p>
+    }
+
+    <div class="import-dialog-footer">
+      <button #importCancelBtn type="button" class="import-cancel-btn" (click)="closed.emit()">取消</button>
+      <button
+        type="button"
+        class="import-confirm-btn"
+        [disabled]="importing() || importDrafts().length === 0"
+        (click)="submitImport()"
+      >
+        {{ importing() ? '加入中…' : '確認加入課程' }}
+      </button>
+    </div>
+  </div>
+</div>

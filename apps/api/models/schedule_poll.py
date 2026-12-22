@@ -1,6 +1,15 @@
-"""Database models for REQ-002: Schedule Polls, Time Slots, and Poll Responses."""
+"""Database models for REQ-002: Schedule Polls, Time Slots, Poll Responses, and Student Links."""
 from datetime import datetime
-from database import Base, Column, DateTime, Integer, String, Text
+from database import (
+    Base,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 
 
 class SchedulePoll(Base):
@@ -33,6 +42,8 @@ class SchedulePoll(Base):
         default=lambda: datetime.now().isoformat(),
         nullable=False,
     )
+    # Set once when the confirmed slots are imported as class sessions; NULL = not imported.
+    imported_at = Column(DateTime(), nullable=True, default=None)
 
 
 class PollTimeSlot(Base):
@@ -80,6 +91,39 @@ class PollResponse(Base):
     student_name = Column(String(), nullable=False)
     comment = Column(Text(), nullable=True, default="")
     voted_at = Column(
+        DateTime(),
+        default=lambda: datetime.now().isoformat(),
+        nullable=False,
+    )
+
+
+class PollStudentLink(Base):
+    """Personal, unguessable poll link of one student: one row per (poll, student).
+
+    The home-made ORM emits no FOREIGN KEY DDL, so ``ondelete`` is documentation only and
+    rows are removed explicitly when their poll is deleted.
+    """
+
+    __tablename__ = "poll_student_links"
+    __table_args__ = (
+        UniqueConstraint("poll_id", "student_id", name="uq_poll_student_link"),
+    )
+
+    id = Column(String(), primary_key=True, index=True)
+    poll_id = Column(
+        String(),
+        nullable=False,
+        index=True,
+        foreign_key=ForeignKey("schedule_polls.id", ondelete="CASCADE"),
+    )
+    student_id = Column(
+        String(),
+        nullable=False,
+        index=True,
+        foreign_key=ForeignKey("students.id", ondelete="CASCADE"),
+    )
+    token = Column(String(), nullable=False, unique=True, index=True)
+    created_at = Column(
         DateTime(),
         default=lambda: datetime.now().isoformat(),
         nullable=False,

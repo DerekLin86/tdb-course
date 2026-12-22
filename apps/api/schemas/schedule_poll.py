@@ -1,7 +1,35 @@
 """Pydantic v2 schemas for schedule polls, slot options, and voting contracts."""
-from typing import List, Optional
-from pydantic import Field
+from datetime import datetime
+from typing import Annotated, List, Optional
+from pydantic import Field, StringConstraints, field_validator, model_validator
 from .base import CamelModel
+from .session import ClassSessionResponse
+
+MAX_VOTE_SLOT_IDS = 50
+MAX_IMPORT_SESSIONS = 50
+
+SlotIdStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+PollCommentStr = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+SessionDateStr = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+]
+SessionTimeStr = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{1,2}:[0-9]{2}$"),
+]
+SessionVenueStr = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
+]
+
+
+def _minutes_of_day(hhmm: str) -> int:
+    """Convert "H:MM" / "HH:MM" to minutes after midnight; raise ValueError outside 00:00-23:59."""
+    hours, minutes = (int(part) for part in hhmm.split(":"))
+    if hours > 23 or minutes > 59:
+        raise ValueError("時間須介於 00:00 與 23:59 之間")
+    return hours * 60 + minutes
 
 
 class PollTimeSlotInput(CamelModel):
@@ -93,6 +121,7 @@ class SchedulePollResponse(CamelModel):
     updated_at: Optional[str] = None
     slots: List[PollTimeSlotResponse] = Field(default_factory=list)
     total_voters: int = 0
+    imported_at: Optional[str] = None
 
 
 class StudentPollSlotView(CamelModel):
@@ -153,3 +182,80 @@ class SchedulePollSummaryResponse(CamelModel):
     total_voters: int
     recommended_slot_id: Optional[str] = None
     ranked_slots: List[PollTimeSlotResponse] = Field(default_factory=list)
+
+
+class PollStudentLinkItem(CamelModel):
+    """Staff view of one student's personal poll link and what that student answered."""
+
+    student_id: str
+    student_name: str
+    phone: Optional[str] = None
+    token: str
+    has_responded: bool = False
+    selected_slot_ids: List[str] = Field(default_factory=list)
+    comment: str = ""
+    voted_at: Optional[str] = None
+
+
+class PollStudentLinksResponse(CamelModel):
+    """Personal links of a poll's actively enrolled students with response totals."""
+
+    poll_id: str
+    course_id: Optional[str] = None
+    total_students: int = 0
+    responded_count: int = 0
+    items: List[PollStudentLinkItem] = Field(default_factory=list)
+
+
+class PublicStudentPollResponse(StudentSchedulePollResponse):
+    """Poll view served through a personal link: the student view plus the link owner's name."""
+
+    student_name: str
+
+
+class PublicPollVoteRequest(CamelModel):
+    """Vote submitted through a personal link; the voter is always the link's student."""
+
+    slot_ids: Annotated[List[SlotIdStr], Field(min_length=1, max_length=MAX_VOTE_SLOT_IDS)]
+    comment: PollCommentStr = ""
+
+
+class PollImportSessionDraft(CamelModel):
+    """One class session to create from a confirmed poll slot; staff may edit date, time, venue."""
+
+    source_slot_id: SlotIdStr
+    date: SessionDateStr
+    start_time: SessionTimeStr
+    end_time: SessionTimeStr
+    venue_name: SessionVenueStr
+
+    @field_validator("date")
+    @classmethod
+    def _require_calendar_date(cls, value: str) -> str:
+        datetime.strptime(value, "%Y-%m-%d")
+        return value
+
+    @field_validator("start_time", "end_time")
+    @classmethod
+    def _require_time_of_day(cls, value: str) -> str:
+        minutes = _minutes_of_day(value)
+        return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+    @model_validator(mode="after")
+    def _require_start_before_end(self) -> "PollImportSessionDraft":
+        if _minutes_of_day(self.start_time) >= _minutes_of_day(self.end_time):
+            raise ValueError("開始時間必須早於結束時間")
+        return self
+
+
+class PollImportSessionsRequest(CamelModel):
+    """Session drafts to import for a closed poll, at most one per confirmed slot."""
+
+    sessions: Annotated[List[PollImportSessionDraft], Field(max_length=MAX_IMPORT_SESSIONS)]
+
+
+class PollImportSessionsResponse(CamelModel):
+    """Result of importing a closed poll: the updated poll and the sessions created."""
+
+    poll: SchedulePollResponse
+    created_sessions: List[ClassSessionResponse] = Field(default_factory=list)

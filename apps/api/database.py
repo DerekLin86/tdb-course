@@ -4,6 +4,7 @@ Implements standard SQLAlchemy-compatible ORM patterns using SQLite.
 """
 from __future__ import annotations
 import os
+import secrets
 import sqlite3
 import threading
 import uuid
@@ -738,6 +739,55 @@ def backfill_teacher_profiles(engine: Engine) -> int:
         return 1
 
 
+def backfill_poll_student_links(engine: Engine) -> int:
+    """Idempotently issues the personal poll link of every active student of each open poll.
+    Covers open polls bound to a course; closed polls and polls without a course get none.
+    An existing (poll, student) link is never touched, so its token stays valid and a second
+    run inserts nothing. Returns the number of links inserted.
+    """
+    from models.schedule_poll import PollStudentLink
+
+    with engine._lock:
+        conn = engine.get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT p.id AS poll_id, ce.student_id AS student_id
+            FROM schedule_polls p
+            JOIN course_enrollments ce ON ce.course_id = p.course_id AND ce.status = 'active'
+            JOIN students s ON s.id = ce.student_id
+            WHERE p.status = 'open'
+              AND p.course_id IS NOT NULL
+              AND p.course_id != ''
+              AND NOT EXISTS (
+                  SELECT 1 FROM poll_student_links l
+                  WHERE l.poll_id = p.id AND l.student_id = ce.student_id
+              )
+            ORDER BY p.id, ce.student_id;
+            """
+        )
+        missing = cur.fetchall()
+        if not missing:
+            return 0
+
+        session = Session(engine)
+        for row in missing:
+            new_id = f"plink-{uuid.uuid4().hex}"
+            assert session.get(PollStudentLink, new_id) is None, "poll student link id collision"
+            session.add(PollStudentLink(
+                id=new_id,
+                poll_id=row["poll_id"],
+                student_id=row["student_id"],
+                token=secrets.token_urlsafe(32),
+            ))
+        try:
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        return len(missing)
+
+
 ADMIN_PASSWORD_MIN_LENGTH = 8
 
 
@@ -928,7 +978,7 @@ def init_db(seed: bool = True, force_seed: bool = False) -> None:
     from models.attendance import AttendanceRecord
     from models.course import Course
     from models.course_enrollment import CourseEnrollment
-    from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse
+    from models.schedule_poll import SchedulePoll, PollTimeSlot, PollResponse, PollStudentLink
     from models.teacher_profile import TeacherProfileModel
     from seed import seed_mock_data
 
@@ -957,6 +1007,11 @@ def init_db(seed: bool = True, force_seed: bool = False) -> None:
         backfill_pricing_defaults(engine)
     except Exception as e:
         print(f"Warning: backfill_pricing_defaults skipped or failed: {e}")
+
+    try:
+        backfill_poll_student_links(engine)
+    except Exception as e:
+        print(f"Warning: backfill_poll_student_links skipped or failed: {e}")
 
     if is_production() and not force_seed:
         return
