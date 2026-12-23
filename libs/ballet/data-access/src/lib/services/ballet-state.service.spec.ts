@@ -1378,6 +1378,150 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
       expect(service.pendingPackAdjustIds().size).toBe(0);
     });
   });
+
+  describe('addStudent() 建立同步狀態與失敗回滾', () => {
+    let response$: Subject<StudentWithActivePack>;
+
+    const createError = (status: number, detail?: string): HttpErrorResponse =>
+      new HttpErrorResponse({ status, statusText: 'Error', error: detail ? { detail } : null });
+
+    beforeEach(() => {
+      service.refreshFromBackend();
+      service.sessions.set([{ ...mockSessions[0], id: 'session-roll-1', courseId: 'course-1' }]);
+      response$ = new Subject<StudentWithActivePack>();
+      mockApi.createStudent.and.returnValue(response$);
+      mockApi.enrollStudentInCourse = jasmine.createSpy('enrollStudentInCourse').and.returnValue(EMPTY);
+      service.lastSyncError.set(null);
+    });
+
+    it('API 回傳 409 時應移除該學員及其票卡、期班名冊與出勤紀錄，並保留請求期間新增之其他學員', () => {
+      let randomSeq = 0;
+      spyOn(Math, 'random').and.callFake(() => (randomSeq++ % 1000) / 1000);
+
+      const failed = service.addStudent({ name: '衝突學員', phone: '0911-000-111', initialPackType: '5_class' });
+      service.enrollStudentInCourse('course-1', failed.id);
+
+      expect(service.pendingStudentCreateIds().has(failed.id)).toBeTrue();
+      expect(service.ticketPacks().some(p => p.studentId === failed.id)).toBeTrue();
+      expect(service.courseEnrollments().some(e => e.studentId === failed.id)).toBeTrue();
+      expect(service.attendance().some(a => a.studentId === failed.id)).toBeTrue();
+
+      mockApi.createStudent.and.returnValue(of(mockStudents[0]));
+      const concurrent = service.addStudent({ name: '並行學員', initialPackType: '10_class' });
+      expect(concurrent.id).not.toBe(failed.id);
+
+      response$.error(createError(409, '電話號碼或學員 ID 已存在'));
+
+      expect(service.students().some(s => s.id === failed.id)).toBeFalse();
+      expect(service.ticketPacks().some(p => p.studentId === failed.id)).toBeFalse();
+      expect(service.courseEnrollments().some(e => e.studentId === failed.id)).toBeFalse();
+      expect(service.attendance().some(a => a.studentId === failed.id)).toBeFalse();
+
+      expect(service.students().some(s => s.id === concurrent.id)).toBeTrue();
+      expect(service.ticketPacks().some(p => p.studentId === concurrent.id)).toBeTrue();
+      expect(service.students().some(s => s.id === 'stu-remote-1')).toBeTrue();
+
+      expect(service.studentCreateError()).toBe('新增學員【衝突學員】失敗：電話號碼或學員 ID 已存在');
+      expect(service.pendingStudentCreateIds().has(failed.id)).toBeFalse();
+      expect(service.lastSyncError()).toBeTruthy();
+      expect(mockApi.purchaseTicketPack).not.toHaveBeenCalledWith(jasmine.objectContaining({ studentId: failed.id }));
+    });
+
+    it('API 回傳 500 時應回滾並顯示後端 detail；無 detail 時顯示預設訊息', () => {
+      const withDetail = service.addStudent({ name: '失敗學員', initialPackType: '5_class' });
+      response$.error(createError(500, '學員建立失敗，請稍後再試'));
+
+      expect(service.students().some(s => s.id === withDetail.id)).toBeFalse();
+      expect(service.ticketPacks().some(p => p.studentId === withDetail.id)).toBeFalse();
+      expect(service.studentCreateError()).toBe('新增學員【失敗學員】失敗：學員建立失敗，請稍後再試');
+      expect(service.pendingStudentCreateIds().size).toBe(0);
+
+      mockApi.createStudent.and.returnValue(throwError(() => createError(500)));
+      const withoutDetail = service.addStudent({ name: '無細節學員' });
+
+      expect(service.students().some(s => s.id === withoutDetail.id)).toBeFalse();
+      expect(service.studentCreateError()).toBe('新增學員【無細節學員】失敗：伺服器發生錯誤');
+      expect(service.pendingStudentCreateIds().size).toBe(0);
+    });
+
+    it('建立失敗之學員若為目前選取學員，應改選其餘學員', () => {
+      const failed = service.addStudent({ name: '選取中學員' });
+      service.selectedStudentId.set(failed.id);
+
+      response$.error(createError(400, '目前系統需填寫電話才能新增學員，請填寫電話後再試'));
+
+      expect(service.selectedStudentId()).toBe('stu-remote-1');
+    });
+
+    it('伺服器無法連線（status 0 / 502 / 503 / 504 或非 HTTP 錯誤）時應保留本地學員與票卡，並提示尚未同步', () => {
+      const offlineErrors: unknown[] = [
+        new HttpErrorResponse({ status: 0, statusText: 'Unknown Error' }),
+        new HttpErrorResponse({ status: 502, statusText: 'Bad Gateway' }),
+        new HttpErrorResponse({ status: 503, statusText: 'Service Unavailable' }),
+        new HttpErrorResponse({ status: 504, statusText: 'Gateway Timeout' }),
+        new Error('連線拒絕')
+      ];
+      for (const offlineErr of offlineErrors) {
+        service.studentCreateError.set(null);
+        mockApi.createStudent.and.returnValue(throwError(() => offlineErr));
+
+        const kept = service.addStudent({ name: '離線學員', initialPackType: '5_class' });
+
+        expect(service.students().some(s => s.id === kept.id)).toBeTrue();
+        expect(service.ticketPacks().some(p => p.studentId === kept.id)).toBeTrue();
+        expect(service.studentCreateError()).toBe('無法連線伺服器，學員【離線學員】尚未同步');
+        expect(service.pendingStudentCreateIds().size).toBe(0);
+      }
+      expect(service.lastSyncError()).toBeTruthy();
+    });
+
+    it('建立成功時 pendingStudentCreateIds 於請求期間包含該 id，完成後清空且 studentCreateError 為 null', () => {
+      const created = service.addStudent({ name: '成功學員', initialPackType: '5_class' });
+
+      expect(service.pendingStudentCreateIds().has(created.id)).toBeTrue();
+
+      response$.next({ ...mockStudents[0], id: created.id, name: '成功學員' });
+      response$.complete();
+
+      expect(service.pendingStudentCreateIds().size).toBe(0);
+      expect(service.studentCreateError()).toBeNull();
+      expect(service.students().some(s => s.id === created.id)).toBeTrue();
+      expect(mockApi.purchaseTicketPack).toHaveBeenCalledWith(jasmine.objectContaining({ studentId: created.id }));
+    });
+
+    it('再次新增學員時應清除上一次的 studentCreateError', () => {
+      service.studentCreateError.set('新增學員【舊學員】失敗：伺服器發生錯誤');
+
+      service.addStudent({ name: '下一位學員' });
+
+      expect(service.studentCreateError()).toBeNull();
+    });
+
+    it('syncToApi 為 false 時不應呼叫 API、標記同步中或清除既有 studentCreateError', () => {
+      mockApi.createStudent.calls.reset();
+      service.studentCreateError.set('新增學員【舊學員】失敗：伺服器發生錯誤');
+
+      const local = service.addStudent({ name: '僅本地學員' }, false);
+
+      expect(mockApi.createStudent).not.toHaveBeenCalled();
+      expect(service.pendingStudentCreateIds().has(local.id)).toBeFalse();
+      expect(service.studentCreateError()).toBe('新增學員【舊學員】失敗：伺服器發生錯誤');
+    });
+
+    it('deleteStudent() 應移除學員、票卡與出勤紀錄，但保留其期班名冊', () => {
+      service.courseEnrollments.set([
+        { id: 'enr-course-1-stu-remote-1', courseId: 'course-1', studentId: 'stu-remote-1', enrolledAt: '2026-09-01', status: 'active' }
+      ]);
+      service.attendance.set([{ ...mockAttendance[0] }]);
+
+      service.deleteStudent('stu-remote-1');
+
+      expect(service.students().some(s => s.id === 'stu-remote-1')).toBeFalse();
+      expect(service.ticketPacks().some(p => p.studentId === 'stu-remote-1')).toBeFalse();
+      expect(service.attendance().some(a => a.studentId === 'stu-remote-1')).toBeFalse();
+      expect(service.courseEnrollments().some(e => e.studentId === 'stu-remote-1')).toBeTrue();
+    });
+  });
 });
 
 describe('【多堂課課程關聯、全期財務損益與學員出勤進度】', () => {

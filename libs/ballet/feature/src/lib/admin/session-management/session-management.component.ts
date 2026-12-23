@@ -10,7 +10,7 @@ import {
   CreateClassSessionParams,
   AuthService
 } from '@libs/ballet/data-access';
-import { MultiDateCalendarComponent } from '@libs/shared/ui';
+import { DismissibleAlertComponent, MultiDateCalendarComponent } from '@libs/shared/ui';
 
 export interface PreviewSessionItem {
   sessionIndex: number;
@@ -31,7 +31,7 @@ export interface PreviewSessionItem {
 @Component({
   selector: 'app-session-management',
   standalone: true,
-  imports: [CommonModule, FormsModule, MultiDateCalendarComponent],
+  imports: [CommonModule, FormsModule, MultiDateCalendarComponent, DismissibleAlertComponent],
   templateUrl: './session-management.component.html',
   styleUrls: ['./session-management.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -39,6 +39,10 @@ export interface PreviewSessionItem {
 export class SessionManagementComponent {
   readonly state = inject(BalletStateService);
   readonly authService = inject(AuthService);
+
+  constructor() {
+    this.state.studentCreateError.set(null);
+  }
 
   readonly courses = this.state.courses;
   readonly currentCourse = this.state.currentCourse;

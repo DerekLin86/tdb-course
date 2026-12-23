@@ -14,6 +14,14 @@
     </div>
   </header>
 
+  @if (state.studentCreateError(); as msg) {
+    <app-dismissible-alert
+      [message]="msg"
+      dismissLabel="關閉新增學員錯誤訊息"
+      (dismissed)="state.studentCreateError.set(null)"
+    />
+  }
+
   <!-- 期班層級：期班切換與全期營運統計 -->
   <div class="scope-block scope-course">
     <div class="scope-toolbar">

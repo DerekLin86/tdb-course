@@ -198,6 +198,109 @@ describe('StudentManagementComponent (票卡管理員權限與逐堂微調)', ()
     });
   });
 
+  describe('新增學員同步失敗提示與建立中停用操作', () => {
+    const detailButtons = (): HTMLButtonElement[] =>
+      Array.from(
+        el().querySelectorAll<HTMLButtonElement>(
+          '.btn-profile-edit, .btn-profile-delete, .btn-save-notes, .btn-quick-pack, .btn-pack-adjust'
+        )
+      );
+
+    it('studentCreateError 為 null 時不應渲染 app-dismissible-alert', () => {
+      render(ADMIN_USER);
+
+      expect(el().querySelector('app-dismissible-alert')).toBeNull();
+    });
+
+    it('studentCreateError 有值時應以 role="alert" 顯示訊息', () => {
+      render(ADMIN_USER);
+
+      state.studentCreateError.set('新增學員【王小美】失敗：電話號碼或學員 ID 已存在');
+      fixture.detectChanges();
+
+      const alertEl = el().querySelector('app-dismissible-alert [role="alert"]');
+      expect(alertEl).toBeTruthy();
+      expect(alertEl!.textContent).toContain('新增學員【王小美】失敗：電話號碼或學員 ID 已存在');
+    });
+
+    it('點擊關閉按鈕應清除 studentCreateError 並移除提示', () => {
+      render(ADMIN_USER);
+      state.studentCreateError.set('無法連線伺服器，學員【王小美】尚未同步');
+      fixture.detectChanges();
+
+      const dismiss = el().querySelector<HTMLButtonElement>('app-dismissible-alert button')!;
+      expect(dismiss.getAttribute('aria-label')).toBe('關閉新增學員錯誤訊息');
+      dismiss.click();
+      fixture.detectChanges();
+
+      expect(state.studentCreateError()).toBeNull();
+      expect(el().querySelector('app-dismissible-alert')).toBeNull();
+    });
+
+    it('元件建立前殘留的 studentCreateError 不應顯示', () => {
+      state.studentCreateError.set('新增學員【舊學員】失敗：伺服器發生錯誤');
+
+      render(ADMIN_USER);
+
+      expect(state.studentCreateError()).toBeNull();
+      expect(el().querySelector('app-dismissible-alert')).toBeNull();
+    });
+
+    it('submitAddStudent 不應在伺服器回應前跳出成功 alert', () => {
+      render(ADMIN_USER);
+      const alertSpy = spyOn(window, 'alert');
+
+      component.openAddStudentModal();
+      component.newStudentName.set('待同步學員');
+      component.submitAddStudent();
+      fixture.detectChanges();
+
+      expect(alertSpy).not.toHaveBeenCalled();
+      expect(component.showAddStudentModal()).toBeFalse();
+      expect(state.students().some(s => s.name === '待同步學員')).toBeTrue();
+    });
+
+    it('建立中學員之編輯、移除、備註、加購、展延與逐堂微調按鈕皆應 disabled', () => {
+      render(ADMIN_USER);
+      state.pendingStudentCreateIds.set(new Set(['stu-1']));
+      fixture.detectChanges();
+
+      const buttons = detailButtons();
+      expect(el().querySelector('.btn-profile-edit')).toBeTruthy();
+      expect(el().querySelector('.btn-profile-delete')).toBeTruthy();
+      expect(el().querySelector('.btn-save-notes')).toBeTruthy();
+      expect(el().querySelectorAll('.btn-quick-pack').length).toBe(4);
+      expect(el().querySelectorAll('.btn-pack-adjust').length).toBe(4);
+      expect(buttons.every(b => b.disabled)).toBeTrue();
+    });
+
+    it('其他學員建立中時，目前學員之操作按鈕不受影響', () => {
+      render(ADMIN_USER);
+      state.pendingStudentCreateIds.set(new Set(['stu-other']));
+      fixture.detectChanges();
+
+      expect(el().querySelector<HTMLButtonElement>('.btn-profile-edit')!.disabled).toBeFalse();
+      expect(el().querySelector<HTMLButtonElement>('.btn-profile-delete')!.disabled).toBeFalse();
+      expect(el().querySelector<HTMLButtonElement>('.btn-save-notes')!.disabled).toBeFalse();
+      expect(el().querySelector<HTMLButtonElement>('.btn-quick-5')!.disabled).toBeFalse();
+      expect(el().querySelector<HTMLButtonElement>('.btn-quick-10')!.disabled).toBeFalse();
+      expect(el().querySelector<HTMLButtonElement>('.btn-quick-extend')!.disabled).toBeFalse();
+      const [activeRow] = packRows();
+      expect(activeRow.querySelector<HTMLButtonElement>('.btn-pack-decrease')!.disabled).toBeFalse();
+      expect(activeRow.querySelector<HTMLButtonElement>('.btn-pack-increase')!.disabled).toBeFalse();
+    });
+
+    it('授課老師檢視建立中學員時，編輯、移除與備註按鈕亦應 disabled', () => {
+      render(TEACHER_USER);
+      state.pendingStudentCreateIds.set(new Set(['stu-1']));
+      fixture.detectChanges();
+
+      expect(el().querySelector<HTMLButtonElement>('.btn-profile-edit')!.disabled).toBeTrue();
+      expect(el().querySelector<HTMLButtonElement>('.btn-profile-delete')!.disabled).toBeTrue();
+      expect(el().querySelector<HTMLButtonElement>('.btn-save-notes')!.disabled).toBeTrue();
+    });
+  });
+
   describe('授課老師 (teacher)', () => {
     beforeEach(() => render(TEACHER_USER));
 

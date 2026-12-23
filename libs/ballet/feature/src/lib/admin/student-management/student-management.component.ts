@@ -9,11 +9,12 @@ import {
   TicketPackAdjustDelta,
   StudentAttendanceHistoryItem
 } from '@libs/ballet/data-access';
+import { DismissibleAlertComponent } from '@libs/shared/ui';
 
 @Component({
   selector: 'app-student-management',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, DismissibleAlertComponent],
   templateUrl: './student-management.component.html',
   styleUrls: ['./student-management.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -128,6 +129,8 @@ export class StudentManagementComponent {
   );
 
   constructor() {
+    this.state.studentCreateError.set(null);
+
     // 監聽選取學員變動，同步載入該學員最新備註
     effect(() => {
       const stu = this.selectedStudentForHistory();
@@ -197,7 +200,7 @@ export class StudentManagementComponent {
       }
     }
 
-    const created = this.state.addStudent({
+    this.state.addStudent({
       name,
       phone: phone || undefined,
       emergencyContact: emergencyContact || undefined,
@@ -206,7 +209,6 @@ export class StudentManagementComponent {
     });
 
     this.closeAddStudentModal();
-    alert(`✅ 已成功新增學員【${created.name}】！`);
   }
 
   // 開啟編輯學員彈窗

@@ -43,6 +43,45 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
     });
   });
 
+  describe('1-1. 新增學員同步失敗提示 (Student Create Error Banner)', () => {
+    const el = (): HTMLElement => fixture.nativeElement as HTMLElement;
+
+    it('studentCreateError 為 null 時不應渲染 app-dismissible-alert', () => {
+      expect(el().querySelector('app-dismissible-alert')).toBeNull();
+    });
+
+    it('studentCreateError 有值時應於頁面層級以 role="alert" 顯示訊息，且位於加入學員彈窗之外', () => {
+      stateService.studentCreateError.set('新增學員【王小美】失敗：電話號碼或學員 ID 已存在');
+      fixture.detectChanges();
+
+      const alertEl = el().querySelector('app-dismissible-alert [role="alert"]');
+      expect(alertEl).toBeTruthy();
+      expect(alertEl!.textContent).toContain('新增學員【王小美】失敗：電話號碼或學員 ID 已存在');
+      expect(alertEl!.closest('.modal-backdrop')).toBeNull();
+    });
+
+    it('點擊關閉按鈕應清除 studentCreateError 並移除提示', () => {
+      stateService.studentCreateError.set('無法連線伺服器，學員【王小美】尚未同步');
+      fixture.detectChanges();
+
+      el().querySelector<HTMLButtonElement>('app-dismissible-alert button')!.click();
+      fixture.detectChanges();
+
+      expect(stateService.studentCreateError()).toBeNull();
+      expect(el().querySelector('app-dismissible-alert')).toBeNull();
+    });
+
+    it('元件建立前殘留的 studentCreateError 應於初始化時清除', () => {
+      stateService.studentCreateError.set('新增學員【舊學員】失敗：伺服器發生錯誤');
+
+      const freshFixture = TestBed.createComponent(SessionManagementComponent);
+      freshFixture.detectChanges();
+
+      expect(stateService.studentCreateError()).toBeNull();
+      expect((freshFixture.nativeElement as HTMLElement).querySelector('app-dismissible-alert')).toBeNull();
+    });
+  });
+
   describe('2. 既有學員多選核取清單操作 (Multi-select Checklist Operations)', () => {
     it('toggleStudentSelection 應在學員未選取時加入清單，已選取時自清單移除', () => {
       expect(component.selectedStudentIdsToEnroll()).toEqual([]);

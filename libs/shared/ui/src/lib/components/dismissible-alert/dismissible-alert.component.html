@@ -1,0 +1,11 @@
+<div class="dismissible-alert">
+  <p class="dismissible-alert-text" role="alert">{{ message() }}</p>
+  <button
+    type="button"
+    class="dismissible-alert-dismiss"
+    [attr.aria-label]="dismissLabel()"
+    (click)="dismissed.emit()"
+  >
+    關閉
+  </button>
+</div>

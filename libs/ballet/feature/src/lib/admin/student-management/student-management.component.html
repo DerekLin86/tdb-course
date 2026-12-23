@@ -20,6 +20,14 @@
     </div>
   </header>
 
+  @if (state.studentCreateError(); as msg) {
+    <app-dismissible-alert
+      [message]="msg"
+      dismissLabel="關閉新增學員錯誤訊息"
+      (dismissed)="state.studentCreateError.set(null)"
+    />
+  }
+
   <!-- 學員檔案與歷程 Master-Detail 視圖 -->
   <div class="students-master-detail">
       <!-- 左側 Master 側欄：學員清單與即時搜尋 -->
@@ -119,6 +127,7 @@
                 <button
                   type="button"
                   class="btn-profile-edit"
+                  [disabled]="state.pendingStudentCreateIds().has(stu.id)"
                   (click)="openEditStudentModal(stu)"
                 >
                   ✏️ 修改基本資料
@@ -126,6 +135,7 @@
                 <button
                   type="button"
                   class="btn-profile-delete"
+                  [disabled]="state.pendingStudentCreateIds().has(stu.id)"
                   (click)="handleDeleteStudent(stu)"
                   title="從班級名單中移除學員"
                 >
@@ -156,6 +166,7 @@
                 <button
                   type="button"
                   class="btn-save-notes"
+                  [disabled]="state.pendingStudentCreateIds().has(stu.id)"
                   (click)="saveStudentNotes()"
                 >
                   儲存備註
@@ -206,7 +217,7 @@
                   <button
                     type="button"
                     class="btn-quick-pack btn-quick-trial"
-                    [disabled]="state.hasPurchasedTrial(stu.id)"
+                    [disabled]="state.hasPurchasedTrial(stu.id) || state.pendingStudentCreateIds().has(stu.id)"
                     [class.btn-disabled]="state.hasPurchasedTrial(stu.id)"
                     (click)="handleAddPack(stu, 'trial')"
                     [title]="state.hasPurchasedTrial(stu.id) ? '每位學員終身限購 1 次' : '儲值單堂體驗課 ($400 / 14天)'"
@@ -216,6 +227,7 @@
                   <button
                     type="button"
                     class="btn-quick-pack btn-quick-5"
+                    [disabled]="state.pendingStudentCreateIds().has(stu.id)"
                     (click)="handleAddPack(stu, '5_class')"
                   >
                     ＋ 5 堂卡
@@ -223,6 +235,7 @@
                   <button
                     type="button"
                     class="btn-quick-pack btn-quick-10"
+                    [disabled]="state.pendingStudentCreateIds().has(stu.id)"
                     (click)="handleAddPack(stu, '10_class')"
                   >
                     ＋ 10 堂卡
@@ -231,6 +244,7 @@
                     <button
                       type="button"
                       class="btn-quick-pack btn-quick-extend"
+                      [disabled]="state.pendingStudentCreateIds().has(stu.id)"
                       (click)="handleExtendExpiry(stu)"
                     >
                       展延 30 天
@@ -277,7 +291,7 @@
                               <button
                                 type="button"
                                 class="btn-pack-adjust btn-pack-decrease"
-                                [disabled]="pack.remainingCount <= 0 || state.pendingPackAdjustIds().has(pack.id)"
+                                [disabled]="pack.remainingCount <= 0 || state.pendingPackAdjustIds().has(pack.id) || state.pendingStudentCreateIds().has(stu.id)"
                                 (click)="handleAdjustPack(stu, pack, -1)"
                                 [attr.title]="packAdjustLabel(pack, -1)"
                                 [attr.aria-label]="packAdjustLabel(pack, -1)"
@@ -290,7 +304,7 @@
                               <button
                                 type="button"
                                 class="btn-pack-adjust btn-pack-increase"
-                                [disabled]="state.pendingPackAdjustIds().has(pack.id)"
+                                [disabled]="state.pendingPackAdjustIds().has(pack.id) || state.pendingStudentCreateIds().has(stu.id)"
                                 (click)="handleAdjustPack(stu, pack, 1)"
                                 [attr.title]="packAdjustLabel(pack, 1)"
                                 [attr.aria-label]="packAdjustLabel(pack, 1)"

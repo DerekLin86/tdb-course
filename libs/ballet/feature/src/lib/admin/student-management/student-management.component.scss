@@ -16,7 +16,7 @@
   box-shadow: 0 4px 12px rgba(142, 91, 105, 0.2);
   transition: all 0.2s ease;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: #784855;
     box-shadow: 0 6px 16px rgba(142, 91, 105, 0.3);
     transform: translateY(-1px);
@@ -551,9 +551,14 @@
         align-items: center;
         transition: all 0.15s ease;
 
-        &:hover {
+        &:hover:not(:disabled) {
           background: #f1f5f9;
           border-color: #94a3b8;
+        }
+
+        &:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
         }
       }
 
@@ -572,10 +577,15 @@
         align-items: center;
         gap: 0.35rem;
 
-        &:hover {
+        &:hover:not(:disabled) {
           background: #fee2e2;
           color: #b91c1c;
           transform: translateY(-1px);
+        }
+
+        &:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
         }
       }
     }
@@ -633,6 +643,11 @@
           border-radius: 10px;
           font-size: 0.88rem;
           white-space: nowrap;
+
+          &:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+          }
         }
       }
 

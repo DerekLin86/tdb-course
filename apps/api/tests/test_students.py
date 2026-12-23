@@ -1,6 +1,7 @@
 """apps/api/tests/test_students.py
 Tests for student CRUD, ticket pack purchase, extension, and expiry calculation.
 """
+import sqlite3
 from datetime import date, timedelta
 from typing import Dict, Optional
 import pytest
@@ -606,3 +607,113 @@ def test_adjust_pack_service_rejects_invalid_delta_without_recompute(
     assert pack.status == "depleted"
     assert pack.updated_at == original_updated_at
 
+
+def _rebuild_students_table(
+    db_session: Session,
+    phone_def: str = "TEXT UNIQUE",
+    emergency_contact_def: str = "TEXT",
+) -> None:
+    """Recreates the students table with overridden column constraints."""
+    with db_session.engine._lock:
+        conn = db_session.engine.get_connection()
+        conn.execute("DROP TABLE students")
+        conn.execute(
+            "CREATE TABLE students ("
+            "id TEXT PRIMARY KEY, "
+            "name TEXT NOT NULL, "
+            f"phone {phone_def}, "
+            f"emergency_contact {emergency_contact_def}, "
+            "line_user_id TEXT, "
+            "avatar_url TEXT, "
+            "notes TEXT, "
+            "registered_at TEXT NOT NULL, "
+            "created_at TEXT NOT NULL, "
+            "updated_at TEXT NOT NULL)"
+        )
+        conn.commit()
+
+
+def _student_named(db_session: Session, name: str) -> Optional[Student]:
+    return db_session.query(Student).filter(Student.name == name).first()
+
+
+def test_create_student_without_phone_on_phone_required_schema_returns_400(
+    client: TestClient, db_session: Session
+):
+    """A database whose students.phone is still NOT NULL reports a fixable 400."""
+    _rebuild_students_table(db_session, phone_def="TEXT NOT NULL UNIQUE")
+
+    resp = client.post("/api/v1/students", json={"name": "舊結構無電話學員"})
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "目前系統需填寫電話才能新增學員，請填寫電話後再試"
+    assert _student_named(db_session, "舊結構無電話學員") is None
+
+    retry = client.post(
+        "/api/v1/students", json={"name": "舊結構無電話學員", "phone": "0955-111-222"}
+    )
+    assert retry.status_code == 201
+    assert _student_named(db_session, "舊結構無電話學員") is not None
+
+
+def test_create_student_unique_violation_at_commit_returns_409(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+):
+    """A phone inserted concurrently after the pre-check surfaces as 409 without SQLite text."""
+    def _raise_unique() -> None:
+        raise sqlite3.IntegrityError("UNIQUE constraint failed: students.phone")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db_session, "commit", _raise_unique)
+        resp = client.post(
+            "/api/v1/students", json={"name": "並行重複電話學員", "phone": "0955-333-444"}
+        )
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "電話號碼已存在"
+
+    follow_up = client.post(
+        "/api/v1/students", json={"name": "並行後續學員", "phone": "0955-333-555"}
+    )
+    assert follow_up.status_code == 201
+    assert _student_named(db_session, "並行重複電話學員") is None
+
+
+def test_create_student_other_integrity_error_returns_500(
+    client: TestClient, db_session: Session
+):
+    """Integrity errors unrelated to phone or uniqueness are not reported as conflicts."""
+    _rebuild_students_table(db_session, emergency_contact_def="TEXT NOT NULL")
+
+    resp = client.post(
+        "/api/v1/students", json={"name": "其他限制學員", "phone": "0955-555-666"}
+    )
+
+    assert resp.status_code == 500
+    detail = resp.json()["detail"]
+    assert detail == "學員建立失敗，請稍後再試"
+    assert "已存在" not in detail
+    assert "constraint" not in detail
+    assert "students." not in detail
+    assert _student_named(db_session, "其他限制學員") is None
+
+
+def test_create_student_non_integrity_error_is_not_reported_as_conflict(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+):
+    """Unexpected commit failures propagate instead of being converted to 409."""
+    def _raise_runtime() -> None:
+        raise RuntimeError("commit failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db_session, "commit", _raise_runtime)
+        with pytest.raises(RuntimeError):
+            client.post(
+                "/api/v1/students", json={"name": "非完整性錯誤學員", "phone": "0955-777-888"}
+            )
+
+    follow_up = client.post(
+        "/api/v1/students", json={"name": "錯誤後續學員", "phone": "0955-777-999"}
+    )
+    assert follow_up.status_code == 201
+    assert _student_named(db_session, "非完整性錯誤學員") is None

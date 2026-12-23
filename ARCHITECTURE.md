@@ -79,7 +79,8 @@ triple-d-ballet-class/
 │           │   │   └── components/
 │           │   │       ├── navbar/            # TDB 極簡導覽列與即時時鐘
 │           │   │       ├── signature-pad/     # 貝茲曲線高平滑手寫簽名板
-│           │   │       └── dev-role-switcher/ # 開發除錯角色切換器
+│           │   │       ├── dev-role-switcher/ # 開發除錯角色切換器
+│           │   │       └── dismissible-alert/ # 可關閉的錯誤提示橫幅 (role="alert")
 │           │   └── index.ts         # 唯一對外導出進入點 (@libs/shared/ui)
 │           └── project.json
 ├── nx.json                          # Nx 設定 (defaultBase: main, useDaemonProcess: false)
@@ -174,6 +175,7 @@ npm run validate:pr
 | **簽名板元件單元測試** | [`libs/shared/ui/src/lib/components/signature-pad/signature-pad.component.spec.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/signature-pad/signature-pad.component.spec.ts) |
 | **TDB 極簡導覽列 UI** | [`libs/shared/ui/src/lib/components/navbar/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/navbar/) |
 | **開發模式角色切換器 UI (Dev Role Switcher)** | [`libs/shared/ui/src/lib/components/dev-role-switcher/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/dev-role-switcher/) |
+| **可關閉提示橫幅 UI (Dismissible Alert)** | [`libs/shared/ui/src/lib/components/dismissible-alert/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/dismissible-alert/) |
 | **教室門口 iPad 簽到台** | [`libs/ballet/feature/src/lib/kiosk/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/kiosk/) |
 | **學員個人專區與帳號中心 (Student Portal & Account)** | [`libs/ballet/feature/src/lib/student/student-portal/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/student/student-portal/) |
 | **會員登入頁面 (Login Page)** | [`libs/ballet/feature/src/lib/auth/login/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/feature/src/lib/auth/login/) |

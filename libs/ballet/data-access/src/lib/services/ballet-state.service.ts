@@ -170,6 +170,10 @@ export class BalletStateService {
   readonly pendingPackAdjustIds = signal<ReadonlySet<string>>(new Set());
   /** 票卡逐堂微調遭伺服器拒絕並還原時之提示訊息 */
   readonly packAdjustError = signal<string | null>(null);
+  /** 正在向後端建立中之學員 id（建立完成前停用該學員之編輯、刪除與票卡操作） */
+  readonly pendingStudentCreateIds = signal<ReadonlySet<string>>(new Set());
+  /** 新增學員同步失敗時之提示訊息（伺服器拒絕並已還原，或無法連線而尚未同步） */
+  readonly studentCreateError = signal<string | null>(null);
 
   // 當前選取狀態
   readonly selectedCourseId = signal<string>('course-1');
@@ -1306,8 +1310,11 @@ export class BalletStateService {
 
     // 2. 背景非同步同步至後端 API (先 createStudent 成功後再 purchaseTicketPack，徹底消除 404 Race Condition)
     if (this.api?.isAvailable && syncToApi) {
+      this.studentCreateError.set(null);
+      this.setStudentCreatePending(newId, true);
       this.api.createStudent(newStudent).subscribe({
         next: () => {
+          this.setStudentCreatePending(newId, false);
           if (initialPackResult?.pack) {
             const p = initialPackResult.pack;
             const validityDays = p.type === 'trial' ? 14 : (p.type === '5_class' ? 60 : 100);
@@ -1332,13 +1339,63 @@ export class BalletStateService {
           }
         },
         error: (err) => {
+          this.setStudentCreatePending(newId, false);
           console.warn('Background create student sync failed', err);
-          this.lastSyncError.set(err.message || '新增學員同步失敗');
-        }
+          this.lastSyncError.set(err?.message || '新增學員同步失敗');
+          // 僅伺服器無法連線時保留本地學員；其餘錯誤自「目前」狀態移除本次新增之學員及其關聯資料
+          if (this.isServerUnreachable(err)) {
+            this.studentCreateError.set(`無法連線伺服器，學員【${newStudent.name}】尚未同步`);
+          } else {
+            this.removeStudentLocally(newId, { includeEnrollments: true });
+            this.studentCreateError.set(
+              `新增學員【${newStudent.name}】失敗：${this.extractErrorDetail(err) ?? '伺服器發生錯誤'}`
+            );
+          }
+        },
+        complete: () => this.setStudentCreatePending(newId, false)
       });
     }
 
     return newStudent;
+  }
+
+  private setStudentCreatePending(studentId: string, pending: boolean): void {
+    const current = this.pendingStudentCreateIds();
+    if (current.has(studentId) === pending) return;
+    const next = new Set(current);
+    if (pending) {
+      next.add(studentId);
+    } else {
+      next.delete(studentId);
+    }
+    this.pendingStudentCreateIds.set(next);
+  }
+
+  /** 伺服器無法連線：非 HTTP 錯誤，或 status 為 0 / 502 / 503 / 504 */
+  private isServerUnreachable(err: unknown): boolean {
+    return !(err instanceof HttpErrorResponse) || [0, 502, 503, 504].includes(err.status);
+  }
+
+  /** 取出後端錯誤回應之 detail 字串；非字串或空字串時回傳 null */
+  private extractErrorDetail(err: unknown): string | null {
+    const body = (err as { error?: unknown } | null)?.error;
+    const detail = (body as { detail?: unknown } | null)?.detail;
+    return typeof detail === 'string' && detail ? detail : null;
+  }
+
+  /** 自本地狀態移除學員及其票卡、出勤紀錄；includeEnrollments 為 true 時一併移除其期班名冊 */
+  private removeStudentLocally(studentId: string, options: { includeEnrollments: boolean }): void {
+    this.students.set(this.students().filter(s => s.id !== studentId));
+    this.ticketPacks.set(this.ticketPacks().filter(p => p.studentId !== studentId));
+    this.attendance.set(this.attendance().filter(a => a.studentId !== studentId));
+    if (options.includeEnrollments) {
+      this.courseEnrollments.set(this.courseEnrollments().filter(e => e.studentId !== studentId));
+    }
+
+    if (this.selectedStudentId() === studentId) {
+      const remaining = this.students();
+      this.selectedStudentId.set(remaining.length > 0 ? remaining[0].id : '');
+    }
   }
 
   // 編輯學員資料
@@ -1382,14 +1439,7 @@ export class BalletStateService {
 
   // 刪除 / 減少學員
   deleteStudent(studentId: string): void {
-    this.students.set(this.students().filter(s => s.id !== studentId));
-    this.ticketPacks.set(this.ticketPacks().filter(p => p.studentId !== studentId));
-    this.attendance.set(this.attendance().filter(a => a.studentId !== studentId));
-
-    if (this.selectedStudentId() === studentId) {
-      const remaining = this.students();
-      this.selectedStudentId.set(remaining.length > 0 ? remaining[0].id : '');
-    }
+    this.removeStudentLocally(studentId, { includeEnrollments: false });
 
     // 背景非同步同步至後端 API
     if (this.api?.isAvailable) {
@@ -1587,11 +1637,9 @@ export class BalletStateService {
           console.warn('Background adjust ticket pack sync failed', err);
           this.lastSyncError.set(err?.message || '調整票卡堂數同步失敗');
           // 僅伺服器無法連線（非 HTTP 錯誤或 status 0 / 502 / 503 / 504）時保留本地更新；其餘錯誤反向套用本次調整
-          const unreachable = !(err instanceof HttpErrorResponse) || [0, 502, 503, 504].includes(err.status);
-          if (!unreachable) {
+          if (!this.isServerUnreachable(err)) {
             this.revertPackAdjust(packId, delta, bumpedTotal);
-            const detail = (err.error as { detail?: unknown } | null)?.detail;
-            this.packAdjustError.set(typeof detail === 'string' && detail ? detail : '票卡堂數調整失敗，已還原');
+            this.packAdjustError.set(this.extractErrorDetail(err) ?? '票卡堂數調整失敗，已還原');
           }
         },
         complete: () => this.setPackAdjustPending(packId, false)

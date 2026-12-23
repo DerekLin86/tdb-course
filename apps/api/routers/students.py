@@ -2,6 +2,7 @@
 REST router for students and ticket packs.
 """
 from datetime import datetime
+import logging
 import sqlite3
 from typing import List
 import uuid
@@ -22,6 +23,7 @@ from services.auth_service import require_admin
 from services.ticket_service import TicketService
 
 router = APIRouter(tags=["Students & Ticket Packs"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("/students", response_model=List[StudentResponse])
@@ -57,7 +59,11 @@ def get_students(db: Session = Depends(get_db)):
 
 @router.post("/students", response_model=StudentResponse, status_code=status.HTTP_201_CREATED)
 def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
-    """Register a new student. Rejects duplicate phone numbers with 409 Conflict."""
+    """Register a new student.
+
+    Rejects duplicate phone numbers with 409 Conflict, and reports 400 when the
+    database still requires a phone number and none was given.
+    """
     if payload.phone:
         existing_phone = db.query(Student).filter(Student.phone == payload.phone).first()
         if existing_phone:
@@ -82,12 +88,27 @@ def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
     try:
         db.add(student)
         db.commit()
-    except (sqlite3.IntegrityError, Exception) as err:
+    except sqlite3.IntegrityError as err:
         db.rollback()
+        message = str(err)
+        if "UNIQUE constraint failed" in message:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="電話號碼已存在",
+            ) from err
+        if "NOT NULL constraint failed: students.phone" in message:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="目前系統需填寫電話才能新增學員，請填寫電話後再試",
+            ) from err
+        logger.exception("create_student failed with an unmapped integrity error")
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"學員建立衝突（電話號碼或 ID 已存在）: {str(err)}",
-        )
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="學員建立失敗，請稍後再試",
+        ) from err
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(student)
     return StudentResponse(
         id=student.id,
