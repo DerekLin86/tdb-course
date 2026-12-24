@@ -22,6 +22,7 @@
       @if (poll(); as poll) {
         <header class="public-poll-header">
           <p class="student-greeting"><span class="student-name">{{ poll.studentName }}</span> 您好，這是您的專屬填寫連結</p>
+          <p class="remaining-classes">剩餘可用課堂 <strong class="remaining-count">{{ poll.totalRemainingCount }}</strong> 堂</p>
           @if (poll.courseTitle) {
             <p class="course-title">{{ poll.courseTitle }}</p>
           }

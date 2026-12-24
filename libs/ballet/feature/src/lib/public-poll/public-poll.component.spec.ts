@@ -12,7 +12,7 @@ function publicPoll(patch: Partial<PublicStudentPoll> = {}): PublicStudentPoll {
     id: 'poll-1', courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班', title: '冬季新班時段調查',
     description: '請勾選方便出席的時段', startDate: '2026-12-01', endDate: '2026-12-31', minThreshold: 2,
     status: 'open', selectedSlotIds: [], selectedSlotId: null, totalVoters: 3,
-    mySlotIds: [], hasResponded: false, myComment: '', studentName: '陳秀琴',
+    mySlotIds: [], hasResponded: false, myComment: '', studentName: '陳秀琴', totalRemainingCount: 7,
     slots: [
       { id: 'slot-1', pollId: 'poll-1', date: '2026-12-05', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30',
         venueName: 'A 廳', voteCount: 3, meetsThreshold: true },
@@ -76,6 +76,23 @@ describe('PublicPollComponent', () => {
     expect(el.textContent).not.toContain('林秋月');
   });
 
+  it('標頭顯示剩餘可用課堂堂數', () => {
+    const el = create();
+
+    const line = el.querySelector('.public-poll-header .remaining-classes');
+    expect(line?.textContent?.replace(/\s+/g, ' ').trim()).toBe('剩餘可用課堂 7 堂');
+    expect(line?.querySelector('.remaining-count')?.textContent?.trim()).toBe('7');
+  });
+
+  it('剩餘堂數為 0 時該行仍顯示 0 堂', () => {
+    api.getPublicSchedulePoll.and.returnValue(of(publicPoll({ totalRemainingCount: 0 })));
+    const el = create();
+
+    expect(el.querySelector('.remaining-classes')).not.toBeNull();
+    expect(el.querySelector('.remaining-count')?.textContent?.trim()).toBe('0');
+    expect(el.querySelector('.remaining-classes')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('剩餘可用課堂 0 堂');
+  });
+
   it('勾選時段與留言後送出，僅傳 slotIds 與 comment；之後可重新送出覆蓋', () => {
     api.submitPublicPollVote.and.callFake((_token, payload) =>
       of(publicPoll({ mySlotIds: payload.slotIds, hasResponded: true, myComment: payload.comment ?? '' }))
@@ -108,6 +125,22 @@ describe('PublicPollComponent', () => {
     expect(component.poll()?.mySlotIds).toEqual(['slot-2']);
   });
 
+  it('送出投票後以回應中的剩餘堂數更新顯示', () => {
+    api.submitPublicPollVote.and.callFake((_token, payload) =>
+      of(publicPoll({ mySlotIds: payload.slotIds, hasResponded: true, totalRemainingCount: 6 }))
+    );
+    const el = create();
+    expect(el.querySelector('.remaining-count')?.textContent?.trim()).toBe('7');
+
+    slotCards(el)[0].click();
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('.primary-submit-btn')?.click();
+    fixture.detectChanges();
+
+    expect(api.submitPublicPollVote).toHaveBeenCalledTimes(1);
+    expect(el.querySelector('.remaining-count')?.textContent?.trim()).toBe('6');
+  });
+
   it('已作答之開放中調查以 mySlotIds 與 myComment 預填', () => {
     api.getPublicSchedulePoll.and.returnValue(of(publicPoll({ mySlotIds: ['slot-2'], hasResponded: true, myComment: '週日可' })));
     const el = create();
@@ -134,6 +167,7 @@ describe('PublicPollComponent', () => {
     expect(el.querySelector('.link-invalid-card')?.textContent).toContain('找不到此意願調查連結，可能連結無效或調查已刪除');
     expect(el.querySelector('.slot-selection-panel')).toBeNull();
     expect(el.querySelector('.public-poll-header')).toBeNull();
+    expect(el.querySelector('.remaining-classes')).toBeNull();
     expect(el.querySelector('.reload-btn')).toBeNull();
   });
 
@@ -162,6 +196,7 @@ describe('PublicPollComponent', () => {
     expect(el.querySelector('.load-error-card[role="alert"]')?.textContent).toContain('調查載入失敗，請稍後再試');
     expect(el.textContent).not.toContain('目前無法連線至伺服器');
     expect(el.querySelector('.slot-card')).toBeNull();
+    expect(el.querySelector('.remaining-classes')).toBeNull();
     expect(component.poll()).toBeNull();
   });
 
@@ -240,6 +275,7 @@ describe('PublicPollComponent', () => {
 
     expect(el.querySelector('.link-invalid-card')).not.toBeNull();
     expect(el.querySelector('.slot-selection-panel')).toBeNull();
+    expect(el.querySelector('.remaining-classes')).toBeNull();
   });
 
   it('送出遇其他錯誤（500）以 role="alert" 顯示錯誤，並保留目前勾選與留言', () => {

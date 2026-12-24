@@ -15,10 +15,11 @@ from models.course import Course
 from models.course_enrollment import CourseEnrollment
 from models.schedule_poll import PollResponse, PollTimeSlot, SchedulePoll
 from models.session import ClassSession
-from models.student import Student
+from models.student import Student, TicketPack
 from models.user import User
 from seed import seed_mock_data
 from services.schedule_poll_service import SchedulePollService
+from services.ticket_service import TicketService
 
 POLLS_URL = "/api/v1/schedule-polls"
 PUBLIC_URL = "/api/v1/public/schedule-polls"
@@ -49,7 +50,7 @@ STUDENT_SLOT_KEYS = {
     "id", "pollId", "date", "dayOfWeek", "startTime", "endTime", "venueName",
     "voteCount", "meetsThreshold",
 }
-PUBLIC_POLL_KEYS = STUDENT_POLL_KEYS | {"studentName"}
+PUBLIC_POLL_KEYS = STUDENT_POLL_KEYS | {"studentName", "totalRemainingCount"}
 LINKS_KEYS = {"pollId", "courseId", "totalStudents", "respondedCount", "items"}
 LINK_ITEM_KEYS = {
     "studentId", "studentName", "phone", "token", "hasResponded", "selectedSlotIds",
@@ -147,6 +148,43 @@ def _count(db_session: Session, table: str, where: str = "1 = 1") -> int:
     cur = db_session.engine.get_connection().cursor()
     cur.execute(f"SELECT COUNT(*) FROM {table} WHERE {where};")
     return cur.fetchone()[0]
+
+
+def _add_pack(
+    db_session: Session,
+    student_id: str,
+    pack_id: str,
+    remaining: int,
+    days_from_today: int,
+    status: str = "active",
+) -> TicketPack:
+    """Add a 10-class ticket pack expiring the given number of days from today.
+    The pack stays in the shared session identity map, so later commits write it back.
+    """
+    today = date.today()
+    pack = TicketPack(
+        id=pack_id,
+        student_id=student_id,
+        type="10_class",
+        total_count=10,
+        remaining_count=remaining,
+        purchase_date=(today - timedelta(days=60)).isoformat(),
+        expiry_date=(today + timedelta(days=days_from_today)).isoformat(),
+        status=status,
+        price_paid=6000,
+    )
+    db_session.add(pack)
+    db_session.commit()
+    return pack
+
+
+def _pack_row(db_session: Session, pack_id: str) -> tuple:
+    """Read a ticket pack's status, remaining count and update stamp straight from SQLite."""
+    cur = db_session.engine.get_connection().cursor()
+    cur.execute(
+        "SELECT status, remaining_count, updated_at FROM ticket_packs WHERE id = ?;", (pack_id,)
+    )
+    return tuple(cur.fetchone())
 
 
 @pytest.fixture
@@ -1938,6 +1976,184 @@ def test_public_vote_input_bounds_are_422(
     ok = client.post(url, json={"slotIds": ["bound-poll-s1"] * 50, "comment": "長" * 500})
     assert ok.status_code == 200, ok.text
     assert _count(db_session, "poll_responses", "poll_id = 'bound-poll'") == 1
+
+
+def test_public_poll_total_remaining_sums_unexpired_packs(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """The link shows the classes left on the owner's unexpired packs, matching the student
+    profile total; expired, used-up and other students' packs are left out."""
+    _add_pack(db_session, "stu-poll-1", "sum-pack-a", 4, 30)
+    _add_pack(db_session, "stu-poll-1", "sum-pack-b", 8, 0)
+    _add_pack(db_session, "stu-poll-1", "sum-pack-old", 2, -1)
+    _add_pack(db_session, "stu-poll-1", "sum-pack-empty", 0, 30, status="depleted")
+    _add_pack(db_session, "stu-poll-2", "sum-pack-other", 9, 30)
+    _create_poll(client, teacher_headers, "sum-poll", COURSE_1, ["sum-poll-s1"])
+    token = _link_token(client, teacher_headers, "sum-poll", "stu-poll-1")
+
+    resp = client.get(f"{PUBLIC_URL}/{token}")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["totalRemainingCount"] == 12
+    enriched = TicketService.enrich_student_data(db_session, enrolled_student)
+    assert resp.json()["totalRemainingCount"] == enriched["total_remaining_count"]
+
+
+@pytest.mark.parametrize(
+    "packs",
+    [
+        [],
+        [(2, -1, "active"), (5, -30, "expired")],
+        [(0, 30, "depleted"), (0, 10, "depleted")],
+    ],
+    ids=["no-packs", "all-expired", "all-used-up"],
+)
+def test_public_poll_total_remaining_is_zero_without_valid_pack(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+    packs: list,
+):
+    """Without a usable pack the total is still present and is 0."""
+    for index, (remaining, days_from_today, status) in enumerate(packs):
+        _add_pack(
+            db_session, "stu-poll-1", f"zero-pack-{index}", remaining, days_from_today, status
+        )
+    _create_poll(client, teacher_headers, "zero-poll", COURSE_1, ["zero-poll-s1"])
+    token = _link_token(client, teacher_headers, "zero-poll", "stu-poll-1")
+
+    resp = client.get(f"{PUBLIC_URL}/{token}")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "totalRemainingCount" in body
+    assert body["totalRemainingCount"] == 0
+
+
+def test_public_vote_response_carries_total_remaining(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """The vote response has the same shape and the same total as the link view."""
+    _add_pack(db_session, "stu-poll-1", "vote-pack", 6, 30)
+    _create_poll(client, teacher_headers, "carry-poll", COURSE_1, ["carry-poll-s1"])
+    token = _link_token(client, teacher_headers, "carry-poll", "stu-poll-1")
+    view = client.get(f"{PUBLIC_URL}/{token}")
+    assert view.status_code == 200, view.text
+
+    resp = _public_vote(client, token, ["carry-poll-s1"])
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body) == PUBLIC_POLL_KEYS
+    assert body["totalRemainingCount"] == view.json()["totalRemainingCount"] == 6
+
+
+def test_public_get_leaves_ticket_pack_rows_unmodified(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """Viewing a link counts an unexpired pack whose stored status is stale without repairing it."""
+    _add_pack(db_session, "stu-poll-1", "stale-pack", 3, 10, status="expired")
+    _create_poll(client, teacher_headers, "ro-poll", COURSE_1, ["ro-poll-s1"])
+    token = _link_token(client, teacher_headers, "ro-poll", "stu-poll-1")
+    before = _pack_row(db_session, "stale-pack")
+    assert before[:2] == ("expired", 3)
+
+    resp = client.get(f"{PUBLIC_URL}/{token}")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["totalRemainingCount"] == 3
+    assert _pack_row(db_session, "stale-pack") == before
+
+
+def test_public_vote_does_not_write_back_ticket_pack_changed_between_requests(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """A pack changed by another connection between the view and the vote keeps its new count:
+    the vote reports it and does not write the earlier value back."""
+    _create_poll(client, teacher_headers, "race-poll", COURSE_1, ["race-poll-s1"])
+    token = _link_token(client, teacher_headers, "race-poll", "stu-poll-1")
+    today = date.today()
+    conn = db_session.engine.get_connection()
+    # Inserted outside the ORM so the shared test session never holds this row.
+    conn.execute(
+        "INSERT INTO ticket_packs (id, student_id, type, total_count, remaining_count, "
+        "purchase_date, expiry_date, status, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+        (
+            "race-pack",
+            "stu-poll-1",
+            "5_class",
+            5,
+            5,
+            today.isoformat(),
+            (today + timedelta(days=30)).isoformat(),
+            "active",
+            "2026-01-01T00:00:00",
+            "2026-01-01T00:00:00",
+        ),
+    )
+    conn.commit()
+
+    view = client.get(f"{PUBLIC_URL}/{token}")
+    assert view.status_code == 200, view.text
+    assert view.json()["totalRemainingCount"] == 5
+
+    conn.execute("UPDATE ticket_packs SET remaining_count = 2 WHERE id = 'race-pack';")
+    conn.commit()
+    resp = _public_vote(client, token, ["race-poll-s1"])
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["totalRemainingCount"] == 2
+    assert _count(db_session, "ticket_packs", "id = 'race-pack' AND remaining_count = 2") == 1
+    assert _count(db_session, "ticket_packs", "id = 'race-pack'") == 1
+
+
+def test_public_link_404_bodies_identical_and_carry_no_count(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """An unknown token, a deleted poll's link and a removed student's link all answer the same
+    404 on the view and the vote, with no class total, even though each student holds a pack."""
+    _enroll(db_session, "stu-poll-2", COURSE_1)
+    _add_pack(db_session, "stu-poll-1", "nf-pack-1", 7, 30)
+    _add_pack(db_session, "stu-poll-2", "nf-pack-2", 4, 30)
+    _create_poll(client, teacher_headers, "nf-del-poll", COURSE_1, ["nf-del-poll-s1"])
+    _create_poll(client, teacher_headers, "nf-keep-poll", COURSE_1, ["nf-keep-poll-s1"])
+    deleted_token = _link_token(client, teacher_headers, "nf-del-poll", "stu-poll-1")
+    removed_token = _link_token(client, teacher_headers, "nf-keep-poll", "stu-poll-2")
+    assert client.get(f"{PUBLIC_URL}/{deleted_token}").json()["totalRemainingCount"] == 7
+    assert client.get(f"{PUBLIC_URL}/{removed_token}").json()["totalRemainingCount"] == 4
+
+    deleted = client.delete(f"{POLLS_URL}/nf-del-poll", headers=teacher_headers)
+    assert deleted.status_code == 204
+    removed = client.delete(f"/api/v1/courses/{COURSE_1}/students/stu-poll-2")
+    assert removed.status_code == 200, removed.text
+
+    responses = []
+    for token in ("no-such-token", deleted_token, removed_token):
+        responses.append(client.get(f"{PUBLIC_URL}/{token}"))
+        responses.append(_public_vote(client, token, ["nf-keep-poll-s1"]))
+
+    assert [resp.status_code for resp in responses] == [404] * 6
+    bodies = [resp.json() for resp in responses]
+    assert all(body == bodies[0] for body in bodies)
+    assert all("totalRemainingCount" not in body for body in bodies)
+    assert all("totalRemainingCount" not in resp.text for resp in responses)
 
 
 def test_student_jwt_vote_is_forbidden_and_staff_proxy_still_works(

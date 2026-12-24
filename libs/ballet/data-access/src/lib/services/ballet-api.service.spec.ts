@@ -686,7 +686,7 @@ describe('BalletApiService', () => {
     });
 
     it('getPublicSchedulePoll() 應 GET /public/schedule-polls/{token}，token 經 URL 編碼', () => {
-      const publicPoll: PublicStudentPoll = { ...studentPoll, studentName: '陳秀琴' };
+      const publicPoll: PublicStudentPoll = { ...studentPoll, studentName: '陳秀琴', totalRemainingCount: 7 };
       service.getPublicSchedulePoll('tok/1 a').subscribe(res => expect(res.studentName).toBe('陳秀琴'));
       const req = httpMock.expectOne(`${baseUrl}/public/schedule-polls/tok%2F1%20a`);
       expect(req.request.method).toBe('GET');
@@ -694,7 +694,7 @@ describe('BalletApiService', () => {
     });
 
     it('submitPublicPollVote() 應 POST /public/schedule-polls/{token}/vote，內容僅含 slotIds 與 comment', () => {
-      const publicPoll: PublicStudentPoll = { ...studentPoll, studentName: '陳秀琴' };
+      const publicPoll: PublicStudentPoll = { ...studentPoll, studentName: '陳秀琴', totalRemainingCount: 7 };
       service.submitPublicPollVote('tok-1', { slotIds: ['slot-1'], comment: '平日晚上' })
         .subscribe(res => expect(res.hasResponded).toBeTrue());
       const req = httpMock.expectOne(`${baseUrl}/public/schedule-polls/tok-1/vote`);

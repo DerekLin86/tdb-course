@@ -39,6 +39,7 @@ from services.session_service import (
     populate_session_roster,
     reindex_course_sessions,
 )
+from services.ticket_service import TicketService
 
 IMPORTED_SESSION_MAX_CAPACITY = 10
 
@@ -636,9 +637,14 @@ class SchedulePollService:
         poll: SchedulePoll,
         student: Student,
     ) -> PublicStudentPollResponse:
-        """Build the personal-link view: the student view plus the link owner's own name."""
+        """Build the personal-link view: the student view plus the link owner's own name
+        and remaining class total."""
         student_view = SchedulePollService.build_student_poll_response(db, poll, student.id)
-        return PublicStudentPollResponse(**student_view.model_dump(), student_name=student.name)
+        return PublicStudentPollResponse(
+            **student_view.model_dump(),
+            student_name=student.name,
+            total_remaining_count=TicketService.get_total_remaining_count(db, student.id),
+        )
 
     @staticmethod
     def _validate_import_drafts(

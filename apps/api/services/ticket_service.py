@@ -250,3 +250,19 @@ class TicketService:
             "ticket_packs": all_packs,
             "total_remaining_count": total_remaining_count,
         }
+
+    @staticmethod
+    def get_total_remaining_count(db: Session, student_id: str) -> int:
+        """Sums the remaining classes across a student's unexpired ticket packs.
+        Read-only: one aggregate SELECT on the engine connection, so no pack row enters
+        the session identity map and a later commit cannot write one back.
+        """
+        today_str = date.today().strftime("%Y-%m-%d")
+        with db.engine._lock:
+            cur = db.engine.get_connection().cursor()
+            cur.execute(
+                "SELECT COALESCE(SUM(remaining_count), 0) AS total FROM ticket_packs "
+                "WHERE student_id = ? AND remaining_count > 0 AND expiry_date >= ?",
+                (student_id, today_str),
+            )
+            return int(cur.fetchone()["total"])

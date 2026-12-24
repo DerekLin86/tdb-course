@@ -45,12 +45,14 @@
 }
 
 .public-poll-header {
-  .student-greeting {
+  .student-greeting,
+  .remaining-classes {
     margin: 0 0 0.75rem;
     font-size: 0.875rem;
     color: var(--text-muted, #64748b);
 
-    .student-name {
+    .student-name,
+    .remaining-count {
       font-weight: 700;
       color: var(--primary, #8e5b69);
     }

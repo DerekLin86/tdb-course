@@ -208,9 +208,11 @@ class PollStudentLinksResponse(CamelModel):
 
 
 class PublicStudentPollResponse(StudentSchedulePollResponse):
-    """Poll view served through a personal link: the student view plus the link owner's name."""
+    """Poll view served through a personal link: the student view plus the link owner's name
+    and the classes left on their unexpired ticket packs."""
 
     student_name: str
+    total_remaining_count: int = Field(ge=0)
 
 
 class PublicPollVoteRequest(CamelModel):
