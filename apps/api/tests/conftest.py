@@ -3,6 +3,8 @@ Pytest fixtures: in-memory SQLite database, FastAPI TestClient, and domain test 
 """
 import os
 import sys
+import tempfile
+from pathlib import Path
 from typing import Generator
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +13,11 @@ from fastapi.testclient import TestClient
 api_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if api_dir not in sys.path:
     sys.path.insert(0, api_dir)
+
+# database.py builds its engine from DATABASE_URL at import time, and the app lifespan and reset_db()
+# write to that engine. The assignment is unconditional so a value from the shell never reaches it.
+_app_db_dir = tempfile.TemporaryDirectory(prefix="tdb-api-tests-", ignore_cleanup_errors=True)
+os.environ["DATABASE_URL"] = f"sqlite:///{Path(_app_db_dir.name).resolve() / 'app.db'}"
 
 from database import Base, create_engine, sessionmaker, Session, get_db, StaticPool
 from main import app
