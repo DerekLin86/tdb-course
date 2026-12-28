@@ -206,6 +206,8 @@ export class BalletStateService {
   private identityLoad = new Subscription();
   /** 最近一次期班資料載入；開始新的載入或身分改變時取消，使較晚抵達之舊回應不會套用 */
   private courseDataLoad = Subscription.EMPTY;
+  /** 已接受之儲存次數；儲存送出時記錄，接受時比對，以判斷送出後是否另有儲存先被接受 */
+  private acceptedSaves = 0;
   /** 最近一次學員與票卡之單獨重新載入 */
   private studentsLoad = Subscription.EMPTY;
   /** 最近一次全部期班名冊之載入 */
@@ -630,6 +632,8 @@ export class BalletStateService {
 
   /** 依登入身分載入資料：教務載入名冊，已綁定學員僅載入本人資料，其餘不發出請求 */
   private loadForIdentity(user: User | null): void {
+    this.studentCreateError.set(null);
+    this.unseenSaveError.set(null);
     this.myStudentRecord.set(null);
     this.myAttendanceHistory.set([]);
     this.myRecordError.set(null);
@@ -657,8 +661,6 @@ export class BalletStateService {
     this.isSyncing.set(false);
     this.lastSyncError.set(null);
     this.rosterLoadError.set(null);
-    this.studentCreateError.set(null);
-    this.unseenSaveError.set(null);
     this.packAdjustError.set(null);
     this.pendingStudentCreateIds.set(new Set());
     this.pendingPackAdjustIds.set(new Set());
@@ -848,6 +850,7 @@ export class BalletStateService {
     unreachableMessage = `無法連線至伺服器，無法確認${action}是否完成；請重新整理確認後再試`
   ): Observable<SaveResult> {
     const isStale = this.identityGuard();
+    const sentAt = this.acceptedSaves;
     return this.runToCompletion(subject, request.pipe(
       map(response => ({ response })),
       catchError((err: unknown) => of({
@@ -858,7 +861,7 @@ export class BalletStateService {
       map((outcome): SaveResult =>
         'message' in outcome
           ? { success: false, message: outcome.message, unconfirmed: outcome.unconfirmed }
-          : this.applyWithFreshLoads(() => apply(outcome.response))
+          : this.applyWithFreshLoads(() => apply(outcome.response), sentAt)
       )
     ));
   }
@@ -866,8 +869,10 @@ export class BalletStateService {
   /**
    * 套用已接受之儲存，並重新送出套用前即在進行中之載入：其回應可能早於本次儲存，會蓋回舊資料。
    * 套用時已重新送出之載入不再重複送出。
+   * 送出後若另有儲存先被接受，本次回應所附之學員票卡可能早於該儲存，會蓋回其結果，故重新載入學員與票卡餘額；
+   * 仍在進行中之學員載入是在該儲存接受後才送出，已含其結果，不另送出。
    */
-  private applyWithFreshLoads(apply: () => SaveResult): SaveResult {
+  private applyWithFreshLoads(apply: () => SaveResult, sentAt: number): SaveResult {
     const { identityLoad, studentsLoad, enrollmentsLoad, courseDataLoad } = this;
     const result = apply();
 
@@ -876,6 +881,9 @@ export class BalletStateService {
     const reloadEnrollments = this.enrollmentsLoad === enrollmentsLoad && !enrollmentsLoad.closed;
     if (reloadEnrollments) this.loadAllEnrollments();
     if (this.courseDataLoad === courseDataLoad && !courseDataLoad.closed) this.loadCourseData(!reloadEnrollments);
+    const overlapped = this.acceptedSaves !== sentAt;
+    this.acceptedSaves++;
+    if (overlapped && !this.isSyncing() && this.studentsLoad.closed) this.reloadStudents();
     return result;
   }
 

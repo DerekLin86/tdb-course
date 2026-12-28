@@ -3663,6 +3663,48 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
       });
     });
 
+    it('簽到回應晚於其後接受之儲值時，重新載入餘額，兩者皆顯示', () => {
+      flushCourseData();
+      service.checkInWithSignature('stu-roster', 'data:image/png;base64,c3BlYw==');
+      service.addTicketPack('stu-roster', '5_class', 5, 60, undefined, 'pack-new');
+      request('POST', '/ticket-packs').flush(packOf(5, 'pack-new'));
+      request('POST', '/sessions/session-a/check-in').flush({
+        success: true, message: '簽到成功',
+        record: { ...attended('session-a'), student: { ...rosterStudent, ticketPacks: [packOf(2)] } }
+      });
+
+      request('GET', '/students').flush(rosterWith(packOf(2), packOf(5, 'pack-new')));
+      expect(packIds()).toEqual(['pack-a', 'pack-new']);
+      expect(remaining()).toBe(7);
+    });
+
+    it('儲存依序而非重疊完成時，不重新載入餘額', () => {
+      flushCourseData();
+      service.addTicketPack('stu-roster', '5_class', 5, 60, undefined, 'pack-new');
+      request('POST', '/ticket-packs').flush(packOf(5, 'pack-new'));
+      service.checkInWithSignature('stu-roster', 'data:image/png;base64,c3BlYw==');
+      request('POST', '/sessions/session-a/check-in').flush({
+        success: true, message: '簽到成功',
+        record: { ...attended('session-a'), student: { ...rosterStudent, ticketPacks: [packOf(2), packOf(4, 'pack-new')] } }
+      });
+
+      httpMock.expectNone(`${apiUrl}/students`);
+      expect(packIds()).toEqual(['pack-a', 'pack-new']);
+      expect(remaining()).toBe(6);
+    });
+
+    it('教務身分直接切換為另一教務身分時，清除儲存失敗訊息', () => {
+      flushCourseData();
+      service.unseenSaveError.set('【測試學員乙】票卡儲值失敗：測試錯誤');
+      service.studentCreateError.set('新增學員【測試學員丙】失敗：測試錯誤');
+
+      signIn({ ...teacher, id: 'usr-teacher-second', displayName: '測試老師乙' });
+      expect(service.unseenSaveError()).toBeNull();
+      expect(service.studentCreateError()).toBeNull();
+      flushRoster([course('course-a')], [rosterStudent], allSessions);
+      flushCourseData();
+    });
+
     describe('無法確認之儲值', () => {
       beforeEach(() => flushCourseData());
 
