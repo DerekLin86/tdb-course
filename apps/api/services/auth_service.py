@@ -134,6 +134,8 @@ class AuthService:
                 raise ValueError("exp is not a number")
             if not isinstance(payload.get("sub", ""), str):
                 raise ValueError("sub is not a string")
+            # JSON can escape a lone surrogate, which SQLite cannot store or compare.
+            payload.get("sub", "").encode("utf-8")
         except Exception:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

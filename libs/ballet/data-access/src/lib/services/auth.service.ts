@@ -55,10 +55,21 @@ export class AuthService {
   });
 
   constructor() {
+    this.removeRosterCacheForNonStaff(this.currentUser());
     // 有使用者但無 token 時無法通過任何 API 驗證，視同登入已過期
     if (this.currentUser() && !this.token()) {
       this.expireSession(null);
     }
+  }
+
+  /**
+   * 非教務身分不應留存名冊快取（舊版本可能已寫入）。無 API 之單機模式沒有伺服器名冊，
+   * 其本地資料即為唯一來源，故僅於 HttpClient 可用時移除。
+   */
+  private removeRosterCacheForNonStaff(user: User | null): void {
+    if (!this.http || typeof window === 'undefined' || !window.localStorage) return;
+    if (user?.role === 'admin' || user?.role === 'teacher') return;
+    localStorage.removeItem(BALLET_STATE_STORAGE_KEY);
   }
 
   private loadStoredToken(): string | null {
@@ -85,6 +96,7 @@ export class AuthService {
       localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
       localStorage.setItem(AUTH_USER_STORAGE_KEY, JSON.stringify(user));
     }
+    this.removeRosterCacheForNonStaff(user);
   }
 
   private clearSession(): void {
@@ -245,10 +257,13 @@ export class AuthService {
       return of(current);
     }
 
+    const sent = this.token();
     return this.http.get<User>(`${this.baseUrl}/auth/me`, {
       headers: this.getAuthHeaders()
     }).pipe(
       tap(user => {
+        // 回應抵達前已登出或換成其他身分時，不覆寫目前之 session
+        if (this.token() !== sent) return;
         this.currentUser.set(user);
         if (typeof window !== 'undefined' && window.localStorage) {
           localStorage.setItem(AUTH_USER_STORAGE_KEY, JSON.stringify(user));

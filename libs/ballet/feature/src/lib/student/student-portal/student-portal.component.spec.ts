@@ -443,6 +443,15 @@ describe('StudentPortalComponent', () => {
       expect(card?.textContent).not.toContain('林秋月');
     });
 
+    it('課程調查載入失敗時顯示 role="alert" 錯誤提示，且不渲染結果容器', () => {
+      httpMock.expectOne(latestUrl).flush(null, { status: 500, statusText: 'Internal Server Error' });
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('.record-error-notice[role="alert"]')?.textContent).toContain('課程時段調查載入失敗');
+      expect(el.querySelector('.poll-results-card')).toBeNull();
+    });
+
     it('所有課程皆僅有開放中調查時不渲染 .poll-results-card 容器，亦無填寫入口', () => {
       const overviews: StudentCoursePollOverview[] = [
         { courseId: 'course-1', courseTitle: '成人優雅芭蕾美姿體雕班', openPoll: poll('poll-open-1', 'course-1', 'open'), latestClosedPoll: null },

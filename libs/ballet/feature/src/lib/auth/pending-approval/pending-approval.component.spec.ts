@@ -2,9 +2,9 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { PendingApprovalComponent } from './pending-approval.component';
-import { AuthService } from '@libs/ballet/data-access';
+import { AuthService, User } from '@libs/ballet/data-access';
 
 describe('PendingApprovalComponent', () => {
   let component: PendingApprovalComponent;
@@ -68,5 +68,47 @@ describe('PendingApprovalComponent', () => {
 
     component.refreshStatus();
     expect(navigateSpy).toHaveBeenCalledWith(['/member']);
+  });
+
+  it('送出後已登出，回應抵達時不導向 /member 且不顯示提示', () => {
+    const router = TestBed.inject(Router);
+    const navigateSpy = spyOn(router, 'navigate');
+    authService.token.set('jwt-pending');
+    const response = new Subject<User>();
+    spyOn(authService, 'fetchCurrentUser').and.returnValue(response.asObservable());
+
+    component.refreshStatus();
+    authService.logout();
+    response.next({ id: 'usr-pending', displayName: 'Pending Student', role: 'student', isLinked: true });
+
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(component.message()).toBeNull();
+  });
+
+  it('送出後已有其他使用者登入，回應抵達時不導向 /member', () => {
+    const router = TestBed.inject(Router);
+    const navigateSpy = spyOn(router, 'navigate');
+    authService.token.set('jwt-pending');
+    const response = new Subject<User>();
+    spyOn(authService, 'fetchCurrentUser').and.returnValue(response.asObservable());
+
+    component.refreshStatus();
+    authService.token.set('jwt-other');
+    response.next({ id: 'usr-pending', displayName: 'Pending Student', role: 'student', isLinked: true });
+
+    expect(navigateSpy).not.toHaveBeenCalled();
+  });
+
+  it('元件銷毀後抵達的回應不導向 /member', () => {
+    const router = TestBed.inject(Router);
+    const navigateSpy = spyOn(router, 'navigate');
+    const response = new Subject<User>();
+    spyOn(authService, 'fetchCurrentUser').and.returnValue(response.asObservable());
+
+    component.refreshStatus();
+    fixture.destroy();
+    response.next({ id: 'usr-pending', displayName: 'Pending Student', role: 'student', isLinked: true });
+
+    expect(navigateSpy).not.toHaveBeenCalled();
   });
 });

@@ -518,4 +518,108 @@ describe('AuthService', () => {
       req.flush(unboundUser);
     });
   });
+
+  describe('fetchCurrentUser 回應競態', () => {
+    const userA: User = { id: 'usr-a', displayName: '甲', role: 'student', isLinked: true, studentId: 'stu-a' };
+    const userB: User = { id: 'usr-b', displayName: '乙', role: 'student', isLinked: true, studentId: 'stu-b' };
+
+    function signIn(user: User, token: string): void {
+      service.loginWithPassword({ username: 'test-user', password: 'not-a-real-password' }).subscribe();
+      httpMock.expectOne(`${baseUrl}/auth/login`).flush({ accessToken: token, tokenType: 'bearer', user });
+    }
+
+    it('回應抵達前已登出：不寫入使用者、token 與 localStorage', () => {
+      signIn(userA, 'jwt-a');
+      service.fetchCurrentUser().subscribe();
+      const req = httpMock.expectOne(`${baseUrl}/auth/me`);
+
+      service.logout();
+      req.flush({ ...userA, displayName: '甲（更新）' });
+
+      expect(service.currentUser()).toBeNull();
+      expect(service.token()).toBeNull();
+      expect(localStorage.getItem(AUTH_USER_STORAGE_KEY)).toBeNull();
+      expect(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull();
+    });
+
+    it('回應抵達前已有其他使用者登入：保留新登入之使用者', () => {
+      signIn(userA, 'jwt-a');
+      service.fetchCurrentUser().subscribe();
+      const req = httpMock.expectOne(`${baseUrl}/auth/me`);
+
+      signIn(userB, 'jwt-b');
+      req.flush({ ...userA, displayName: '甲（更新）' });
+
+      expect(service.currentUser()?.id).toBe('usr-b');
+      expect(service.token()).toBe('jwt-b');
+      expect(JSON.parse(localStorage.getItem(AUTH_USER_STORAGE_KEY)!).id).toBe('usr-b');
+    });
+
+    it('同一 token 之回應正常更新使用者與 localStorage', () => {
+      signIn(userA, 'jwt-a');
+      service.fetchCurrentUser().subscribe();
+      httpMock.expectOne(`${baseUrl}/auth/me`).flush({ ...userA, displayName: '甲（更新）' });
+
+      expect(service.currentUser()?.displayName).toBe('甲（更新）');
+      expect(JSON.parse(localStorage.getItem(AUTH_USER_STORAGE_KEY)!).displayName).toBe('甲（更新）');
+    });
+  });
+
+  describe('名冊快取（舊版本遺留）', () => {
+    const staff: User = { id: 'usr-staff', displayName: '王老師', role: 'teacher', isLinked: true };
+    const linkedStudent: User = { id: 'usr-stu', displayName: '陳同學', role: 'student', isLinked: true, studentId: 'stu-1' };
+    const unlinkedStudent: User = { id: 'usr-new', displayName: '新同學', role: 'student', isLinked: false };
+    const cache = '{"students":[{"id":"stu-1"}]}';
+
+    function restart(withApi: boolean): AuthService {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: withApi ? [provideHttpClient(), provideHttpClientTesting()] : []
+      });
+      return TestBed.inject(AuthService);
+    }
+
+    function seedSession(user: User | null): void {
+      if (user) {
+        localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'jwt-seed');
+        localStorage.setItem(AUTH_USER_STORAGE_KEY, JSON.stringify(user));
+      }
+      localStorage.setItem(BALLET_STATE_STORAGE_KEY, cache);
+    }
+
+    it('API 模式未登入啟動：移除名冊快取', () => {
+      seedSession(null);
+      restart(true);
+      expect(localStorage.getItem(BALLET_STATE_STORAGE_KEY)).toBeNull();
+    });
+
+    it('API 模式未綁定學員啟動：移除名冊快取', () => {
+      seedSession(unlinkedStudent);
+      restart(true);
+      expect(localStorage.getItem(BALLET_STATE_STORAGE_KEY)).toBeNull();
+    });
+
+    it('API 模式學員登入：移除名冊快取', () => {
+      restart(true);
+      localStorage.setItem(BALLET_STATE_STORAGE_KEY, cache);
+      const freshService = TestBed.inject(AuthService);
+      freshService.loginWithPassword({ username: 'test-user', password: 'not-a-real-password' }).subscribe();
+      TestBed.inject(HttpTestingController).expectOne(`${baseUrl}/auth/login`).flush({
+        accessToken: 'jwt-student', tokenType: 'bearer', user: linkedStudent
+      });
+      expect(localStorage.getItem(BALLET_STATE_STORAGE_KEY)).toBeNull();
+    });
+
+    it('API 模式教務啟動：保留名冊快取', () => {
+      seedSession(staff);
+      restart(true);
+      expect(localStorage.getItem(BALLET_STATE_STORAGE_KEY)).toBe(cache);
+    });
+
+    it('無 API 模式（單機）啟動：保留本地資料', () => {
+      seedSession(linkedStudent);
+      restart(false);
+      expect(localStorage.getItem(BALLET_STATE_STORAGE_KEY)).toBe(cache);
+    });
+  });
 });

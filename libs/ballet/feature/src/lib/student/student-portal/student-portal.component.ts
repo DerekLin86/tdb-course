@@ -32,6 +32,7 @@ export class StudentPortalComponent {
 
   /** 每門已報名課程之最新時段調查（僅已綁定學員） */
   readonly myCoursePolls = this.state.myCoursePolls;
+  readonly pollError = this.state.myCoursePollsError;
 
   /** 僅保留有已截止調查之課程；開放中調查改由專屬連結填寫，不在此顯示 */
   readonly closedCoursePolls = computed<StudentCoursePollOverview[]>(() =>

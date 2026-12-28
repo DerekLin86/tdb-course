@@ -48,6 +48,7 @@ const SCHEDULE_POLL_OFFLINE_MESSAGE = '目前無法連線至伺服器，請稍�
 const ROSTER_OFFLINE_MESSAGE = '目前無法連線至伺服器，畫面資料可能不是最新';
 const ROSTER_LOAD_FAILED_MESSAGE = '名冊與課堂資料載入失敗，請稍後再試';
 const MY_RECORD_LOAD_FAILED_MESSAGE = '票卡與出勤資料載入失敗，請稍後再試；若持續發生，請聯絡授課老師';
+const MY_COURSE_POLLS_LOAD_FAILED_MESSAGE = '課程時段調查載入失敗，請稍後再試；若持續發生，請聯絡授課老師';
 
 /** 後端回傳空清單時之安全讀取回退（不顯示硬編碼 teacher-1） */
 const EMPTY_TEACHER_PROFILE: TeacherProfile = {
@@ -89,6 +90,8 @@ export class BalletStateService {
   readonly schedulePolls = signal<SchedulePoll[]>([]);
   /** 學員專區：每門已報名課程之最新進行中 / 已截止調查 */
   readonly myCoursePolls = signal<StudentCoursePollOverview[]>([]);
+  /** 學員專區調查清單載入失敗時之提示訊息（顯示於學員專區） */
+  readonly myCoursePollsError = signal<string | null>(null);
   readonly selectedPollId = signal<string>('');
   readonly pollsLoading = signal<boolean>(false);
   readonly pollActionResult = signal<SchedulePollActionResult | null>(null);
@@ -610,6 +613,8 @@ export class BalletStateService {
     this.myStudentRecord.set(null);
     this.myAttendanceHistory.set([]);
     this.myRecordError.set(null);
+    this.myCoursePolls.set([]);
+    this.myCoursePollsError.set(null);
 
     if (user?.role === 'admin' || user?.role === 'teacher') {
       this.refreshFromBackend();
@@ -632,6 +637,13 @@ export class BalletStateService {
     this.isSyncing.set(false);
     this.lastSyncError.set(null);
     this.rosterLoadError.set(null);
+    this.studentCreateError.set(null);
+    this.packAdjustError.set(null);
+    this.pendingStudentCreateIds.set(new Set());
+    this.pendingPackAdjustIds.set(new Set());
+    this.schedulePolls.set([]);
+    this.pollStudentLinks.set(null);
+    this.pollActionResult.set(null);
   }
 
   /** 已綁定學員：載入本人檔案與出勤歷程；兩者皆成功才套用，使票卡與歷程為同一時點之資料 */
@@ -2824,10 +2836,19 @@ export class BalletStateService {
   /** 學員專區：載入每門已報名課程之最新調查（僅學員） */
   loadMyCoursePolls(): void {
     if (!this.api?.isAvailable) return;
+    const isStale = this.identityGuard();
+    this.myCoursePollsError.set(null);
     this.api.getMyLatestPolls().subscribe({
-      next: overviews => this.myCoursePolls.set(overviews),
+      next: overviews => {
+        if (isStale()) return;
+        this.myCoursePolls.set(overviews);
+      },
       error: err => {
+        if (isStale()) return;
         this.myCoursePolls.set([]);
+        this.myCoursePollsError.set(
+          this.isServerUnreachable(err) ? SCHEDULE_POLL_OFFLINE_MESSAGE : MY_COURSE_POLLS_LOAD_FAILED_MESSAGE
+        );
         console.warn('Load my course polls failed', err);
       }
     });

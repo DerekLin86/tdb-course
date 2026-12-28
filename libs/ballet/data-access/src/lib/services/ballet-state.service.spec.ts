@@ -2803,6 +2803,87 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
     httpMock.expectOne(`${pollsUrl}/me/latest`).flush(overview);
     expect(service.myCoursePolls()).toEqual(overview);
   });
+
+  describe('學員專區調查：身分切換與載入失敗', () => {
+    const studentB: User = { id: 'usr-student-2', displayName: '林小華', role: 'student', isLinked: true, studentId: 'stu-2' };
+    const overviewOf = (courseId: string, pollId: string): StudentCoursePollOverview[] => [
+      { courseId, courseTitle: `課程 ${courseId}`, openPoll: studentPoll(pollId), latestClosedPoll: null }
+    ];
+
+    it('學員 B 登入後不得看到學員 A 的課程調查', () => {
+      auth.currentUser.set(student);
+      service.loadMyCoursePolls();
+      httpMock.expectOne(`${pollsUrl}/me/latest`).flush(overviewOf('course-1', 'poll-a'));
+      expect(service.myCoursePolls().length).toBe(1);
+
+      auth.currentUser.set(studentB);
+      TestBed.flushEffects();
+
+      expect(service.myCoursePolls()).toEqual([]);
+    });
+
+    it('學員 A 的遲到回應於 B 登入後抵達時被忽略', () => {
+      auth.currentUser.set(student);
+      service.loadMyCoursePolls();
+      const late = httpMock.expectOne(`${pollsUrl}/me/latest`);
+
+      auth.currentUser.set(studentB);
+      TestBed.flushEffects();
+      late.flush(overviewOf('course-1', 'poll-a'));
+
+      expect(service.myCoursePolls()).toEqual([]);
+      expect(service.myCoursePollsError()).toBeNull();
+    });
+
+    it('載入失敗時設定錯誤訊息（伺服器錯誤與無法連線各一）；重新載入時先清除錯誤；身分改變時清除', () => {
+      auth.currentUser.set(student);
+      service.loadMyCoursePolls();
+      httpMock.expectOne(`${pollsUrl}/me/latest`).flush(null, { status: 500, statusText: 'Internal Server Error' });
+      expect(service.myCoursePollsError()).toBe('課程時段調查載入失敗，請稍後再試；若持續發生，請聯絡授課老師');
+
+      service.loadMyCoursePolls();
+      expect(service.myCoursePollsError()).toBeNull();
+      httpMock.expectOne(`${pollsUrl}/me/latest`).error(new ProgressEvent('error'));
+      expect(service.myCoursePollsError()).toBe('目前無法連線至伺服器，請稍後再試');
+
+      auth.currentUser.set(studentB);
+      TestBed.flushEffects();
+      expect(service.myCoursePollsError()).toBeNull();
+    });
+  });
+
+  it('非教務身分登入或登出時清除名冊相關之暫存狀態；教務調查清單亦一併清空', () => {
+    const dirty = (): void => {
+      service.studentCreateError.set('新增學員失敗');
+      service.packAdjustError.set('調整票卡失敗');
+      service.pendingStudentCreateIds.set(new Set(['stu-pending']));
+      service.pendingPackAdjustIds.set(new Set(['pack-pending']));
+      service.schedulePolls.set([staffPoll('poll-a')]);
+      service.pollStudentLinks.set({ pollId: 'poll-a', courseId: null, totalStudents: 0, respondedCount: 0, items: [] });
+      service.pollActionResult.set({ action: 'create', type: 'success', message: '已建立' });
+    };
+    const expectCleared = (): void => {
+      expect(service.studentCreateError()).toBeNull();
+      expect(service.packAdjustError()).toBeNull();
+      expect(service.pendingStudentCreateIds().size).toBe(0);
+      expect(service.pendingPackAdjustIds().size).toBe(0);
+      expect(service.schedulePolls()).toEqual([]);
+      expect(service.pollStudentLinks()).toBeNull();
+      expect(service.pollActionResult()).toBeNull();
+    };
+
+    auth.currentUser.set(null);
+    TestBed.flushEffects();
+    dirty();
+    auth.currentUser.set(student);
+    TestBed.flushEffects();
+    expectCleared();
+
+    dirty();
+    auth.currentUser.set(null);
+    TestBed.flushEffects();
+    expectCleared();
+  });
 });
 
 describe('BalletStateService (師資檔案 API 整合)', () => {

@@ -198,6 +198,12 @@
         </section>
       }
 
+      @if (pollError(); as msg) {
+        <section class="role-info-card record-error-notice" role="alert">
+          <p class="role-info-desc">{{ msg }}</p>
+        </section>
+      }
+
       <!-- 各課程已截止時段調查結果：無資料時整個容器不渲染 -->
       @if (closedCoursePolls().length > 0) {
         <section class="poll-results-card" aria-label="課程時段調查結果">

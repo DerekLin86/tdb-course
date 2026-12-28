@@ -116,6 +116,7 @@ MALFORMED_TOKENS = {
     "exp is NaN": _signed('{"sub": "usr-t", "exp": NaN}'),
     "exp is past": _signed('{"sub": "usr-t", "exp": 1}'),
     "sub is a list": _signed('{"sub": ["usr-t"]}'),
+    "sub is a lone surrogate": _signed(r'{"sub": "\ud800"}'),
 }
 
 
