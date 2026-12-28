@@ -3,7 +3,7 @@ import { provideRouter, Router } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { NavbarComponent } from './navbar.component';
-import { AuthService } from '@libs/ballet/data-access';
+import { AuthService, User } from '@libs/ballet/data-access';
 
 describe('NavbarComponent', () => {
   let component: NavbarComponent;
@@ -274,6 +274,64 @@ describe('NavbarComponent', () => {
       authService.currentUser.set({ id: 'u-adm', displayName: 'Admin', role: 'admin', isLinked: true });
       fixture.detectChanges();
       expectHintHidden();
+    });
+  });
+
+  describe('minimal 精簡模式', () => {
+    const host = (): HTMLElement => fixture.nativeElement as HTMLElement;
+
+    const identities: { label: string; user: User | null }[] = [
+      { label: '未登入', user: null },
+      { label: '未綁定學生', user: { id: 'u-pending', displayName: 'Pending Student', role: 'student', isLinked: false } },
+      { label: '已綁定學生', user: { id: 'u-stu', displayName: 'Student', role: 'student', isLinked: true } },
+      { label: '老師', user: { id: 'u-tea', displayName: 'Teacher', role: 'teacher', isLinked: true } },
+      { label: '管理員', user: { id: 'u-adm', displayName: 'Admin', role: 'admin', isLinked: true } }
+    ];
+
+    it('minimal 為真時，五種身分下皆無連結、routerLink 與按鈕，也沒有底部分頁列、nav-right 與使用者區塊', () => {
+      fixture.componentRef.setInput('minimal', true);
+
+      for (const identity of identities) {
+        authService.currentUser.set(identity.user);
+        fixture.detectChanges();
+
+        expect(host().querySelectorAll('a[href]').length).withContext(identity.label).toBe(0);
+        expect(host().querySelectorAll('a').length).withContext(identity.label).toBe(0);
+        expect(host().querySelectorAll('[routerLink]').length).withContext(identity.label).toBe(0);
+        expect(host().querySelectorAll('button').length).withContext(identity.label).toBe(0);
+        expect(host().querySelector('.mobile-bottom-tabbar')).withContext(identity.label).toBeNull();
+        expect(host().querySelector('.nav-right')).withContext(identity.label).toBeNull();
+        expect(host().querySelector('.user-auth-section')).withContext(identity.label).toBeNull();
+      }
+    });
+
+    it('minimal 為真時，品牌標誌與標題仍存在且不在任何連結內', () => {
+      fixture.componentRef.setInput('minimal', true);
+      fixture.detectChanges();
+
+      const logo = host().querySelector('.app-navbar .brand-logo');
+      const title = host().querySelector('.app-navbar .brand-title');
+      expect(logo?.textContent).toContain('TDB');
+      expect(title?.textContent).toContain('Triple-D 芭蕾舞蹈教室');
+      expect(title?.classList.contains('sr-only')).toBeTrue();
+      expect(logo?.closest('a')).toBeNull();
+      expect(title?.closest('a')).toBeNull();
+      expect(logo?.parentElement?.tagName.toLowerCase()).toBe('span');
+      expect(logo?.parentElement?.classList.contains('brand-link')).toBeTrue();
+    });
+
+    it('minimal 由真切回假後，訪客的個人專區按鈕與底部分頁列重新出現', () => {
+      fixture.componentRef.setInput('minimal', true);
+      fixture.detectChanges();
+      expect(host().querySelector('.btn-profile-guest')).toBeNull();
+      expect(host().querySelector('.mobile-bottom-tabbar')).toBeNull();
+
+      fixture.componentRef.setInput('minimal', false);
+      fixture.detectChanges();
+
+      expect(host().querySelector('.btn-profile-guest')).toBeTruthy();
+      expect(host().querySelector('.mobile-bottom-tabbar a[routerLink="/login"]')).toBeTruthy();
+      expect(host().querySelector('a.brand-link')).toBeTruthy();
     });
   });
 });

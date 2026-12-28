@@ -175,4 +175,12 @@ describe('App routes: /poll/:token 免登入公開填寫頁', () => {
     expect(req.request.method).toBe('GET');
     req.flush(null, { status: 404, statusText: 'Not Found' });
   });
+
+  it('只有 poll/:token 路由設定 data.shell，且值為 minimal', () => {
+    const pollRoute = routes.find(route => route.path === 'poll/:token');
+    expect(pollRoute?.data?.['shell']).toBe('minimal');
+
+    const routesWithShell = routes.filter(route => route.data?.['shell'] !== undefined);
+    expect(routesWithShell.map(route => route.path)).toEqual(['poll/:token']);
+  });
 });

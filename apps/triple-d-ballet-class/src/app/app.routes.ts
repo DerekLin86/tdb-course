@@ -93,7 +93,8 @@ export const routes: Routes = [
     path: 'poll/:token',
     loadComponent: () =>
       import('@libs/ballet/feature').then(m => m.PublicPollComponent),
-    title: '時段意願調查填寫 | Triple-D 芭蕾'
+    title: '時段意願調查填寫 | Triple-D 芭蕾',
+    data: { shell: 'minimal' }
   },
   {
     path: 'student',

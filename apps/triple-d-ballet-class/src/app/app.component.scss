@@ -16,5 +16,10 @@
     overflow-x: hidden;
     overflow-x: clip;
     padding-bottom: calc(var(--bottom-tabbar-height, 60px) + var(--safe-bottom, 0px) + 1.25rem);
+
+    // The minimal shell renders no bottom tab bar to clear.
+    &.shell-minimal {
+      padding-bottom: 0;
+    }
   }
 }

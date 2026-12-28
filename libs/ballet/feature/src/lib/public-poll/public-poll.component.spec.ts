@@ -40,8 +40,30 @@ describe('PublicPollComponent', () => {
     return fixture.nativeElement as HTMLElement;
   }
 
-  function slotCards(el: HTMLElement): HTMLButtonElement[] {
-    return Array.from(el.querySelectorAll<HTMLButtonElement>('.slot-card'));
+  function slotCheckboxes(el: HTMLElement): HTMLInputElement[] {
+    return Array.from(el.querySelectorAll<HTMLInputElement>('.slot-option input.slot-checkbox'));
+  }
+
+  function slotResults(el: HTMLElement): HTMLElement[] {
+    return Array.from(el.querySelectorAll<HTMLElement>('.slot-result'));
+  }
+
+  function closedPoll(patch: Partial<PublicStudentPoll> = {}): PublicStudentPoll {
+    return publicPoll({
+      status: 'closed', selectedSlotIds: ['slot-1'], selectedSlotId: 'slot-1',
+      mySlotIds: ['slot-2'], hasResponded: true, myComment: '週日可', ...patch
+    });
+  }
+
+  function expectSingleColumn(rows: HTMLElement[]): void {
+    const rects = rows.map(row => row.getBoundingClientRect());
+    rects.forEach((rect, index) => {
+      expect(rect.left).toBe(rects[0].left);
+      expect(rect.width).toBe(rects[0].width);
+      if (index > 0) {
+        expect(rect.top).toBeGreaterThanOrEqual(rects[index - 1].bottom);
+      }
+    });
   }
 
   beforeEach(async () => {
@@ -57,7 +79,7 @@ describe('PublicPollComponent', () => {
     }).compileComponents();
   });
 
-  it('未登入以連結 token 載入，顯示學員姓名、調查內容與各時段彙總人數，不含其他投票者身分', () => {
+  it('未登入以連結 token 載入，顯示學員姓名與調查內容，不含登記人數與其他投票者身分', () => {
     const leaked = { ...publicPoll() } as PublicStudentPoll & { slots: Array<Record<string, unknown>> };
     leaked.slots = leaked.slots.map(slot => ({ ...slot, voterNames: ['王美玲', '林秋月'] }));
     api.getPublicSchedulePoll.and.returnValue(of(leaked as unknown as PublicStudentPoll));
@@ -68,10 +90,10 @@ describe('PublicPollComponent', () => {
     expect(el.querySelector('.course-title')?.textContent).toContain('成人優雅芭蕾美姿體雕班');
     expect(el.querySelector('.poll-name')?.textContent).toContain('冬季新班時段調查');
     expect(el.querySelector('.poll-desc')?.textContent).toContain('請勾選方便出席的時段');
-    const cards = slotCards(el);
-    expect(cards.length).toBe(2);
-    expect(cards[0].textContent).toContain('目前 3 人便利出席');
-    expect(cards[1].textContent).toContain('目前 1 人便利出席');
+    expect(el.querySelector('.student-greeting')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('陳秀琴 您好，以下是您的專屬問卷');
+    expect(slotCheckboxes(el).length).toBe(2);
+    expect(el.querySelectorAll('.vote-count-chip').length).toBe(0);
+    expect(el.textContent).not.toContain('人便利出席');
     expect(el.textContent).not.toContain('王美玲');
     expect(el.textContent).not.toContain('林秋月');
   });
@@ -99,7 +121,7 @@ describe('PublicPollComponent', () => {
     );
     const el = create();
 
-    slotCards(el)[0].click();
+    slotCheckboxes(el)[0].click();
     const textarea = el.querySelector<HTMLTextAreaElement>('#publicPollComment') as HTMLTextAreaElement;
     expect(textarea.getAttribute('maxlength')).toBe('500');
     textarea.value = '  平日晚上較方便  ';
@@ -112,11 +134,11 @@ describe('PublicPollComponent', () => {
 
     expect(api.submitPublicPollVote).toHaveBeenCalledOnceWith(TOKEN, { slotIds: ['slot-1'], comment: '平日晚上較方便' });
     expect(el.querySelector('.submit-success[role="status"]')?.textContent).toContain('已登記');
-    expect(slotCards(el)[0].getAttribute('aria-pressed')).toBe('true');
+    expect(slotCheckboxes(el)[0].checked).toBeTrue();
     expect(el.querySelector('.primary-submit-btn')?.textContent).toContain('更新時段登記');
 
-    slotCards(el)[0].click();
-    slotCards(el)[1].click();
+    slotCheckboxes(el)[0].click();
+    slotCheckboxes(el)[1].click();
     fixture.detectChanges();
     el.querySelector<HTMLButtonElement>('.primary-submit-btn')?.click();
     fixture.detectChanges();
@@ -132,7 +154,7 @@ describe('PublicPollComponent', () => {
     const el = create();
     expect(el.querySelector('.remaining-count')?.textContent?.trim()).toBe('7');
 
-    slotCards(el)[0].click();
+    slotCheckboxes(el)[0].click();
     fixture.detectChanges();
     el.querySelector<HTMLButtonElement>('.primary-submit-btn')?.click();
     fixture.detectChanges();
@@ -176,7 +198,8 @@ describe('PublicPollComponent', () => {
     const el = create();
 
     expect(el.querySelector('.load-error-card[role="alert"]')?.textContent).toContain('目前無法連線至伺服器，請稍後再試');
-    expect(el.querySelector('.slot-card')).toBeNull();
+    expect(el.querySelector('.slot-option')).toBeNull();
+    expect(el.querySelector('.slot-result')).toBeNull();
     expect(component.poll()).toBeNull();
 
     api.getPublicSchedulePoll.and.returnValue(of(publicPoll()));
@@ -186,7 +209,7 @@ describe('PublicPollComponent', () => {
 
     expect(api.getPublicSchedulePoll).toHaveBeenCalledTimes(2);
     expect(el.querySelector('.load-error-card')).toBeNull();
-    expect(slotCards(el).length).toBe(2);
+    expect(slotCheckboxes(el).length).toBe(2);
   });
 
   it('伺服器錯誤（500）顯示載入失敗訊息，不以任何預設資料替代', () => {
@@ -195,16 +218,14 @@ describe('PublicPollComponent', () => {
 
     expect(el.querySelector('.load-error-card[role="alert"]')?.textContent).toContain('調查載入失敗，請稍後再試');
     expect(el.textContent).not.toContain('目前無法連線至伺服器');
-    expect(el.querySelector('.slot-card')).toBeNull();
+    expect(el.querySelector('.slot-option')).toBeNull();
+    expect(el.querySelector('.slot-result')).toBeNull();
     expect(el.querySelector('.remaining-classes')).toBeNull();
     expect(component.poll()).toBeNull();
   });
 
   it('已結案為唯讀：顯示「已截止」、本人作答、留言與確認時段，無送出列與留言輸入框', () => {
-    api.getPublicSchedulePoll.and.returnValue(of(publicPoll({
-      status: 'closed', selectedSlotIds: ['slot-1'], selectedSlotId: 'slot-1',
-      mySlotIds: ['slot-2'], hasResponded: true, myComment: '週日可'
-    })));
+    api.getPublicSchedulePoll.and.returnValue(of(closedPoll()));
     const el = create();
 
     expect(el.querySelector('.closed-notice')?.textContent).toContain('已截止');
@@ -213,11 +234,14 @@ describe('PublicPollComponent', () => {
     expect(el.querySelector('.submit-action-bar')).toBeNull();
     expect(el.querySelector('#publicPollComment')).toBeNull();
     expect(el.querySelector('.comment-field')).toBeNull();
-    const cards = slotCards(el);
-    expect(cards.every(card => card.disabled)).toBeTrue();
-    expect(cards[0].classList.contains('confirmed')).toBeTrue();
-    expect(cards[0].querySelector('.official-slot-tag')?.textContent).toContain('正式開課時段');
-    expect(cards[1].querySelector('.official-slot-tag')).toBeNull();
+    expect(el.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+    expect(el.querySelectorAll('.slot-selection-panel button').length).toBe(0);
+    const results = slotResults(el);
+    expect(results.length).toBe(2);
+    expect(results[0].classList.contains('confirmed')).toBeTrue();
+    expect(results[1].classList.contains('confirmed')).toBeFalse();
+    expect(results[0].querySelector('.official-slot-tag')?.textContent).toContain('正式開課時段');
+    expect(results[1].querySelector('.official-slot-tag')).toBeNull();
 
     component.toggleSlot('slot-1');
     component.submitVote();
@@ -238,18 +262,169 @@ describe('PublicPollComponent', () => {
     expect(el.querySelector('.course-title')).toBeNull();
   });
 
-  it('沒有候選時段時不渲染空的時段清單容器', () => {
+  it('開放中沒有候選時段時不渲染空的時段清單容器，題目、留言與送出列照常顯示', () => {
     api.getPublicSchedulePoll.and.returnValue(of(publicPoll({ slots: [] })));
     const el = create();
 
-    expect(el.querySelector('.slot-cards-grid')).toBeNull();
+    expect(el.querySelector('.slot-option-list')).toBeNull();
+    expect(el.querySelector('.slot-result-list')).toBeNull();
+    const fieldset = el.querySelector('fieldset.question-block');
+    expect(fieldset?.querySelector('legend')?.textContent).toContain('1. 請勾選您可以出席的時段（可複選）');
+    expect(fieldset?.querySelector('.no-slots-hint')).not.toBeNull();
+    expect(el.querySelector('.comment-field #publicPollComment')).not.toBeNull();
+    expect(el.querySelector('.submit-action-bar .primary-submit-btn')).not.toBeNull();
+  });
+
+  it('已截止且沒有候選時段時顯示清單標題與提示，不渲染空的結果清單容器', () => {
+    api.getPublicSchedulePoll.and.returnValue(of(closedPoll({ slots: [], selectedSlotIds: [], selectedSlotId: null, mySlotIds: [] })));
+    const el = create();
+
+    expect(el.querySelector('.panel-title')?.textContent).toContain('候選時段與登記人數');
     expect(el.querySelector('.no-slots-hint')).not.toBeNull();
+    expect(el.querySelector('.slot-result-list')).toBeNull();
+    expect(el.querySelector('.slot-option-list')).toBeNull();
+    expect(el.querySelector('fieldset')).toBeNull();
+  });
+
+  it('開放中每個時段為題目 fieldset 內的原生 checkbox，勾選狀態與選取一致，點擊可切換', () => {
+    api.getPublicSchedulePoll.and.returnValue(of(publicPoll({ mySlotIds: ['slot-2'], hasResponded: true })));
+    const el = create();
+
+    const fieldset = el.querySelector('fieldset.question-block') as HTMLFieldSetElement;
+    expect(fieldset.querySelector('legend')?.textContent?.trim()).toBe('1. 請勾選您可以出席的時段（可複選）');
+    const boxes = slotCheckboxes(el);
+    expect(boxes.length).toBe(2);
+    boxes.forEach(box => {
+      expect(box.type).toBe('checkbox');
+      expect(fieldset.contains(box)).toBeTrue();
+      expect(box.closest('label.slot-option')).not.toBeNull();
+    });
+    const firstRow = boxes[0].closest('.slot-option');
+    expect(firstRow?.textContent).toContain('2026-12-05');
+    expect(firstRow?.textContent).toContain('週六');
+    expect(firstRow?.textContent).toContain('14:00 - 15:30');
+    expect(firstRow?.textContent).toContain('A 廳');
+    expect(boxes.map(box => box.checked)).toEqual([false, true]);
+
+    boxes[0].click();
+    fixture.detectChanges();
+    expect(component.selectedSlotIds()).toEqual(['slot-2', 'slot-1']);
+    expect(slotCheckboxes(el).map(box => box.checked)).toEqual([true, true]);
+    expect(el.querySelector('.selection-count')?.textContent).toContain('已選擇 2 個時段');
+
+    boxes[1].click();
+    fixture.detectChanges();
+    expect(component.selectedSlotIds()).toEqual(['slot-1']);
+    expect(slotCheckboxes(el).map(box => box.checked)).toEqual([true, false]);
+  });
+
+  it('切換未被接受時，checkbox 的勾選狀態還原為目前的選取', () => {
+    const el = create();
+    const box = slotCheckboxes(el)[0];
+
+    // 尚未重新渲染，checkbox 仍可點擊，但 toggleSlot 於送出中不變更選取
+    component.submitting.set(true);
+    box.click();
+
+    expect(component.selectedSlotIds()).toEqual([]);
+    expect(box.checked).toBeFalse();
+  });
+
+  it('開放中不顯示任何登記人數，時段列內沒有空的容器', () => {
+    const el = create();
+
+    expect(el.querySelectorAll('.vote-count-chip').length).toBe(0);
+    expect(el.querySelectorAll('.official-slot-tag').length).toBe(0);
+    expect(el.textContent).not.toContain('人便利出席');
+    const options = Array.from(el.querySelectorAll<HTMLElement>('.slot-option'));
+    expect(options.length).toBe(2);
+    options.forEach(option => {
+      const emptyElements = Array.from(option.querySelectorAll('*'))
+        .filter(node => node.tagName !== 'INPUT' && !node.textContent?.trim());
+      expect(emptyElements.length).toBe(0);
+    });
+  });
+
+  it('已截止時沒有 checkbox，每列顯示登記人數，確認時段標示正式開課時段', () => {
+    api.getPublicSchedulePoll.and.returnValue(of(closedPoll()));
+    const el = create();
+
+    expect(el.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+    expect(el.querySelector('fieldset')).toBeNull();
+    expect(el.querySelector('.panel-title')?.textContent).toContain('候選時段與登記人數');
+    const results = slotResults(el);
+    expect(results.length).toBe(2);
+    expect(results[0].textContent).toContain('2026-12-05');
+    expect(results[0].textContent).toContain('14:00 - 15:30');
+    expect(results[0].querySelector('.vote-count-chip')?.textContent?.trim()).toBe('目前 3 人便利出席');
+    expect(results[1].querySelector('.vote-count-chip')?.textContent?.trim()).toBe('目前 1 人便利出席');
+    expect(results[0].querySelector('.vote-count-chip')?.classList.contains('threshold-met')).toBeTrue();
+    expect(results[1].querySelector('.vote-count-chip')?.classList.contains('threshold-met')).toBeFalse();
+    expect(results[0].querySelector('.official-slot-tag')?.textContent).toContain('正式開課時段');
+    expect(results[1].querySelector('.official-slot-tag')).toBeNull();
+  });
+
+  it('開放中依序出現第 1 題時段與第 2 題留言', () => {
+    const el = create();
+
+    const legend = el.querySelector('fieldset.question-block legend') as HTMLElement;
+    const commentLabel = el.querySelector('.comment-field label[for="publicPollComment"]') as HTMLElement;
+    expect(legend.textContent?.trim().startsWith('1.')).toBeTrue();
+    expect(commentLabel.textContent?.trim()).toBe('2. 留言（選填）');
+    expect(legend.compareDocumentPosition(commentLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const submitBar = el.querySelector('.submit-action-bar') as HTMLElement;
+    expect(commentLabel.compareDocumentPosition(submitBar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('開放中的時段清單為單欄，每列高度至少 48px', () => {
+    const el = create();
+
+    const list = el.querySelector('.slot-option-list') as HTMLElement;
+    expect(getComputedStyle(list).display).toBe('flex');
+    expect(getComputedStyle(list).flexDirection).toBe('column');
+    const options = Array.from(list.querySelectorAll<HTMLElement>('.slot-option'));
+    expect(options.length).toBe(2);
+    expectSingleColumn(options);
+    options.forEach(option => {
+      expect(option.getBoundingClientRect().height).toBeGreaterThanOrEqual(48);
+    });
+  });
+
+  it('已截止的結果清單為單欄', () => {
+    api.getPublicSchedulePoll.and.returnValue(of(closedPoll()));
+    const el = create();
+
+    const list = el.querySelector('.slot-result-list') as HTMLElement;
+    expect(getComputedStyle(list).display).toBe('flex');
+    expect(getComputedStyle(list).flexDirection).toBe('column');
+    const results = slotResults(el);
+    expect(results.length).toBe(2);
+    expectSingleColumn(results);
+  });
+
+  it('載入中、連結失效、載入失敗、開放、截止五種狀態皆沒有連結', () => {
+    const states: Array<{ marker: string; response: () => ReturnType<BalletApiService['getPublicSchedulePoll']> }> = [
+      { marker: '.public-poll-state-card[aria-live="polite"]', response: () => new Subject<PublicStudentPoll>().asObservable() },
+      { marker: '.link-invalid-card', response: () => throwError(() => httpError(404)) },
+      { marker: '.load-error-card', response: () => throwError(() => httpError(500)) },
+      { marker: '.slot-option-list', response: () => of(publicPoll()) },
+      { marker: '.slot-result-list', response: () => of(closedPoll()) }
+    ];
+
+    states.forEach(state => {
+      api.getPublicSchedulePoll.and.callFake(state.response);
+      const el = create();
+
+      expect(el.querySelector(state.marker)).withContext(state.marker).not.toBeNull();
+      expect(el.querySelectorAll('a[href]').length).withContext(state.marker).toBe(0);
+      expect(el.querySelectorAll('[routerLink]').length).withContext(state.marker).toBe(0);
+    });
   });
 
   it('送出遇 409 以 role="alert" 顯示已截止並重新載入，切換為結案唯讀', () => {
     api.submitPublicPollVote.and.returnValue(throwError(() => httpError(409, '此調查已截止，無法再進行投票')));
     const el = create();
-    slotCards(el)[0].click();
+    slotCheckboxes(el)[0].click();
     fixture.detectChanges();
 
     api.getPublicSchedulePoll.and.returnValue(of(publicPoll({ status: 'closed' })));
@@ -267,7 +442,7 @@ describe('PublicPollComponent', () => {
   it('送出遇 404 切換為連結失效頁', () => {
     api.submitPublicPollVote.and.returnValue(throwError(() => httpError(404)));
     const el = create();
-    slotCards(el)[0].click();
+    slotCheckboxes(el)[0].click();
     fixture.detectChanges();
 
     el.querySelector<HTMLButtonElement>('.primary-submit-btn')?.click();
@@ -281,7 +456,7 @@ describe('PublicPollComponent', () => {
   it('送出遇其他錯誤（500）以 role="alert" 顯示錯誤，並保留目前勾選與留言', () => {
     api.submitPublicPollVote.and.returnValue(throwError(() => httpError(500)));
     const el = create();
-    slotCards(el)[1].click();
+    slotCheckboxes(el)[1].click();
     component.onCommentInput('先保留');
     fixture.detectChanges();
 
@@ -299,7 +474,7 @@ describe('PublicPollComponent', () => {
     const pending = new Subject<PublicStudentPoll>();
     api.submitPublicPollVote.and.returnValue(pending.asObservable());
     const el = create();
-    slotCards(el)[0].click();
+    slotCheckboxes(el)[0].click();
     fixture.detectChanges();
 
     const button = el.querySelector('.primary-submit-btn') as HTMLButtonElement;
@@ -314,6 +489,25 @@ describe('PublicPollComponent', () => {
     pending.complete();
     fixture.detectChanges();
     expect(button.disabled).toBeFalse();
+  });
+
+  it('送出中停用所有時段 checkbox，完成後恢復', () => {
+    const pending = new Subject<PublicStudentPoll>();
+    api.submitPublicPollVote.and.returnValue(pending.asObservable());
+    const el = create();
+    slotCheckboxes(el)[0].click();
+    fixture.detectChanges();
+
+    el.querySelector<HTMLButtonElement>('.primary-submit-btn')?.click();
+    fixture.detectChanges();
+    expect(slotCheckboxes(el).length).toBe(2);
+    expect(slotCheckboxes(el).every(box => box.disabled)).toBeTrue();
+
+    pending.next(publicPoll({ mySlotIds: ['slot-1'], hasResponded: true }));
+    pending.complete();
+    fixture.detectChanges();
+    expect(slotCheckboxes(el).every(box => !box.disabled)).toBeTrue();
+    expect(slotCheckboxes(el).map(box => box.checked)).toEqual([true, false]);
   });
 
   it('元件銷毀時取消進行中的載入訂閱', () => {

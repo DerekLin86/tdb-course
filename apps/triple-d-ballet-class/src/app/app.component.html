@@ -1,5 +1,7 @@
-<app-navbar />
-<main class="app-main-content">
+<app-navbar [minimal]="minimalShell()" />
+<main class="app-main-content" [class.shell-minimal]="minimalShell()">
   <router-outlet />
 </main>
-<app-dev-role-switcher />
+@if (!minimalShell()) {
+  <app-dev-role-switcher />
+}

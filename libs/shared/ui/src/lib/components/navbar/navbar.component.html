@@ -1,12 +1,20 @@
 <nav class="app-navbar">
   <div class="navbar-inner">
     <div class="brand-group">
-      <a [routerLink]="homeRoute()" class="brand-link">
-        <span class="brand-logo">TDB</span>
-        <span class="brand-title sr-only">Triple-D 芭蕾舞蹈教室</span>
-      </a>
+      @if (minimal()) {
+        <span class="brand-link">
+          <span class="brand-logo">TDB</span>
+          <span class="brand-title sr-only">Triple-D 芭蕾舞蹈教室</span>
+        </span>
+      } @else {
+        <a [routerLink]="homeRoute()" class="brand-link">
+          <span class="brand-logo">TDB</span>
+          <span class="brand-title sr-only">Triple-D 芭蕾舞蹈教室</span>
+        </a>
+      }
     </div>
 
+    @if (!minimal()) {
     <div class="nav-right">
       <div class="nav-links">
         @if (auth.isAdmin() || auth.isTeacher()) {
@@ -126,9 +134,11 @@
         }
       </div>
     </div>
+    }
   </div>
 </nav>
 
+@if (!minimal()) {
 <nav class="mobile-bottom-tabbar" aria-label="手機端底部導覽列">
   @if (auth.isAdmin() || auth.isTeacher()) {
     <a
@@ -260,3 +270,4 @@
     </a>
   }
 </nav>
+}
