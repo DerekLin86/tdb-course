@@ -302,6 +302,75 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
     });
   });
 
+  describe('5-2. 加入學員彈窗不顯示票卡期效 (No Ticket Validity In Enroll Modal)', () => {
+    const host = (): HTMLElement => fixture.nativeElement as HTMLElement;
+    const cardOf = (name: string): HTMLElement =>
+      Array.from(host().querySelectorAll<HTMLElement>('.student-select-card'))
+        .find(card => card.querySelector('.student-name')?.textContent?.trim() === name)!;
+    const metaText = (name: string): string =>
+      cardOf(name).querySelector('.student-meta')!.textContent!.replace(/\s+/g, ' ').trim();
+
+    beforeEach(() => {
+      const nearExpiry = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      stateService.students.set([
+        ...stateService.students(),
+        { id: 'stu-near', name: '近期票卡學員', phone: '0900-111-001', registeredAt: '2026-10-01' },
+        { id: 'stu-past', name: '舊票卡學員', phone: '0900-111-002', registeredAt: '2020-01-01' },
+        { id: 'stu-none', name: '無票卡學員', phone: '0900-111-003', registeredAt: '2026-10-01' }
+      ]);
+      stateService.ticketPacks.set([
+        ...stateService.ticketPacks(),
+        { id: 'pack-near', studentId: 'stu-near', type: '5_class', totalCount: 5, remainingCount: 2, purchaseDate: '2026-10-01', expiryDate: nearExpiry, status: 'active' },
+        { id: 'pack-past', studentId: 'stu-past', type: '5_class', totalCount: 5, remainingCount: 3, purchaseDate: '2020-01-01', expiryDate: '2020-03-01', status: 'expired' }
+      ]);
+      component.authService.currentUser.set(ADMIN_USER);
+      component.openEnrollModal();
+      component.enrollMode.set('existing');
+      fixture.detectChanges();
+    });
+
+    it('有剩餘堂數的學員只顯示剩餘堂數，不出現「即將到期」或其他徽章', () => {
+      const modal = host().querySelector('.modal-body')!;
+
+      expect(modal.textContent).not.toContain('即將到期');
+      expect(modal.textContent).not.toContain('到期');
+      expect(modal.textContent).not.toContain('過期');
+      expect(metaText('近期票卡學員')).toBe('剩餘 2 堂');
+      expect(cardOf('近期票卡學員').querySelector('.student-meta .badge')).toBeNull();
+      expect(metaText('舊票卡學員')).toBe('剩餘 3 堂');
+      expect(cardOf('舊票卡學員').querySelector('.student-meta .badge')).toBeNull();
+    });
+
+    it('沒有剩餘堂數的學員仍顯示「無剩餘堂數」徽章', () => {
+      expect(metaText('無票卡學員')).toBe('剩餘 0 堂 無剩餘堂數');
+      expect(cardOf('無票卡學員').querySelectorAll('.student-meta .badge').length).toBe(1);
+    });
+
+    it('每張學員卡的 .student-meta 皆有剩餘堂數文字，徽章皆有文字', () => {
+      const metas = Array.from(host().querySelectorAll('.student-select-card .student-meta'));
+      const badges = Array.from(host().querySelectorAll('.student-select-card .student-meta .badge'));
+
+      expect(metas.length).toBe(component.filteredAvailableStudents().length);
+      expect(metas.every(m => m.querySelector('.ticket-balance')!.textContent!.includes('剩餘'))).toBeTrue();
+      expect(badges.every(b => b.textContent!.trim() === '無剩餘堂數')).toBeTrue();
+    });
+
+    it('建立新學員的初始票卡方案選項不含天數與效期', () => {
+      component.enrollMode.set('new');
+      fixture.detectChanges();
+
+      const options = Array.from(host().querySelectorAll<HTMLOptionElement>('.modal-body select option'));
+      expect(options.map(o => o.textContent!.trim())).toEqual([
+        '單堂體驗課優惠方案（1 堂 / NT$ 400）',
+        '10 堂票卡方案 ($6,000)',
+        '5 堂票卡方案 ($3,000)',
+        '暫不購買票卡 (0 堂)'
+      ]);
+      expect(host().querySelector('.modal-body')!.textContent).not.toContain('效期');
+      expect(host().querySelector('.modal-body')!.textContent).not.toContain('14 天');
+    });
+  });
+
   describe('6. 彈窗重設行為 (Modal Reset Behavior)', () => {
     it('openEnrollModal 應重設選取清單、搜尋字串與錯誤訊息，並開啟彈窗', () => {
       component.selectedStudentIdsToEnroll.set(['stu-1', 'stu-2']);

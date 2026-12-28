@@ -1029,8 +1029,6 @@
                         </span>
                         @if ((s.activePack?.remainingCount ?? 0) === 0) {
                           <span class="badge badge-warning-subtle">無剩餘堂數</span>
-                        } @else if (s.isNearExpiry) {
-                          <span class="badge badge-warning-subtle">即將到期</span>
                         }
                       </div>
                     </div>
@@ -1072,9 +1070,9 @@
                   [ngModel]="newQuickStudentPackType()"
                   (ngModelChange)="newQuickStudentPackType.set($event)"
                 >
-                  <option value="trial">單堂體驗課優惠方案（1 堂 / 14 天 / NT$ 400）</option>
-                  <option value="10_class">10 堂票卡方案 ($6,000 / 效期 100 天)</option>
-                  <option value="5_class">5 堂票卡方案 ($3,000 / 效期 60 天)</option>
+                  <option value="trial">單堂體驗課優惠方案（1 堂 / NT$ 400）</option>
+                  <option value="10_class">10 堂票卡方案 ($6,000)</option>
+                  <option value="5_class">5 堂票卡方案 ($3,000)</option>
                   <option value="none">暫不購買票卡 (0 堂)</option>
                 </select>
               </div>

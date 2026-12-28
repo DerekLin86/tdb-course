@@ -68,8 +68,6 @@ export class StudentPortalComponent {
     return this.state.studentsWithPacks().find(s => s.id === studentId) || null;
   });
 
-  readonly activePack = computed(() => this.student()?.activePack);
-
   readonly remainingClasses = computed(() => {
     return this.student()?.totalRemainingCount ?? 0;
   });

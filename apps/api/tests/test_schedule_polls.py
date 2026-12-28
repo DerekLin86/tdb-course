@@ -1978,14 +1978,15 @@ def test_public_vote_input_bounds_are_422(
     assert _count(db_session, "poll_responses", "poll_id = 'bound-poll'") == 1
 
 
-def test_public_poll_total_remaining_sums_unexpired_packs(
+def test_public_poll_total_remaining_sums_all_packs_with_remaining_classes(
     client: TestClient,
     db_session: Session,
     teacher_headers: dict,
     enrolled_student: Student,
 ):
-    """The link shows the classes left on the owner's unexpired packs, matching the student
-    profile total; expired, used-up and other students' packs are left out."""
+    """The link shows the classes left on every pack of the owner that has classes left,
+    whatever its expiry date, matching the student profile total; used-up and other
+    students' packs are left out."""
     _add_pack(db_session, "stu-poll-1", "sum-pack-a", 4, 30)
     _add_pack(db_session, "stu-poll-1", "sum-pack-b", 8, 0)
     _add_pack(db_session, "stu-poll-1", "sum-pack-old", 2, -1)
@@ -1997,7 +1998,7 @@ def test_public_poll_total_remaining_sums_unexpired_packs(
     resp = client.get(f"{PUBLIC_URL}/{token}")
 
     assert resp.status_code == 200, resp.text
-    assert resp.json()["totalRemainingCount"] == 12
+    assert resp.json()["totalRemainingCount"] == 14
     enriched = TicketService.enrich_student_data(db_session, enrolled_student)
     assert resp.json()["totalRemainingCount"] == enriched["total_remaining_count"]
 
@@ -2006,10 +2007,9 @@ def test_public_poll_total_remaining_sums_unexpired_packs(
     "packs",
     [
         [],
-        [(2, -1, "active"), (5, -30, "expired")],
         [(0, 30, "depleted"), (0, 10, "depleted")],
     ],
-    ids=["no-packs", "all-expired", "all-used-up"],
+    ids=["no-packs", "all-used-up"],
 )
 def test_public_poll_total_remaining_is_zero_without_valid_pack(
     client: TestClient,
@@ -2032,6 +2032,24 @@ def test_public_poll_total_remaining_is_zero_without_valid_pack(
     body = resp.json()
     assert "totalRemainingCount" in body
     assert body["totalRemainingCount"] == 0
+
+
+def test_public_poll_total_remaining_counts_packs_past_expiry_date(
+    client: TestClient,
+    db_session: Session,
+    teacher_headers: dict,
+    enrolled_student: Student,
+):
+    """Packs whose expiry dates have all passed still count the classes they have left."""
+    _add_pack(db_session, "stu-poll-1", "past-pack-0", 2, -1, "active")
+    _add_pack(db_session, "stu-poll-1", "past-pack-1", 5, -30, "expired")
+    _create_poll(client, teacher_headers, "past-poll", COURSE_1, ["past-poll-s1"])
+    token = _link_token(client, teacher_headers, "past-poll", "stu-poll-1")
+
+    resp = client.get(f"{PUBLIC_URL}/{token}")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["totalRemainingCount"] == 7
 
 
 def test_public_vote_response_carries_total_remaining(

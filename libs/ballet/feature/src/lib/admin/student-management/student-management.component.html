@@ -92,15 +92,8 @@
                     <span
                       class="student-item-pack-badge"
                       [class.badge-low]="(stu.totalRemainingCount ?? stu.activePack?.remainingCount ?? 0) <= 2"
-                      [class.badge-danger]="stu.isNearExpiry || (stu.daysUntilExpiry !== undefined && stu.daysUntilExpiry <= 0)"
                     >
-                      @if (stu.daysUntilExpiry !== undefined && stu.daysUntilExpiry <= 0) {
-                        已過期
-                      } @else if (stu.isNearExpiry) {
-                        剩 {{ stu.totalRemainingCount ?? stu.activePack?.remainingCount }} 堂 ({{ stu.daysUntilExpiry }}天)
-                      } @else {
-                        剩 {{ stu.totalRemainingCount ?? stu.activePack?.remainingCount }} 堂
-                      }
+                      剩 {{ stu.totalRemainingCount ?? stu.activePack?.remainingCount }} 堂
                     </span>
                   } @else {
                     <span class="student-item-pack-badge badge-empty">無有效票</span>
@@ -215,10 +208,10 @@
               <span class="stat-label">當前剩餘</span>
               <span class="stat-val highlight-remaining">{{ selectedStudentStats().remainingCount }} 堂</span>
               <span class="stat-desc">
-                @if (selectedStudentStats().activePackExpiry) {
-                  效期至 {{ selectedStudentStats().activePackExpiry }}
+                @if (selectedStudentStats().remainingCount > 0) {
+                  所有可用票卡合計
                 } @else {
-                  尚無生效中票卡
+                  尚無可用票卡
                 }
               </span>
             </div>
@@ -239,7 +232,7 @@
                     [disabled]="state.hasPurchasedTrial(stu.id) || state.pendingStudentCreateIds().has(stu.id)"
                     [class.btn-disabled]="state.hasPurchasedTrial(stu.id)"
                     (click)="handleAddPack(stu, 'trial')"
-                    [title]="state.hasPurchasedTrial(stu.id) ? '每位學員終身限購 1 次' : '儲值單堂體驗課 ($400 / 14天)'"
+                    [title]="state.hasPurchasedTrial(stu.id) ? '每位學員終身限購 1 次' : '儲值單堂體驗課 (NT$ 400)'"
                   >
                     {{ state.hasPurchasedTrial(stu.id) ? '已購體驗課' : '＋ 體驗課' }}
                   </button>
@@ -259,16 +252,6 @@
                   >
                     ＋ 10 堂卡
                   </button>
-                  @if (stu.activePack) {
-                    <button
-                      type="button"
-                      class="btn-quick-pack btn-quick-extend"
-                      [disabled]="state.pendingStudentCreateIds().has(stu.id)"
-                      (click)="handleExtendExpiry(stu)"
-                    >
-                      展延 30 天
-                    </button>
-                  }
                 </div>
               }
             </div>
@@ -285,7 +268,6 @@
                     <th>總堂數</th>
                     <th>剩餘堂數</th>
                     <th>購買日期</th>
-                    <th>到期日</th>
                     <th>實付金額</th>
                     <th>票卡狀態</th>
                   </tr>
@@ -339,21 +321,18 @@
                         </div>
                       </td>
                       <td>{{ pack.purchaseDate }}</td>
-                      <td>{{ pack.expiryDate }}</td>
                       <td>NT$ {{ pack.pricePaid ?? '-' }}</td>
                       <td>
-                        @if (pack.status === 'active') {
+                        @if (pack.remainingCount > 0) {
                           <span class="status-pill status-active">使用中</span>
-                        } @else if (pack.status === 'depleted') {
-                          <span class="status-pill status-depleted">已用畢</span>
                         } @else {
-                          <span class="status-pill status-expired">已逾期</span>
+                          <span class="status-pill status-depleted">已用畢</span>
                         }
                       </td>
                     </tr>
                   } @empty {
                     <tr>
-                      <td colspan="7" class="empty-table-cell">尚無票卡購買記錄</td>
+                      <td colspan="6" class="empty-table-cell">尚無票卡購買記錄</td>
                     </tr>
                   }
                 </tbody>
@@ -577,9 +556,9 @@
                   (ngModelChange)="newStudentPackType.set($event)"
                 >
                   <option value="none">暫不儲值（僅建立名冊）</option>
-                  <option value="trial">單堂體驗課優惠方案（1 堂 / 14 天 / NT$ 400）</option>
-                  <option value="5_class">＋ 5 堂課票卡（效期 60 天 / NT$ 3,000）</option>
-                  <option value="10_class">＋ 10 堂課票卡（效期 100 天 / NT$ 6,000）</option>
+                  <option value="trial">單堂體驗課優惠方案（1 堂 / NT$ 400）</option>
+                  <option value="5_class">＋ 5 堂課票卡（NT$ 3,000）</option>
+                  <option value="10_class">＋ 10 堂課票卡（NT$ 6,000）</option>
                 </select>
               </div>
               <p class="form-tip">

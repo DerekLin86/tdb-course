@@ -2,7 +2,14 @@
 Tests for admin attendance override status transitions, ticket deduction/refund synchronization,
 and idempotent ticket pack reconciliation.
 """
+import sqlite3
+from datetime import date, timedelta
+from typing import Dict, Tuple
+from unittest.mock import MagicMock
+import pytest
 from fastapi.testclient import TestClient
+import database
+import seed
 from database import Session, reconcile_student_ticket_packs
 from models.student import Student, TicketPack
 from models.session import ClassSession
@@ -246,6 +253,8 @@ def test_idempotent_reconciliation_routine(
     db_session.refresh(p_b)
     assert p_a.remaining_count == 3
     assert p_b.remaining_count == 10
+    assert p_a.status == "active"
+    assert p_b.status == "active"
 
     # Second pass: idempotent
     second_res = reconcile_student_ticket_packs(db_session.engine)
@@ -254,3 +263,168 @@ def test_idempotent_reconciliation_routine(
     db_session.refresh(p_b)
     assert p_a.remaining_count == 3
     assert p_b.remaining_count == 10
+
+
+def _pack_rows(db_session: Session, student_id: str) -> Dict[str, Tuple[int, str]]:
+    """Reads (remaining_count, status) per pack id straight from the table, bypassing the identity map."""
+    cur = db_session.engine.get_connection().cursor()
+    cur.execute(
+        "SELECT id, remaining_count, status FROM ticket_packs WHERE student_id = ?;",
+        (student_id,),
+    )
+    return {row["id"]: (row["remaining_count"], row["status"]) for row in cur.fetchall()}
+
+
+def test_init_db_production_recovers_expired_packs_idempotently(
+    db_session: Session, seed_student: Student, monkeypatch: pytest.MonkeyPatch
+):
+    """In production init_db turns an 'expired' pack with classes left back to active, keeps every
+    remaining count and the empty pack depleted, never seeds, and changes nothing on a second run."""
+    today = date.today()
+
+    def _day(offset: int) -> str:
+        return (today + timedelta(days=offset)).strftime("%Y-%m-%d")
+
+    for index, att_status in enumerate(["attended", "leave_late", "absent"], start=1):
+        session_id = f"session-recover-{index}"
+        db_session.add(
+            ClassSession(
+                id=session_id,
+                date=_day(-40 + index),
+                day_of_week="週二",
+                start_time="14:00",
+                end_time="15:30",
+                title=f"常規課堂{index}",
+                venue_name="排練室 A",
+                status="scheduled",
+            )
+        )
+        db_session.add(
+            AttendanceRecord(
+                id=f"att-{session_id}-{seed_student.id}",
+                session_id=session_id,
+                student_id=seed_student.id,
+                student_name=seed_student.name,
+                status=att_status,
+                deducted_count=1,
+            )
+        )
+    packs = [
+        ("pack-recover-d", "single", 1, 0, -90, -60, "depleted"),
+        ("pack-recover-e", "5_class", 5, 3, -70, -10, "expired"),
+        ("pack-recover-a", "10_class", 10, 10, -5, 60, "active"),
+    ]
+    for pack_id, pack_type, total, remaining, purchase_offset, expiry_offset, pack_status in packs:
+        db_session.add(
+            TicketPack(
+                id=pack_id,
+                student_id=seed_student.id,
+                type=pack_type,
+                total_count=total,
+                remaining_count=remaining,
+                purchase_date=_day(purchase_offset),
+                expiry_date=_day(expiry_offset),
+                status=pack_status,
+            )
+        )
+    db_session.commit()
+    before = _pack_rows(db_session, seed_student.id)
+    assert before["pack-recover-e"] == (3, "expired")
+    assert sum(remaining for remaining, _ in before.values()) == 13
+
+    mock_seed = MagicMock()
+    monkeypatch.setattr(seed, "seed_mock_data", mock_seed)
+    monkeypatch.setattr(database, "engine", db_session.engine)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    assert database.is_production()
+    database.init_db()
+
+    mock_seed.assert_not_called()
+    expected = {
+        "pack-recover-d": (0, "depleted"),
+        "pack-recover-e": (3, "active"),
+        "pack-recover-a": (10, "active"),
+    }
+    recovered = _pack_rows(db_session, seed_student.id)
+    assert recovered == expected
+    assert sum(remaining for remaining, _ in recovered.values()) == 13
+
+    database.init_db()
+
+    mock_seed.assert_not_called()
+    assert _pack_rows(db_session, seed_student.id) == expected
+    assert reconcile_student_ticket_packs(db_session.engine)["reconciled_packs"] == 0
+    assert _pack_rows(db_session, seed_student.id) == expected
+
+
+def test_reconciliation_rolls_back_attendance_updates_when_pack_update_fails(
+    db_session: Session, seed_student: Student
+):
+    """A reconciliation whose ticket pack update fails raises, leaves the attendance and pack rows
+    as stored, and does not keep a transaction open on the shared connection."""
+    session_id = "session-rollback-1"
+    record_id = f"att-{session_id}-{seed_student.id}"
+    pack_id = "pack-rollback-1"
+    today = date.today()
+    db_session.add(
+        ClassSession(
+            id=session_id,
+            date=(today - timedelta(days=7)).strftime("%Y-%m-%d"),
+            day_of_week="週二",
+            start_time="14:00",
+            end_time="15:30",
+            title="常規課堂",
+            venue_name="排練室 A",
+            status="scheduled",
+        )
+    )
+    db_session.add(
+        AttendanceRecord(
+            id=record_id,
+            session_id=session_id,
+            student_id=seed_student.id,
+            student_name=seed_student.name,
+            status="attended",
+            deducted_count=0,
+        )
+    )
+    db_session.add(
+        TicketPack(
+            id=pack_id,
+            student_id=seed_student.id,
+            type="5_class",
+            total_count=5,
+            remaining_count=5,
+            purchase_date=(today - timedelta(days=30)).strftime("%Y-%m-%d"),
+            expiry_date=(today + timedelta(days=30)).strftime("%Y-%m-%d"),
+            status="expired",
+        )
+    )
+    db_session.commit()
+
+    conn = db_session.engine.get_connection()
+
+    def _deducted_count() -> int:
+        cur = conn.cursor()
+        cur.execute("SELECT deducted_count FROM attendance_records WHERE id = ?;", (record_id,))
+        return cur.fetchone()["deducted_count"]
+
+    assert _deducted_count() == 0
+    assert _pack_rows(db_session, seed_student.id) == {pack_id: (5, "expired")}
+    assert conn.in_transaction is False
+
+    conn.execute(
+        "CREATE TRIGGER fail_ticket_pack_update BEFORE UPDATE ON ticket_packs "
+        "BEGIN SELECT RAISE(ABORT, 'ticket pack update refused'); END;"
+    )
+    try:
+        with pytest.raises(sqlite3.DatabaseError, match="ticket pack update refused"):
+            reconcile_student_ticket_packs(db_session.engine)
+
+        assert conn.in_transaction is False
+        assert _deducted_count() == 0
+        assert _pack_rows(db_session, seed_student.id) == {pack_id: (5, "expired")}
+    finally:
+        conn.rollback()
+        conn.execute("DROP TRIGGER IF EXISTS fail_ticket_pack_update;")

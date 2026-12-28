@@ -36,7 +36,7 @@ export class StudentManagementComponent {
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
 
-  // 票卡新增 / 展延 / 逐堂微調僅限管理員
+  // 票卡新增 / 逐堂微調僅限管理員
   readonly isAdmin = this.auth.isAdmin;
 
   readonly studentsWithPacks = this.state.studentsWithPacks;
@@ -135,8 +135,7 @@ export class StudentManagementComponent {
       totalAbsent: absent,
       totalSessionsEnrolled: history.length,
       remainingCount: stu?.totalRemainingCount ?? stu?.activePack?.remainingCount ?? 0,
-      activePackType: stu?.activePack?.type,
-      activePackExpiry: stu?.activePack?.expiryDate
+      activePackType: stu?.activePack?.type
     };
   });
 
@@ -299,7 +298,7 @@ export class StudentManagementComponent {
         alert(`【${student.name}】已曾購買過體驗課，每位學員終身限購 1 次！請選購 5 堂或 10 堂常規方案。`);
         return;
       }
-      if (confirm(`確定為【${student.name}】儲值 1 堂體驗課（優惠價 NT$ 400，效期 14 天）嗎？每位學員終身限購 1 次。`)) {
+      if (confirm(`確定為【${student.name}】儲值 1 堂體驗課（優惠價 NT$ 400）嗎？每位學員終身限購 1 次。`)) {
         const res = this.state.addTicketPack(student.id, 'trial', 1, 14, 400);
         alert(res.message);
       }
@@ -308,22 +307,9 @@ export class StudentManagementComponent {
 
     const count = type === '5_class' ? 5 : 10;
     const days = type === '5_class' ? 60 : 100;
-    if (confirm(`確定為【${student.name}】儲值 ${count} 堂課票卡（效期 ${days} 天）嗎？`)) {
+    if (confirm(`確定為【${student.name}】儲值 ${count} 堂課票卡嗎？`)) {
       const res = this.state.addTicketPack(student.id, type, count, days);
       alert(res.message);
-    }
-  }
-
-  // 展延票卡效期
-  handleExtendExpiry(student: StudentWithActivePack): void {
-    if (!this.isAdmin()) return;
-    if (!student.activePack) {
-      alert('該學員目前沒有有效票卡');
-      return;
-    }
-    if (confirm(`確定為【${student.name}】的票卡展延 30 天效期嗎？`)) {
-      this.state.extendPackExpiry(student.activePack.id, 30);
-      alert(`✅ 已為 ${student.name} 展延效期 30 天！`);
     }
   }
 

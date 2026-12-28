@@ -32,6 +32,31 @@ describe('KioskCheckinComponent', () => {
     expect(component.session().id).toBe('session-upcoming');
   });
 
+  it('學員卡片只顯示剩餘堂數，不顯示票卡到期日', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    const [first, second] = component.attendanceList().map(item => item.student.id);
+    const nearExpiry = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    stateService.ticketPacks.set([
+      { id: 'pack-kiosk-past', studentId: first, type: '5_class', totalCount: 5, remainingCount: 3, purchaseDate: '2020-01-01', expiryDate: '2020-03-01', status: 'expired' },
+      { id: 'pack-kiosk-near', studentId: second, type: '5_class', totalCount: 5, remainingCount: 2, purchaseDate: '2026-10-01', expiryDate: nearExpiry, status: 'active' }
+    ]);
+    fixture.detectChanges();
+
+    const bottoms = Array.from(el.querySelectorAll<HTMLElement>('.student-card .card-bottom'));
+    const bottomTexts = bottoms.map(b => b.textContent!.replace(/\s+/g, ' ').trim());
+
+    expect(bottoms.length).toBe(component.attendanceList().length);
+    expect(bottoms.length).toBeGreaterThan(2);
+    expect(el.querySelector('.pack-date')).toBeNull();
+    expect(el.textContent).not.toContain('2020-03-01');
+    expect(el.textContent).not.toContain(nearExpiry);
+    expect(el.querySelector('.roster-section')!.textContent).not.toContain('到期');
+    expect(bottomTexts[0]).toBe('剩餘 3 堂');
+    expect(bottomTexts[1]).toBe('剩餘 2 堂');
+    expect(bottomTexts.slice(2).every(t => t === '剩餘 0 堂')).toBeTrue();
+    expect(bottoms.every(b => b.children.length === 1 && b.children[0].classList.contains('pack-status'))).toBeTrue();
+  });
+
   it('availableSessions 應過濾排除已取消課堂並按日期時間升冪排序', () => {
     // 新增一筆已取消課堂
     stateService.sessions.set([

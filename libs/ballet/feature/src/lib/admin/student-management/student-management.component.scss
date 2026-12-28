@@ -560,12 +560,6 @@
         color: #dc2626;
       }
 
-      &.badge-danger {
-        background: #fef2f2;
-        color: #b91c1c;
-        border: 1px solid #fecaca;
-      }
-
       &.badge-empty {
         background: #f1f5f9;
         color: #94a3b8;
@@ -941,11 +935,6 @@
           color: #ffffff;
         }
 
-        &.btn-quick-extend {
-          background: #f1f5f9;
-          color: #334155;
-        }
-
         &.btn-disabled,
         &:disabled {
           opacity: 0.45;
@@ -1016,11 +1005,6 @@
         &.status-depleted {
           background: #f1f5f9;
           color: #64748b;
-        }
-
-        &.status-expired {
-          background: #fdf2f2;
-          color: #b91c1c;
         }
       }
 
@@ -1107,10 +1091,10 @@
       }
 
       // 手機：表格改為依內容定寬的 grid，列與區段不產生盒子，儲存格直接成為 grid 子項。
-      // 剩餘堂數儲存格跨整列；dense 讓其後四欄回填方案名稱所在列，使它落在方案名稱正下方。
+      // 剩餘堂數儲存格跨整列；dense 讓其後三欄回填方案名稱所在列，使它落在方案名稱正下方。
       @include iphone {
         display: grid;
-        grid-template-columns: repeat(6, auto);
+        grid-template-columns: repeat(5, auto);
         grid-auto-flow: dense;
         width: max-content;
         min-width: 100%;

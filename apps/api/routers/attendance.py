@@ -46,6 +46,7 @@ def _enrich_attendance_response(db: Session, record: AttendanceRecord) -> Attend
             "active_pack": pack_resp,
             "days_until_expiry": enriched["days_until_expiry"],
             "is_near_expiry": enriched["is_near_expiry"],
+            "total_remaining_count": enriched.get("total_remaining_count", 0),
         })
 
     r_dict = {

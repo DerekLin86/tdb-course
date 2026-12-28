@@ -140,9 +140,6 @@
             <span class="pack-status">
               剩餘 <strong>{{ item.activePack?.remainingCount ?? 0 }}</strong> 堂
             </span>
-            @if (item.activePack) {
-              <span class="pack-date">至 {{ item.activePack.expiryDate }}</span>
-            }
           </div>
         </div>
       }

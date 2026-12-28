@@ -144,7 +144,7 @@
           <h2 class="notice-title">學員名冊檔案待審核綁定</h2>
           <p class="notice-desc">
             您的 LINE 帳號已成功登入，目前正等待授課老師或負責人於後台進行身分對照與綁定。
-            綁定完成後，此處將自動呈現您的票卡剩餘可用堂數、有效期限與課堂出席歷程。
+            綁定完成後，此處將自動呈現您的票卡剩餘可用堂數與課堂出席歷程。
           </p>
           <div class="notice-actions">
             <a routerLink="/pending-approval" class="btn-check-status">
@@ -166,7 +166,7 @@
       </section>
     } @else {
       <!-- 已綁定學員完整功能 -->
-      <!-- 票卡餘額與期限卡片 -->
+      <!-- 票卡餘額與出勤統計卡片 -->
       @if (student()) {
         <section class="kpi-grid" aria-label="票卡剩餘堂數與出勤統計">
           <div class="kpi-box">
@@ -176,27 +176,6 @@
               <span class="unit">堂</span>
             </div>
             <span class="kpi-note">包含有效票卡點數</span>
-          </div>
-
-          <div class="kpi-box">
-            <span class="kpi-label">有效到期日</span>
-            <div class="kpi-val val-date">
-              <strong>{{ activePack()?.expiryDate || '無效期限制' }}</strong>
-            </div>
-            <span class="kpi-note">
-              @if (student()?.isNearExpiry) {
-                <span class="text-warning warning-badge">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
-                    <line x1="12" y1="9" x2="12" y2="13"></line>
-                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
-                  </svg>
-                  <span>票卡即將於 14 天內到期</span>
-                </span>
-              } @else {
-                <span>票卡狀態良好</span>
-              }
-            </span>
           </div>
 
           <div class="kpi-box">

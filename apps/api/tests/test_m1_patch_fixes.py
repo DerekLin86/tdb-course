@@ -17,6 +17,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from database import Session, SessionLocal, select, reset_db
+from models.course import Course
+from models.course_enrollment import CourseEnrollment
 from models.session import ClassSession
 from models.student import Student, TicketPack
 from models.attendance import AttendanceRecord
@@ -291,6 +293,90 @@ def test_attendance_roster_relation_enrichment(
     assert rec["student"]["phone"] == seed_student.phone
     assert rec["activePack"] is not None
     assert rec["activePack"]["remainingCount"] == 6  # 7 - 1 = 6
+
+
+def test_attendance_and_enrollment_total_remaining_count_includes_past_expiry(
+    client: TestClient,
+    db_session: Session,
+    seed_session: ClassSession,
+    seed_student: Student,
+):
+    """Student list, student profile, attendance roster and course roster all report the classes
+    left across every pack with remaining classes, with no expiry countdown or near-expiry flag."""
+    today = date.today()
+    db_session.add(
+        TicketPack(
+            id="pack-total-past",
+            student_id=seed_student.id,
+            type="5_class",
+            total_count=5,
+            remaining_count=2,
+            purchase_date=(today - timedelta(days=90)).strftime("%Y-%m-%d"),
+            expiry_date=(today - timedelta(days=10)).strftime("%Y-%m-%d"),
+            status="expired",
+            price_paid=3000,
+        )
+    )
+    db_session.add(
+        TicketPack(
+            id="pack-total-future",
+            student_id=seed_student.id,
+            type="10_class",
+            total_count=10,
+            remaining_count=5,
+            purchase_date=(today - timedelta(days=20)).strftime("%Y-%m-%d"),
+            expiry_date=(today + timedelta(days=10)).strftime("%Y-%m-%d"),
+            status="active",
+            price_paid=6000,
+        )
+    )
+    db_session.add(Course(id="course-total-1", title="成人芭蕾基礎班"))
+    db_session.add(
+        CourseEnrollment(
+            id=f"enr-course-total-1-{seed_student.id}",
+            course_id="course-total-1",
+            student_id=seed_student.id,
+            enrolled_at="2026-08-01",
+            status="active",
+        )
+    )
+    db_session.add(
+        AttendanceRecord(
+            id=f"att-{seed_session.id}-{seed_student.id}",
+            session_id=seed_session.id,
+            student_id=seed_student.id,
+            student_name=seed_student.name,
+            status="registered",
+            deducted_count=0,
+        )
+    )
+    db_session.commit()
+
+    list_resp = client.get("/api/v1/students")
+    assert list_resp.status_code == 200
+    listed = next(s for s in list_resp.json() if s["id"] == seed_student.id)
+
+    profile_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    assert profile_resp.status_code == 200
+
+    attendance_resp = client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
+    assert attendance_resp.status_code == 200
+    record = next(r for r in attendance_resp.json() if r["studentId"] == seed_student.id)
+
+    roster_resp = client.get("/api/v1/courses/course-total-1/students")
+    assert roster_resp.status_code == 200
+    item = next(i for i in roster_resp.json() if i["studentId"] == seed_student.id)
+
+    views = {
+        "student list": listed,
+        "student profile": profile_resp.json(),
+        "attendance roster": record["student"],
+        "course roster": item["student"],
+    }
+    for name, student in views.items():
+        assert student["totalRemainingCount"] == 7, name
+        assert student["daysUntilExpiry"] is None, name
+        assert student["isNearExpiry"] is False, name
 
 
 # ============================================================================

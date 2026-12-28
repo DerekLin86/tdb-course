@@ -2,7 +2,7 @@
 Tests for student CRUD, ticket pack purchase, extension, and expiry calculation.
 """
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Dict, Optional
 import pytest
 from fastapi.testclient import TestClient
@@ -88,7 +88,9 @@ def test_list_students_with_pack_enrichment(client: TestClient, seed_student: St
     assert target["activePack"] is not None
     assert target["activePack"]["id"] == seed_pack.id
     assert target["activePack"]["remainingCount"] == 7
-    assert isinstance(target["daysUntilExpiry"], int)
+    assert target["activePack"]["expiryDate"] == seed_pack.expiry_date
+    assert target["daysUntilExpiry"] is None
+    assert target["isNearExpiry"] is False
 
 
 def test_get_student_by_id(client: TestClient, seed_student: Student, seed_pack: TicketPack):
@@ -163,7 +165,7 @@ def test_extend_pack_expiry_reactivates_expired_pack(
 
 
 def test_near_expiry_flag_boundary(client: TestClient, db_session: Session, seed_student: Student):
-    # Pack expiring in 10 days (<= 14 -> isNearExpiry: True)
+    # A pack expiring in 10 days is not flagged: isNearExpiry stays False, daysUntilExpiry None
     near_date = (date.today() + timedelta(days=10)).strftime("%Y-%m-%d")
     pack = TicketPack(
         id="pack-near-1",
@@ -183,7 +185,8 @@ def test_near_expiry_flag_boundary(client: TestClient, db_session: Session, seed
     assert resp.status_code == 200
     target = next((s for s in resp.json() if s["id"] == seed_student.id), None)
     assert target is not None
-    assert target["isNearExpiry"] is True
+    assert target["isNearExpiry"] is False
+    assert target["daysUntilExpiry"] is None
 
 
 def test_update_student(client: TestClient, seed_student: Student):
@@ -319,7 +322,7 @@ def test_student_response_multi_pack_enrichment(client: TestClient, db_session: 
     resp = client.get(f"/api/v1/students/{seed_student.id}")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["totalRemainingCount"] == 12
+    assert data["totalRemainingCount"] == 14
     assert "ticketPacks" in data
     assert len(data["ticketPacks"]) == 4
     pack_ids = [p["id"] for p in data["ticketPacks"]]
@@ -332,7 +335,7 @@ def test_student_response_multi_pack_enrichment(client: TestClient, db_session: 
     assert list_resp.status_code == 200
     target = next((s for s in list_resp.json() if s["id"] == seed_student.id), None)
     assert target is not None
-    assert target["totalRemainingCount"] == 12
+    assert target["totalRemainingCount"] == 14
     assert len(target["ticketPacks"]) == 4
 
 
@@ -455,7 +458,7 @@ def test_adjust_pack_plus_one_reactivates_unexpired_depleted_pack(
     assert data["status"] == "active"
 
 
-def test_adjust_pack_plus_one_on_expired_depleted_pack_becomes_expired(
+def test_adjust_pack_plus_one_on_expired_depleted_pack_becomes_active(
     client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
 ):
     pack = _add_pack(db_session, seed_student.id, "pack-adj-dep-exp", 5, 0, -5, "depleted")
@@ -464,7 +467,7 @@ def test_adjust_pack_plus_one_on_expired_depleted_pack_becomes_expired(
     assert resp.status_code == 200
     data = resp.json()
     assert data["remainingCount"] == 1
-    assert data["status"] == "expired"
+    assert data["status"] == "active"
 
 
 def test_adjust_pack_minus_one_down_to_depleted(
@@ -717,3 +720,101 @@ def test_create_student_non_integrity_error_is_not_reported_as_conflict(
     )
     assert follow_up.status_code == 201
     assert _student_named(db_session, "非完整性錯誤學員") is None
+
+
+def test_past_expiry_pack_can_be_used_deducted_and_refunded(
+    db_session: Session, seed_student: Student
+):
+    """A pack past its expiry date with classes left is the active pack and takes deductions and refunds."""
+    pack = _add_pack(db_session, seed_student.id, "pack-past-use", 5, 2, -5, "expired")
+
+    active = TicketService.get_active_pack(db_session, seed_student.id)
+    assert active is not None
+    assert active.id == pack.id
+    assert active.status == "active"
+
+    deducted = TicketService.deduct_ticket(db_session, seed_student.id)
+    assert deducted.id == pack.id
+    assert deducted.remaining_count == 1
+    assert deducted.status == "active"
+
+    emptied = TicketService.deduct_ticket(db_session, seed_student.id)
+    assert emptied.id == pack.id
+    assert emptied.remaining_count == 0
+    assert emptied.status == "depleted"
+
+    refunded = TicketService.refund_ticket(db_session, seed_student.id)
+    assert refunded is not None
+    assert refunded.id == pack.id
+    assert refunded.remaining_count == 1
+    assert refunded.status == "active"
+
+
+def test_dual_pack_deduction_consumes_past_expiry_pack_first(
+    db_session: Session, seed_student: Student
+):
+    """With a past-expiry pack and an unexpired one, the deduction lands on the earlier expiry date."""
+    past = _add_pack(db_session, seed_student.id, "pack-dual-past", 5, 2, -5, "expired")
+    future = _add_pack(db_session, seed_student.id, "pack-dual-future", 5, 5, 30, "active")
+    before = TicketService.enrich_student_data(db_session, seed_student)
+    assert before["total_remaining_count"] == 7
+
+    deducted = TicketService.deduct_ticket(db_session, seed_student.id)
+
+    assert deducted.id == past.id
+    db_session.refresh(past)
+    db_session.refresh(future)
+    assert past.remaining_count == 1
+    assert past.status == "active"
+    assert future.remaining_count == 5
+    assert future.status == "active"
+    after = TicketService.enrich_student_data(db_session, seed_student)
+    assert after["total_remaining_count"] == 6
+    assert TicketService.get_total_remaining_count(db_session, seed_student.id) == 6
+
+
+def test_purchase_pack_writes_valid_expiry_date_not_blocking_use(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+):
+    """A purchased pack stores a YYYY-MM-DD expiry date, is active and can be deducted from."""
+    payload = {
+        "studentId": seed_student.id,
+        "type": "5_class",
+        "totalCount": 5,
+        "validityDays": 60,
+        "pricePaid": 3000,
+    }
+    resp = client.post("/api/v1/ticket-packs", json=payload, headers=_auth(users["admin"]))
+    assert resp.status_code in [200, 201]
+    data = resp.json()
+    assert datetime.strptime(data["expiryDate"], "%Y-%m-%d").strftime("%Y-%m-%d") == data["expiryDate"]
+    assert data["status"] == "active"
+    assert data["remainingCount"] == 5
+
+    profile = client.get(f"/api/v1/students/{seed_student.id}")
+    assert profile.status_code == 200
+    assert profile.json()["activePack"]["id"] == data["id"]
+    assert profile.json()["totalRemainingCount"] == 5
+
+    deducted = TicketService.deduct_ticket(db_session, seed_student.id)
+    assert deducted.id == data["id"]
+    assert deducted.remaining_count == 4
+
+
+def test_extend_pack_with_past_new_expiry_still_sets_active(
+    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+):
+    """Extending a pack with classes left sets it active even when the new expiry date is still past."""
+    pack = _add_pack(db_session, seed_student.id, "pack-ext-past", 5, 3, -100, "expired")
+    old_expiry = pack.expiry_date
+    today_str = date.today().strftime("%Y-%m-%d")
+
+    resp = client.patch(
+        f"/api/v1/ticket-packs/{pack.id}/extend", json={"extraDays": 30}, headers=_auth(users["admin"])
+    )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert old_expiry < data["expiryDate"] < today_str
+    assert data["status"] == "active"
+    assert data["remainingCount"] == 3

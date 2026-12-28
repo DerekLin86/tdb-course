@@ -575,9 +575,11 @@ def test_ticket_pack_expired_pack_extension_reactivation(
     db_session.add(pack)
     db_session.commit()
 
-    # Before extension, get_active_pack cannot use this pack
+    # Before extension, get_active_pack already returns this pack and sets it active
     active = TicketService.get_active_pack(db_session, seed_student.id)
-    assert active is None or active.id != "pack-exp-1"
+    assert active is not None
+    assert active.id == "pack-exp-1"
+    assert active.status == "active"
 
     # Extend pack by 30 days
     resp = client.patch(
@@ -590,7 +592,7 @@ def test_ticket_pack_expired_pack_extension_reactivation(
     assert data["expiryDate"] == expected_new_expiry
     assert data["status"] == "active"
 
-    # Verify get_active_pack now picks this pack
+    # Verify get_active_pack still picks this pack
     active_now = TicketService.get_active_pack(db_session, seed_student.id)
     assert active_now is not None
     assert active_now.id == "pack-exp-1"

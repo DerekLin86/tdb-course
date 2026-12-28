@@ -159,7 +159,7 @@ export interface PollStudentLinksResponse {
   items: PollStudentLinkItem[];
 }
 
-/** 專屬連結（免登入）視角調查：學員視角加上連結所屬學員姓名與未過期票卡剩餘堂數 */
+/** 專屬連結（免登入）視角調查：學員視角加上連結所屬學員姓名與所有票卡剩餘堂數加總 */
 export interface PublicStudentPoll extends StudentSchedulePoll {
   studentName: string;
   totalRemainingCount: number;

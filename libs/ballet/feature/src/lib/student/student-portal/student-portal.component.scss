@@ -394,26 +394,11 @@
       color: var(--text-muted, #64748b);
       margin-left: 0.35rem;
     }
-
-    &.val-date strong {
-      font-size: 1.45rem;
-    }
   }
 
   .kpi-note {
     font-size: 0.78rem;
     color: var(--text-body, #475569);
-
-    .text-warning {
-      color: #d97706;
-      font-weight: 600;
-    }
-
-    .warning-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.3rem;
-    }
   }
 }
 

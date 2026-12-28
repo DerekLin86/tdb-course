@@ -493,16 +493,14 @@ export class BalletStateService {
   });
 
   getActiveTicketPack(studentId: string): TicketPack | undefined {
-    const todayStr = new Date().toISOString().slice(0, 10);
     return this.ticketPacks()
-      .filter(p => p.studentId === studentId && p.status === 'active' && p.remainingCount > 0 && p.expiryDate >= todayStr)
+      .filter(p => p.studentId === studentId && p.remainingCount > 0)
       .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate) || a.purchaseDate.localeCompare(b.purchaseDate))[0];
   }
 
   getTotalRemainingCount(studentId: string): number {
-    const todayStr = new Date().toISOString().slice(0, 10);
     return this.ticketPacks()
-      .filter(p => p.studentId === studentId && p.status === 'active' && p.remainingCount > 0 && p.expiryDate >= todayStr)
+      .filter(p => p.studentId === studentId && p.remainingCount > 0)
       .reduce((acc, p) => acc + p.remainingCount, 0);
   }
 
@@ -521,29 +519,19 @@ export class BalletStateService {
   // 5. 所有學生及其票卡總覽 Computed
   readonly studentsWithPacks = computed<StudentWithActivePack[]>(() => {
     const stus = this.students();
-    const today = new Date();
 
     return stus.map(stu => {
       const activePack = this.getActiveTicketPack(stu.id);
       const totalRemainingCount = this.getTotalRemainingCount(stu.id);
       const stuPacks = this.ticketPacks().filter(p => p.studentId === stu.id);
-      let daysUntilExpiry = 0;
-      let isNearExpiry = false;
-
-      if (activePack) {
-        const expiry = new Date(activePack.expiryDate);
-        const diffMs = expiry.getTime() - today.getTime();
-        daysUntilExpiry = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-        isNearExpiry = daysUntilExpiry <= 14;
-      }
 
       return {
         ...stu,
         activePack,
         ticketPacks: stuPacks,
         totalRemainingCount,
-        daysUntilExpiry,
-        isNearExpiry
+        daysUntilExpiry: undefined,
+        isNearExpiry: false
       };
     });
   });
@@ -1618,7 +1606,7 @@ export class BalletStateService {
       ...pack,
       remainingCount: nextRemaining,
       totalCount: bumpedTotal ? nextRemaining : pack.totalCount,
-      status: this.computePackStatus(nextRemaining, pack.expiryDate)
+      status: this.computePackStatus(nextRemaining)
     };
     this.ticketPacks.set(this.ticketPacks().map(p => (p.id === packId ? updatedPack : p)));
 
@@ -1653,13 +1641,9 @@ export class BalletStateService {
     };
   }
 
-  /** 票卡狀態規則：0 堂 → depleted；尚未到期 → active；已到期 → expired（以本地日期 YYYY-MM-DD 判斷） */
-  private computePackStatus(remainingCount: number, expiryDate: string): TicketPack['status'] {
-    if (remainingCount <= 0) return 'depleted';
-    const today = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const todayStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
-    return expiryDate >= todayStr ? 'active' : 'expired';
+  /** 票卡狀態規則：0 堂 → depleted；仍有剩餘堂數 → active */
+  private computePackStatus(remainingCount: number): TicketPack['status'] {
+    return remainingCount <= 0 ? 'depleted' : 'active';
   }
 
   /** 對「目前」票卡反向套用調整量，保留期間其他路徑（如簽到扣堂）對同一張票卡之異動 */
@@ -1669,7 +1653,7 @@ export class BalletStateService {
       const remainingCount = Math.max(0, p.remainingCount - delta);
       const baseTotal = bumpedTotal ? p.totalCount - 1 : p.totalCount;
       const totalCount = Math.max(remainingCount, baseTotal);
-      return { ...p, remainingCount, totalCount, status: this.computePackStatus(remainingCount, p.expiryDate) };
+      return { ...p, remainingCount, totalCount, status: this.computePackStatus(remainingCount) };
     }));
   }
 
@@ -2267,7 +2251,12 @@ export class BalletStateService {
           }
           this.selectedCourseId.set(parsed.selectedCourseId || 'course-1');
           this.students.set(parsed.students);
-          this.ticketPacks.set(parsed.ticketPacks);
+          // 還原時依剩餘堂數重算每張票卡的狀態
+          this.ticketPacks.set(
+            Array.isArray(parsed.ticketPacks)
+              ? parsed.ticketPacks.map((p: TicketPack) => ({ ...p, status: this.computePackStatus(p.remainingCount) }))
+              : parsed.ticketPacks
+          );
           this.sessions.set(parsed.sessions);
           this.attendance.set(parsed.attendance);
           this.selectedSessionId.set(parsed.selectedSessionId || 'session-upcoming');

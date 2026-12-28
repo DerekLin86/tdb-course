@@ -260,7 +260,7 @@ describe('StudentManagementComponent (票卡管理員權限與逐堂微調)', ()
       expect(state.students().some(s => s.name === '待同步學員')).toBeTrue();
     });
 
-    it('建立中學員之編輯、移除、備註、加購、展延與逐堂微調按鈕皆應 disabled', () => {
+    it('建立中學員之編輯、移除、備註、加購與逐堂微調按鈕皆應 disabled', () => {
       render(ADMIN_USER);
       state.pendingStudentCreateIds.set(new Set(['stu-1']));
       fixture.detectChanges();
@@ -269,7 +269,8 @@ describe('StudentManagementComponent (票卡管理員權限與逐堂微調)', ()
       expect(el().querySelector('.btn-profile-edit')).toBeTruthy();
       expect(el().querySelector('.btn-profile-delete')).toBeTruthy();
       expect(el().querySelector('.btn-save-notes')).toBeTruthy();
-      expect(el().querySelectorAll('.btn-quick-pack').length).toBe(4);
+      expect(el().querySelectorAll('.btn-quick-pack').length).toBe(3);
+      expect(el().querySelector('.btn-quick-extend')).toBeNull();
       expect(el().querySelectorAll('.btn-pack-adjust').length).toBe(4);
       expect(buttons.every(b => b.disabled)).toBeTrue();
     });
@@ -284,7 +285,7 @@ describe('StudentManagementComponent (票卡管理員權限與逐堂微調)', ()
       expect(el().querySelector<HTMLButtonElement>('.btn-save-notes')!.disabled).toBeFalse();
       expect(el().querySelector<HTMLButtonElement>('.btn-quick-5')!.disabled).toBeFalse();
       expect(el().querySelector<HTMLButtonElement>('.btn-quick-10')!.disabled).toBeFalse();
-      expect(el().querySelector<HTMLButtonElement>('.btn-quick-extend')!.disabled).toBeFalse();
+      expect(el().querySelector('.btn-quick-extend')).toBeNull();
       const [activeRow] = packRows();
       expect(activeRow.querySelector<HTMLButtonElement>('.btn-pack-decrease')!.disabled).toBeFalse();
       expect(activeRow.querySelector<HTMLButtonElement>('.btn-pack-increase')!.disabled).toBeFalse();
@@ -347,22 +348,252 @@ describe('StudentManagementComponent (票卡管理員權限與逐堂微調)', ()
       expect(el().querySelector('.quick-recharge-group')).toBeTruthy();
     });
 
-    it('handleAdjustPack / handleAddPack / handleExtendExpiry 對非管理員應直接返回', () => {
+    it('handleAdjustPack / handleAddPack 對非管理員應直接返回', () => {
       const confirmSpy = spyOn(window, 'confirm').and.returnValue(true);
       const adjustSpy = spyOn(state, 'adjustTicketPackCount');
       const addPackSpy = spyOn(state, 'addTicketPack');
-      const extendSpy = spyOn(state, 'extendPackExpiry');
       const stu = component.selectedStudentForHistory()!;
       const active = state.ticketPacks().find(p => p.id === 'pack-spec-active')!;
 
       component.handleAdjustPack(stu, active, 1);
       component.handleAddPack(stu, '10_class');
-      component.handleExtendExpiry(stu);
 
       expect(confirmSpy).not.toHaveBeenCalled();
       expect(adjustSpy).not.toHaveBeenCalled();
       expect(addPackSpy).not.toHaveBeenCalled();
-      expect(extendSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('票卡不顯示期效資訊', () => {
+    const VALIDITY_TERMS = ['到期', '過期', '已逾期', '效期', '展延'];
+    const PAST_EXPIRY = '2020-03-01';
+    const nearExpiry = (): string => new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const validityPacks = (nearExpiryDate: string = nearExpiry()): TicketPack[] => [
+      { id: 'pack-spec-past', studentId: 'stu-1', type: '5_class', totalCount: 5, remainingCount: 2, purchaseDate: '2020-01-01', expiryDate: PAST_EXPIRY, status: 'expired', pricePaid: 2500 },
+      { id: 'pack-spec-near', studentId: 'stu-1', type: '10_class', totalCount: 10, remainingCount: 4, purchaseDate: '2026-10-01', expiryDate: nearExpiryDate, status: 'active', pricePaid: 5000 },
+      { id: 'pack-spec-used', studentId: 'stu-1', type: '5_class', totalCount: 5, remainingCount: 0, purchaseDate: '2019-01-01', expiryDate: '2019-03-01', status: 'expired', pricePaid: 2500 }
+    ];
+    const headerTexts = (): string[] =>
+      Array.from(el().querySelectorAll('.packs-table thead th')).map(th => th.textContent!.trim());
+    const selectedItemBadge = (): HTMLElement =>
+      el().querySelector<HTMLElement>('.student-list-item.active .student-item-pack-badge')!;
+    const remainingStatDesc = (): string =>
+      el().querySelector('.highlight-remaining')!.parentElement!.querySelector('.stat-desc')!.textContent!.trim();
+    const expectNoValidityText = (text: string): void => {
+      for (const term of VALIDITY_TERMS) {
+        expect(text).not.toContain(term);
+      }
+    };
+    const mobileGridTable = (): HTMLElement => {
+      const table = el().querySelector<HTMLElement>('.packs-table')!;
+      expect(getComputedStyle(table).display).withContext('票卡表應處於手機寬度的 grid 版面').toBe('grid');
+      return table;
+    };
+    const visibleHeaderCells = (): HTMLElement[] =>
+      Array.from(el().querySelectorAll<HTMLElement>('.packs-table thead th')).filter(
+        th => getComputedStyle(th).display !== 'none'
+      );
+    const expectFiveColumnHeaderRow = (table: HTMLElement): void => {
+      expect(getComputedStyle(table).gridTemplateColumns.split(' ').length).toBe(5);
+      const headers = visibleHeaderCells();
+      expect(headers.map(th => th.textContent!.trim())).toEqual(['方案名稱', '總堂數', '購買日期', '實付金額', '票卡狀態']);
+      const rects = headers.map(th => th.getBoundingClientRect());
+      for (let i = 1; i < rects.length; i++) {
+        expect(Math.abs(rects[i].top - rects[0].top)).toBeLessThanOrEqual(1);
+        expect(rects[i].left).toBeGreaterThanOrEqual(rects[i - 1].right - 1);
+      }
+    };
+
+    it('到期日已過或接近今日的票卡：整頁不出現期效字樣、到期日與展延按鈕', () => {
+      const nearExpiryDate = nearExpiry();
+      state.ticketPacks.set(validityPacks(nearExpiryDate));
+      render(ADMIN_USER);
+
+      expectNoValidityText(el().textContent!);
+      expect(el().textContent).not.toContain(PAST_EXPIRY);
+      expect(el().textContent).not.toContain(nearExpiryDate);
+      expect(el().querySelector('.btn-quick-extend')).toBeNull();
+      expect(el().querySelector('.status-expired')).toBeNull();
+      expect(el().querySelector('.badge-danger')).toBeNull();
+      expect(el().querySelectorAll('.quick-recharge-group .btn-quick-pack').length).toBe(3);
+      for (const btn of Array.from(el().querySelectorAll<HTMLButtonElement>('.btn-quick-pack'))) {
+        expectNoValidityText(btn.title);
+        expect(btn.title).not.toContain('天');
+      }
+    });
+
+    it('票卡表為 6 欄且不含到期日欄，每列儲存格數與表頭一致', () => {
+      state.ticketPacks.set(validityPacks());
+      render(ADMIN_USER);
+
+      expect(headerTexts()).toEqual(['方案名稱', '總堂數', '剩餘堂數', '購買日期', '實付金額', '票卡狀態']);
+      expect(packRows().length).toBe(3);
+      for (const row of packRows()) {
+        expect(row.cells.length).toBe(6);
+      }
+    });
+
+    it('票卡狀態依剩餘堂數顯示「使用中」或「已用畢」，不留空標籤', () => {
+      state.ticketPacks.set(validityPacks());
+      render(ADMIN_USER);
+
+      const pillByPack = new Map(
+        packRows().map(row => [
+          row.querySelector('.pack-adjust-controls')!.getAttribute('aria-label')!,
+          row.querySelector<HTMLElement>('.status-pill')!
+        ])
+      );
+      const pillFor = (purchaseDate: string): HTMLElement =>
+        Array.from(pillByPack.entries()).find(([label]) => label.includes(purchaseDate))![1];
+
+      expect(pillFor('2020-01-01').textContent!.trim()).toBe('使用中');
+      expect(pillFor('2020-01-01').classList.contains('status-active')).toBeTrue();
+      expect(pillFor('2026-10-01').textContent!.trim()).toBe('使用中');
+      expect(pillFor('2019-01-01').textContent!.trim()).toBe('已用畢');
+      expect(pillFor('2019-01-01').classList.contains('status-depleted')).toBeTrue();
+    });
+
+    it('側欄徽章與「當前剩餘」統計卡以所有票卡剩餘堂數加總顯示', () => {
+      state.ticketPacks.set(validityPacks());
+      render(ADMIN_USER);
+
+      expect(selectedItemBadge().textContent!.trim()).toBe('剩 6 堂');
+      expect(el().querySelector('.highlight-remaining')!.textContent).toContain('6 堂');
+      expect(remainingStatDesc()).toBe('所有可用票卡合計');
+    });
+
+    it('學員沒有任何票卡時：空列橫跨 6 欄，徽章與統計說明仍有文字', () => {
+      state.ticketPacks.set([]);
+      render(ADMIN_USER);
+
+      const emptyCell = el().querySelector<HTMLTableCellElement>('.packs-table .empty-table-cell')!;
+      expect(emptyCell.colSpan).toBe(6);
+      expect(emptyCell.textContent!.trim()).toBe('尚無票卡購買記錄');
+      expect(selectedItemBadge().textContent!.trim()).toBe('無有效票');
+      expect(remainingStatDesc()).toBe('尚無可用票卡');
+    });
+
+    it('所有票卡皆已用畢時統計說明為「尚無可用票卡」', () => {
+      state.ticketPacks.set(validityPacks().filter(p => p.remainingCount === 0));
+      render(ADMIN_USER);
+
+      expect(el().querySelector('.highlight-remaining')!.textContent).toContain('0 堂');
+      expect(remainingStatDesc()).toBe('尚無可用票卡');
+      expect(selectedItemBadge().textContent!.trim()).toBe('無有效票');
+    });
+
+    it('每個側欄徽章與統計說明皆有文字', () => {
+      state.ticketPacks.set(validityPacks());
+      render(ADMIN_USER);
+
+      const badges = Array.from(el().querySelectorAll('.student-item-pack-badge'));
+      const descs = Array.from(el().querySelectorAll('.stat-mini-card .stat-desc'));
+      expect(badges.length).toBe(state.students().length);
+      expect(badges.every(b => b.textContent!.trim().length > 0)).toBeTrue();
+      expect(descs.length).toBeGreaterThan(0);
+      expect(descs.every(d => d.textContent!.trim().length > 0)).toBeTrue();
+    });
+
+    it('授課老師檢視時同樣不出現期效字樣與到期日', () => {
+      state.ticketPacks.set(validityPacks());
+      render(TEACHER_USER);
+
+      expectNoValidityText(el().textContent!);
+      expect(el().textContent).not.toContain(PAST_EXPIRY);
+      expect(headerTexts().length).toBe(6);
+      expect(el().querySelector('.quick-recharge-group')).toBeNull();
+    });
+
+    it('新增學員彈窗的初始方案選項不含天數與效期', () => {
+      render(ADMIN_USER);
+      component.openAddStudentModal();
+      fixture.detectChanges();
+
+      const options = Array.from(el().querySelectorAll<HTMLOptionElement>('#newStudentPack option'));
+      expect(options.map(o => o.textContent!.trim())).toEqual([
+        '暫不儲值（僅建立名冊）',
+        '單堂體驗課優惠方案（1 堂 / NT$ 400）',
+        '＋ 5 堂課票卡（NT$ 3,000）',
+        '＋ 10 堂課票卡（NT$ 6,000）'
+      ]);
+    });
+
+    it('儲值確認訊息不含效期天數，仍以原天數建立票卡', () => {
+      render(ADMIN_USER);
+      const confirmSpy = spyOn(window, 'confirm').and.returnValue(true);
+      spyOn(window, 'alert');
+      const addPackSpy = spyOn(state, 'addTicketPack').and.callThrough();
+      const stu = component.selectedStudentForHistory()!;
+
+      component.handleAddPack(stu, '5_class');
+      component.handleAddPack(stu, 'trial');
+
+      for (const [message] of confirmSpy.calls.allArgs()) {
+        expectNoValidityText(message as string);
+        expect(message).not.toContain('天');
+      }
+      expect(addPackSpy).toHaveBeenCalledWith('stu-1', '5_class', 5, 60);
+      expect(addPackSpy).toHaveBeenCalledWith('stu-1', 'trial', 1, 14, 400);
+      const created = state.ticketPacks().find(p => p.type === 'trial')!;
+      expect(created.expiryDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(created.status).toBe('active');
+    });
+
+    it('手機寬度下票卡表為 5 欄 grid，其餘欄位回填在方案名稱同一列', () => {
+      state.ticketPacks.set(validityPacks());
+      render(ADMIN_USER);
+
+      const table = mobileGridTable();
+
+      expect(getComputedStyle(table).gridTemplateColumns.split(' ').length).toBe(5);
+      const typeLefts = packRows().map(row => Math.round(row.cells[0].getBoundingClientRect().left));
+      expect(new Set(typeLefts).size).toBe(1);
+      for (const row of packRows()) {
+        const typeTop = row.cells[0].getBoundingClientRect().top;
+        for (const index of [1, 3, 4, 5]) {
+          expect(Math.abs(row.cells[index].getBoundingClientRect().top - typeTop)).toBeLessThanOrEqual(1);
+        }
+        expect(row.cells[2].getBoundingClientRect().top).toBeGreaterThanOrEqual(row.cells[0].getBoundingClientRect().bottom - 1);
+      }
+    });
+
+    it('手機寬度下沒有任何票卡時：表頭維持單列 5 欄，空列訊息橫跨整列並位於表頭下方', () => {
+      state.ticketPacks.set([]);
+      render(ADMIN_USER);
+
+      const table = mobileGridTable();
+      expectFiveColumnHeaderRow(table);
+
+      const emptyCell = table.querySelector<HTMLElement>('td.empty-table-cell')!;
+      expect(getComputedStyle(emptyCell).gridColumnStart).toBe('1');
+      expect(getComputedStyle(emptyCell).gridColumnEnd).toBe('-1');
+
+      const headerRects = visibleHeaderCells().map(th => th.getBoundingClientRect());
+      const cellRect = emptyCell.getBoundingClientRect();
+      expect(cellRect.top).toBeGreaterThanOrEqual(Math.max(...headerRects.map(rect => rect.bottom)) - 1);
+      expect(Math.abs(cellRect.left - headerRects[0].left)).toBeLessThanOrEqual(1);
+      expect(cellRect.right).toBeGreaterThan(headerRects[1].left);
+    });
+
+    it('授課老師於手機寬度下票卡表同為 5 欄 grid，每列 6 個儲存格，其餘欄位回填在方案名稱同一列', () => {
+      state.ticketPacks.set(validityPacks());
+      render(TEACHER_USER);
+
+      const table = mobileGridTable();
+      expectFiveColumnHeaderRow(table);
+
+      expect(el().querySelector('.pack-adjust-controls')).toBeNull();
+      expect(packRows().length).toBe(3);
+      const typeLefts = packRows().map(row => Math.round(row.cells[0].getBoundingClientRect().left));
+      expect(new Set(typeLefts).size).toBe(1);
+      for (const row of packRows()) {
+        expect(row.cells.length).toBe(6);
+        const typeTop = row.cells[0].getBoundingClientRect().top;
+        for (const index of [1, 3, 4, 5]) {
+          expect(Math.abs(row.cells[index].getBoundingClientRect().top - typeTop)).toBeLessThanOrEqual(1);
+        }
+        expect(row.cells[2].getBoundingClientRect().top).toBeGreaterThanOrEqual(row.cells[0].getBoundingClientRect().bottom - 1);
+      }
     });
   });
 });

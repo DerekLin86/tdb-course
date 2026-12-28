@@ -74,14 +74,15 @@ class TicketService:
 
     @staticmethod
     def get_active_pack(db: Session, student_id: str) -> Optional[TicketPack]:
-        """Retrieves the earliest-expiring active ticket pack with remaining tickets (FIFO)."""
-        today_str = date.today().strftime("%Y-%m-%d")
+        """Retrieves the pack with remaining tickets that has the earliest expiry date (FIFO).
+        Any pack with remaining tickets is usable whatever its expiry date; its status is
+        set to active when it is not already.
+        """
         stmt = (
             select(TicketPack)
             .where(
                 TicketPack.student_id == student_id,
                 TicketPack.remaining_count > 0,
-                TicketPack.expiry_date >= today_str,
             )
             .order_by(asc(TicketPack.expiry_date))
         )
@@ -118,10 +119,9 @@ class TicketService:
         """Refunds tickets back to student. Re-activates depleted packs if applicable.
         Bound check: remaining_count <= total_count.
         If active pack is full, refund into the most recently depleted pack with
-        remaining_count < total_count and reactivate it if within validity.
+        remaining_count < total_count. The target pack becomes active once it has
+        remaining tickets.
         """
-        today_str = date.today().strftime("%Y-%m-%d")
-
         target_pack: Optional[TicketPack] = None
         active_pack = TicketService.get_active_pack(db, student_id)
 
@@ -146,7 +146,7 @@ class TicketService:
             target_pack.remaining_count = min(
                 target_pack.total_count, target_pack.remaining_count + count
             )
-            if target_pack.remaining_count > 0 and target_pack.expiry_date >= today_str:
+            if target_pack.remaining_count > 0:
                 target_pack.status = "active"
             if commit:
                 db.commit()
@@ -155,7 +155,7 @@ class TicketService:
 
     @staticmethod
     def extend_pack(db: Session, pack_id: str, extra_days: int = 30) -> TicketPack:
-        """Extends pack expiration date. Reactivates expired pack if remaining > 0."""
+        """Extends pack expiration date. Sets the pack active whenever remaining > 0."""
         stmt = select(TicketPack).where(TicketPack.id == pack_id)
         pack = db.scalars(stmt).first()
         if not pack:
@@ -165,8 +165,7 @@ class TicketService:
         new_expiry = curr_expiry + timedelta(days=extra_days)
         pack.expiry_date = new_expiry.strftime("%Y-%m-%d")
 
-        today = date.today()
-        if pack.remaining_count > 0 and new_expiry >= today:
+        if pack.remaining_count > 0:
             pack.status = "active"
         db.commit()
         db.refresh(pack)
@@ -193,13 +192,7 @@ class TicketService:
         else:
             raise ValueError("delta must be 1 or -1")
 
-        today_str = date.today().strftime("%Y-%m-%d")
-        if pack.remaining_count <= 0:
-            pack.status = "depleted"
-        elif pack.expiry_date >= today_str:
-            pack.status = "active"
-        else:
-            pack.status = "expired"
+        pack.status = "depleted" if pack.remaining_count <= 0 else "active"
 
         pack.updated_at = datetime.now().isoformat()
         db.commit()
@@ -208,20 +201,13 @@ class TicketService:
 
     @staticmethod
     def enrich_student_data(db: Session, student: Student) -> Dict[str, Any]:
-        """Enriches student profile with active pack, daysUntilExpiry, and isNearExpiry."""
+        """Enriches student profile with the active pack, all packs and the classes left
+        across every pack with remaining tickets. days_until_expiry is always None and
+        is_near_expiry is always False.
+        """
         active_pack = TicketService.get_active_pack(db, student.id)
         days_until_expiry = None
         is_near_expiry = False
-        today = date.today()
-        today_str = today.strftime("%Y-%m-%d")
-
-        if active_pack:
-            try:
-                expiry = datetime.strptime(active_pack.expiry_date, "%Y-%m-%d").date()
-                days_until_expiry = (expiry - today).days
-                is_near_expiry = 0 <= days_until_expiry <= 14
-            except ValueError:
-                pass
 
         stmt = (
             select(TicketPack)
@@ -230,9 +216,7 @@ class TicketService:
         )
         all_packs = db.scalars(stmt).all()
         total_remaining_count = sum(
-            p.remaining_count
-            for p in all_packs
-            if p.remaining_count > 0 and p.expiry_date >= today_str
+            p.remaining_count for p in all_packs if p.remaining_count > 0
         )
 
         return {
@@ -253,16 +237,15 @@ class TicketService:
 
     @staticmethod
     def get_total_remaining_count(db: Session, student_id: str) -> int:
-        """Sums the remaining classes across a student's unexpired ticket packs.
+        """Sums the remaining classes across all of a student's ticket packs.
         Read-only: one aggregate SELECT on the engine connection, so no pack row enters
         the session identity map and a later commit cannot write one back.
         """
-        today_str = date.today().strftime("%Y-%m-%d")
         with db.engine._lock:
             cur = db.engine.get_connection().cursor()
             cur.execute(
                 "SELECT COALESCE(SUM(remaining_count), 0) AS total FROM ticket_packs "
-                "WHERE student_id = ? AND remaining_count > 0 AND expiry_date >= ?",
-                (student_id, today_str),
+                "WHERE student_id = ? AND remaining_count > 0",
+                (student_id,),
             )
             return int(cur.fetchone()["total"])

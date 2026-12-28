@@ -50,6 +50,15 @@ describe('LoginComponent', () => {
     expect(el.querySelector('.benefits-section')).toBeTruthy();
   });
 
+  it('未登入頁的專屬功能說明不提及票卡到期警示', () => {
+    const benefits = (fixture.nativeElement as HTMLElement).querySelector('.benefits-section')!;
+
+    expect(benefits.textContent).toContain('即時查閱剩餘堂數與票卡紀錄。');
+    expect(benefits.textContent).not.toContain('到期');
+    expect(benefits.textContent).not.toContain('14 天');
+    expect(benefits.textContent).not.toContain('效期');
+  });
+
   it('點擊 LINE 登入按鈕應呼叫 auth.loginWithLine 並處理授權跳轉', () => {
     spyOn(authService, 'loginWithLine').and.returnValue(
       of({ authUrl: 'https://access.line.me/mock-url', state: 'mock-state' })

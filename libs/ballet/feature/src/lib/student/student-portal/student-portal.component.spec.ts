@@ -104,6 +104,71 @@ describe('StudentPortalComponent', () => {
     expect(el.querySelector('.history-card')).toBeTruthy();
   });
 
+  describe('不顯示票卡期效資訊', () => {
+    const VALIDITY_TERMS = ['有效到期日', '有效期限', '無效期限制', '即將', '到期', '過期', '效期'];
+    const host = (): HTMLElement => fixture.nativeElement as HTMLElement;
+    const expectNoValidityText = (): void => {
+      for (const term of VALIDITY_TERMS) {
+        expect(host().textContent).not.toContain(term);
+      }
+    };
+    const kpiLabels = (): string[] =>
+      Array.from(host().querySelectorAll('.kpi-grid .kpi-box .kpi-label')).map(l => l.textContent!.trim());
+
+    it('已綁定學員：票卡到期日在 14 天內時不顯示到期警示，KPI 僅有剩餘可用課堂與歷史累積出勤', () => {
+      const nearExpiry = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      stateService.ticketPacks.set([
+        { id: 'pack-portal-near', studentId: 'stu-1', type: '5_class', totalCount: 5, remainingCount: 2, purchaseDate: '2026-10-01', expiryDate: nearExpiry, status: 'active' }
+      ]);
+      fixture.detectChanges();
+
+      expectNoValidityText();
+      expect(host().textContent).not.toContain(nearExpiry);
+      expect(host().querySelectorAll('.kpi-grid .kpi-box').length).toBe(2);
+      expect(kpiLabels()).toEqual(['剩餘可用課堂', '歷史累積出勤']);
+      expect(host().querySelector('.warning-badge')).toBeNull();
+    });
+
+    it('已綁定學員：到期日早於今日的票卡仍計入剩餘可用課堂，且不顯示到期日', () => {
+      stateService.ticketPacks.set([
+        { id: 'pack-portal-past', studentId: 'stu-1', type: '5_class', totalCount: 5, remainingCount: 3, purchaseDate: '2020-01-01', expiryDate: '2020-03-01', status: 'expired' }
+      ]);
+      fixture.detectChanges();
+
+      expect(component.remainingClasses()).toBe(3);
+      expect(host().querySelector('.kpi-grid .kpi-box .kpi-val strong')!.textContent!.trim()).toBe('3');
+      expectNoValidityText();
+      expect(host().textContent).not.toContain('2020-03-01');
+      expect(host().querySelectorAll('.kpi-grid .kpi-box').length).toBe(2);
+    });
+
+    it('已綁定學員沒有任何票卡時 KPI 仍為 2 張且每張皆有標題與數值', () => {
+      stateService.ticketPacks.set([]);
+      fixture.detectChanges();
+
+      const boxes = Array.from(host().querySelectorAll('.kpi-grid .kpi-box'));
+      expect(boxes.length).toBe(2);
+      expect(boxes.every(b => b.querySelector('.kpi-label')!.textContent!.trim().length > 0)).toBeTrue();
+      expect(boxes.every(b => b.querySelector('.kpi-val strong')!.textContent!.trim().length > 0)).toBeTrue();
+      expectNoValidityText();
+    });
+
+    it('未綁定學員：待審核說明不提及有效期限，且不渲染 KPI', () => {
+      authService.currentUser.set({
+        id: 'usr-pending',
+        displayName: 'Pending Bob',
+        role: 'student',
+        isLinked: false,
+        lineUserId: 'line-bob-999'
+      });
+      fixture.detectChanges();
+
+      expect(host().querySelector('.notice-desc')!.textContent).toContain('此處將自動呈現您的票卡剩餘可用堂數與課堂出席歷程');
+      expectNoValidityText();
+      expect(host().querySelector('.kpi-grid')).toBeNull();
+    });
+  });
+
   it('未審核綁定之學員應優雅顯示待審核提示卡片，且不崩潰', () => {
     authService.currentUser.set({
       id: 'usr-pending',

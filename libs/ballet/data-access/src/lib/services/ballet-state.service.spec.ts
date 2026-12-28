@@ -409,6 +409,45 @@ describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機�
     expect(attendance[0].activePack?.remainingCount).toBe(10);
   });
 
+  describe('自 localStorage 還原票卡狀態', () => {
+    const STORAGE_KEY = 'triple_d_ballet_state_v1';
+    const restoreFrom = (ticketPacks: unknown): BalletStateService => {
+      const snapshot = {
+        students: [{ id: 'stu-cache', name: '快取學員', phone: '0911-000-444', registeredAt: '2020-01-01' }],
+        sessions: service.sessions(),
+        attendance: [],
+        ticketPacks
+      };
+      TestBed.resetTestingModule();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+      TestBed.configureTestingModule({});
+      return TestBed.inject(BalletStateService);
+    };
+
+    it('狀態為 expired 的票卡依剩餘堂數還原為 active 或 depleted，其餘欄位不變', () => {
+      const restored = restoreFrom([
+        { id: 'pack-cache-left', studentId: 'stu-cache', type: '5_class', totalCount: 5, remainingCount: 3, purchaseDate: '2020-01-01', expiryDate: '2020-03-01', status: 'expired' },
+        { id: 'pack-cache-empty', studentId: 'stu-cache', type: '5_class', totalCount: 5, remainingCount: 0, purchaseDate: '2019-01-01', expiryDate: '2019-03-01', status: 'expired' }
+      ]);
+
+      const left = restored.ticketPacks().find(p => p.id === 'pack-cache-left')!;
+      const empty = restored.ticketPacks().find(p => p.id === 'pack-cache-empty')!;
+      expect(left.status).toBe('active');
+      expect(left.remainingCount).toBe(3);
+      expect(left.expiryDate).toBe('2020-03-01');
+      expect(empty.status).toBe('depleted');
+      expect(restored.getActiveTicketPack('stu-cache')?.id).toBe('pack-cache-left');
+      expect(restored.getTotalRemainingCount('stu-cache')).toBe(3);
+      expect(restored.studentsWithPacks().find(s => s.id === 'stu-cache')?.totalRemainingCount).toBe(3);
+    });
+
+    it('快取中的 ticketPacks 不是陣列時原樣還原', () => {
+      const restored = restoreFrom(null);
+
+      expect(restored.ticketPacks() as unknown).toBeNull();
+    });
+  });
+
   it('adjustTicketPackCount() 無 API 時應僅本地更新且不標記同步中', () => {
     service.ticketPacks.set([
       { id: 'pack-local-adj', studentId: 'stu-1', type: '10_class', totalCount: 10, remainingCount: 3, purchaseDate: '2099-01-01', expiryDate: '2099-12-31', status: 'active' }
@@ -1034,7 +1073,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
     expect(service.hasPurchasedTrial('stu-1')).toBeTrue();
   });
 
-  it('多張票卡儲值時應正確累加 totalRemainingCount 跨有效票卡堂數', () => {
+  it('多張票卡儲值時應正確累加 totalRemainingCount 跨所有仍有剩餘堂數的票卡', () => {
     const studentId = 'stu-multi-pack';
     service.students.set([
       { id: studentId, name: '多票卡學員', phone: '0911-000-111', registeredAt: '2026-10-01' }
@@ -1074,8 +1113,53 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
 
     const stuWithPack = service.studentsWithPacks().find(s => s.id === studentId);
     expect(stuWithPack).toBeTruthy();
-    expect(stuWithPack?.totalRemainingCount).toBe(13);
-    expect(service.getTotalRemainingCount(studentId)).toBe(13);
+    expect(stuWithPack?.totalRemainingCount).toBe(15);
+    expect(service.getTotalRemainingCount(studentId)).toBe(15);
+  });
+
+  it('到期日早於今日且狀態為 expired 的票卡仍可扣抵並計入剩餘堂數，且不提供到期天數與即將到期標記', () => {
+    const studentId = 'stu-past-expiry';
+    service.students.set([
+      { id: studentId, name: '舊票卡學員', phone: '0911-000-222', registeredAt: '2020-01-01' }
+    ]);
+    service.ticketPacks.set([
+      {
+        id: 'pack-past-expiry',
+        studentId,
+        type: '5_class',
+        totalCount: 5,
+        remainingCount: 3,
+        purchaseDate: '2020-01-01',
+        expiryDate: '2020-03-01',
+        status: 'expired'
+      }
+    ]);
+
+    expect(service.getActiveTicketPack(studentId)?.id).toBe('pack-past-expiry');
+    expect(service.getTotalRemainingCount(studentId)).toBe(3);
+
+    const stuWithPack = service.studentsWithPacks().find(s => s.id === studentId);
+    expect(stuWithPack?.activePack?.id).toBe('pack-past-expiry');
+    expect(stuWithPack?.activePack?.expiryDate).toBe('2020-03-01');
+    expect(stuWithPack?.totalRemainingCount).toBe(3);
+    expect(stuWithPack?.daysUntilExpiry).toBeUndefined();
+    expect(stuWithPack?.isNearExpiry).toBeFalse();
+  });
+
+  it('到期日在 14 天內的票卡不標記即將到期', () => {
+    const studentId = 'stu-near-expiry';
+    const expiryDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    service.students.set([
+      { id: studentId, name: '近期票卡學員', phone: '0911-000-333', registeredAt: '2026-10-01' }
+    ]);
+    service.ticketPacks.set([
+      { id: 'pack-near-expiry', studentId, type: '5_class', totalCount: 5, remainingCount: 2, purchaseDate: '2026-10-01', expiryDate, status: 'active' }
+    ]);
+
+    const stuWithPack = service.studentsWithPacks().find(s => s.id === studentId);
+    expect(stuWithPack?.totalRemainingCount).toBe(2);
+    expect(stuWithPack?.daysUntilExpiry).toBeUndefined();
+    expect(stuWithPack?.isNearExpiry).toBeFalse();
   });
 
   it('getActiveTicketPack 應遵循到期日最早者 (FIFO) 優先扣抵規則', () => {
@@ -1196,14 +1280,14 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
       expect(mockApi.adjustTicketPack).not.toHaveBeenCalled();
     });
 
-    it('已耗盡票卡 +1：未過期轉為 active，已過期轉為 expired', () => {
+    it('已耗盡票卡 +1：不論到期日皆轉為 active', () => {
       service.adjustTicketPackCount('pack-adj-zero', 1);
       service.adjustTicketPackCount('pack-adj-zero-expired', 1);
 
       expect(findPack('pack-adj-zero').remainingCount).toBe(1);
       expect(findPack('pack-adj-zero').status).toBe('active');
       expect(findPack('pack-adj-zero-expired').remainingCount).toBe(1);
-      expect(findPack('pack-adj-zero-expired').status).toBe('expired');
+      expect(findPack('pack-adj-zero-expired').status).toBe('active');
     });
 
     it('查無票卡時應回傳 success=false 且不發送 API', () => {
