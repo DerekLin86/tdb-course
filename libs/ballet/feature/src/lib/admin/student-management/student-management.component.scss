@@ -98,6 +98,11 @@
     border-color: #8e5b69;
     box-shadow: 0 0 0 3px rgba(142, 91, 105, 0.12);
   }
+
+  // 16px 以上可避免 iOS Safari 聚焦時自動放大頁面
+  @include iphone {
+    font-size: 16px;
+  }
 }
 
 %modal-footer-base {
@@ -152,6 +157,9 @@
   @include iphone {
     padding: 0.75rem var(--container-pad-mobile, 1rem) 0;
     gap: 1.25rem;
+    // clip 不建立捲動容器，頁內 position: sticky 才能對齊視區；不支援時沿用前一行 hidden
+    overflow-x: hidden;
+    overflow-x: clip;
   }
 }
 
@@ -254,8 +262,16 @@
     gap: 1.25rem;
   }
 
-  @include iphone {
+  // 無任何學員時不渲染側欄，明細區佔滿單欄
+  &:not(.has-students) {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  // 手機：改為單欄 flex 直向排列，學員選擇器固定在導覽列下方
+  @include iphone {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
     gap: 1.25rem;
   }
 }
@@ -270,6 +286,98 @@
   border: 1px solid #e7edf3;
   box-shadow: 0 6px 20px -3px rgba(50, 70, 90, 0.05);
   overflow: hidden;
+
+  // 手機：固定於導覽列下方的可收合學員選擇器
+  @include iphone {
+    position: sticky;
+    top: calc(var(--safe-top, 0px) + var(--navbar-height-mobile, 56px));
+    z-index: 20;
+    overflow: visible;
+    border-radius: var(--radius-lg, 16px);
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+
+  .student-picker-toggle {
+    display: none;
+
+    @include iphone {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      width: 100%;
+      min-height: var(--touch-target-min, 44px);
+      padding: 0.6rem 0.9rem;
+      border: none;
+      border-radius: inherit;
+      background: transparent;
+      color: var(--text-title, #263342);
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+      touch-action: manipulation;
+
+      &:focus-visible {
+        outline: 2px solid var(--primary-border, #d4b8c0);
+        outline-offset: -2px;
+      }
+
+      &[aria-expanded='true'] .picker-chevron {
+        transform: rotate(180deg);
+      }
+
+      .picker-avatar {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: var(--primary-light, #f7eef1);
+        color: var(--primary, #8e5b69);
+        font-size: 0.85rem;
+      }
+
+      .picker-current-name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .picker-count {
+        flex-shrink: 0;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text-muted, #64748b);
+      }
+
+      .picker-chevron {
+        flex-shrink: 0;
+        color: var(--text-muted, #64748b);
+        transition: transform 0.2s ease;
+      }
+    }
+  }
+
+  // 768px 以上不產生盒子，搜尋列與清單維持為側欄的直接版面子項
+  .students-picker-panel {
+    display: contents;
+
+    @include iphone {
+      display: none;
+      border-top: 1px solid var(--border-subtle, #e5ecf3);
+
+      &.is-open {
+        display: block;
+      }
+    }
+  }
 
   .sidebar-header {
     padding: 1.25rem 1.25rem 0.75rem;
@@ -307,6 +415,10 @@
       font-size: 0.88rem;
       color: #1e293b;
       width: 100%;
+
+      @include iphone {
+        font-size: 16px;
+      }
     }
 
     .search-clear-btn {
@@ -334,6 +446,19 @@
     font-weight: 600;
   }
 
+  // 矮視區（橫向手機）：收合人數摘要並縮小搜尋區內距，把高度讓給學員清單（人數已顯示於切換列）
+  @include iphone {
+    @media (max-height: 480px) {
+      .sidebar-header {
+        padding: 0.5rem 0.75rem;
+      }
+
+      .sidebar-summary {
+        display: none;
+      }
+    }
+  }
+
   .students-list {
     max-height: 720px;
     overflow-y: auto;
@@ -343,8 +468,21 @@
       max-height: 520px;
     }
 
+    // 手機：清單高度以視區扣除導覽列、切換列與搜尋區、底部分頁列後的剩餘空間為上限，
+    // 展開後底緣停在分頁列上方；最少保留約一列高度
     @include iphone {
+      $picker-bars: 'var(--safe-top, 0px) - var(--navbar-height-mobile, 56px) - var(--bottom-tabbar-height, 60px) - var(--safe-bottom, 0px)';
+
       max-height: 220px;
+      max-height: min(260px, max(4.5rem, calc(100vh - #{$picker-bars} - 6.25rem - 76px)));
+      max-height: min(260px, max(4.5rem, calc(100dvh - #{$picker-bars} - 6.25rem - 76px)));
+      overscroll-behavior-y: contain;
+
+      // 矮視區（橫向手機）：搜尋區已收合人數摘要與內距，扣除的高度隨之減少
+      @media (max-height: 480px) {
+        max-height: min(260px, max(4.5rem, calc(100vh - #{$picker-bars} - 3.25rem - 76px)));
+        max-height: min(260px, max(4.5rem, calc(100dvh - #{$picker-bars} - 3.25rem - 76px)));
+      }
     }
   }
 
@@ -452,6 +590,11 @@
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+
+  // 捲動至明細時，頂端停在導覽列與收合後的學員選擇器下方
+  @include iphone {
+    scroll-margin-top: calc(var(--safe-top, 0px) + var(--navbar-height-mobile, 56px) + 64px);
+  }
 
   .detail-card {
     width: 100%;
@@ -634,6 +777,10 @@
           &:focus {
             border-color: #8e5b69;
             box-shadow: 0 0 0 3px rgba(142, 91, 105, 0.12);
+          }
+
+          @include iphone {
+            font-size: 16px;
           }
         }
 
@@ -956,6 +1103,69 @@
         &:disabled {
           opacity: 0.35;
           cursor: not-allowed;
+        }
+      }
+
+      // 手機：表格改為依內容定寬的 grid，列與區段不產生盒子，儲存格直接成為 grid 子項。
+      // 剩餘堂數儲存格跨整列；dense 讓其後四欄回填方案名稱所在列，使它落在方案名稱正下方。
+      @include iphone {
+        display: grid;
+        grid-template-columns: repeat(6, auto);
+        grid-auto-flow: dense;
+        width: max-content;
+        min-width: 100%;
+
+        thead,
+        tbody,
+        tr {
+          display: contents;
+        }
+
+        // 儲存格撐滿列高以維持表頭底色與列線連續，內容於其中垂直置中
+        th,
+        td {
+          display: flex;
+          align-items: center;
+        }
+
+        th:nth-child(3) {
+          display: none;
+        }
+
+        td {
+          border-bottom: none;
+        }
+
+        td.col-pack-remaining {
+          grid-column: 1 / -1;
+          padding: 0 0.75rem 0.65rem;
+          border-bottom: 1px solid #edf2f7;
+        }
+
+        // 水平捲動其餘欄位時，剩餘堂數與加減鈕仍停留在可視範圍左側
+        .pack-cell-remaining {
+          position: sticky;
+          left: 0.75rem;
+          width: fit-content;
+          gap: 0.5rem;
+
+          &::before {
+            content: '剩餘堂數：';
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-muted, #64748b);
+          }
+        }
+
+        // 空狀態訊息限寬為卡片內可視寬度（視區扣除頁面與卡片左右內距及卡片邊框），水平捲動時維持置中可見
+        td.empty-table-cell {
+          grid-column: 1 / -1;
+          justify-content: center;
+          justify-self: start;
+          position: sticky;
+          left: 0;
+          width: 100%;
+          max-width: calc(100vw - 4rem - 2px);
         }
       }
     }

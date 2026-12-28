@@ -90,6 +90,13 @@ html, body {
   min-height: 100vh;
   min-height: 100dvh;
   transition: font-size 0.2s ease;
+
+  // `clip` keeps the page from becoming a scroll container, which position: sticky
+  // needs; browsers without it keep the `hidden` declared on the line before.
+  @media (max-width: 767px) {
+    overflow-x: hidden;
+    overflow-x: clip;
+  }
 }
 
 button, input, select, textarea {

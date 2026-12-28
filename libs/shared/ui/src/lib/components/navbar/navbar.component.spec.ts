@@ -207,6 +207,24 @@ describe('NavbarComponent', () => {
     expect(mobileStudentTabs.length).toBe(1);
   });
 
+  it('管理員的手機底部導覽列應依序呈現 7 個分頁及其路由', () => {
+    authService.currentUser.set({ id: 'u-adm', displayName: 'Admin', role: 'admin', isLinked: true });
+    fixture.detectChanges();
+
+    const tabs = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('.mobile-bottom-tabbar .tab-item')
+    );
+    expect(tabs.map((tab) => tab.getAttribute('routerLink'))).toEqual([
+      '/kiosk',
+      '/admin/sessions',
+      '/admin/students',
+      '/admin/users',
+      '/teacher',
+      '/schedule-poll',
+      '/member'
+    ]);
+  });
+
   describe('時段意願調查入口僅教務可見', () => {
     const desktopLink = (): HTMLElement | null =>
       (fixture.nativeElement as HTMLElement).querySelector('.nav-links a[routerLink="/schedule-poll"]');

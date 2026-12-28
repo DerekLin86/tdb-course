@@ -43,23 +43,25 @@
       </div>
 
       @if (authService.isAdmin()) {
-        <button
-          type="button"
-          class="btn-create-course"
-          (click)="openCreateCourseModal()"
-        >
-          <span class="btn-icon">＋</span> 建立新期班
-        </button>
+        <div class="scope-actions-row">
+          <button
+            type="button"
+            class="btn-create-course"
+            (click)="openCreateCourseModal()"
+          >
+            <span class="btn-icon">＋</span> 建立新期班
+          </button>
 
-        <button
-          type="button"
-          class="btn-delete-course"
-          [disabled]="!currentCourse() || courses().length === 0"
-          (click)="openDeleteCourseModal()"
-          title="刪除當前期班課程"
-        >
-          <span class="btn-icon">✕</span> 刪除期班
-        </button>
+          <button
+            type="button"
+            class="btn-delete-course"
+            [disabled]="!currentCourse() || courses().length === 0"
+            (click)="openDeleteCourseModal()"
+            title="刪除當前期班課程"
+          >
+            <span class="btn-icon">✕</span> 刪除期班
+          </button>
+        </div>
       }
     </div>
 
@@ -152,23 +154,25 @@
       </div>
 
       @if (authService.isAdmin()) {
-        <button
-          type="button"
-          class="btn-create-session"
-          (click)="openCreateSessionModal()"
-        >
-          <span class="btn-icon">＋</span> 排定新課堂
-        </button>
+        <div class="scope-actions-row">
+          <button
+            type="button"
+            class="btn-create-session"
+            (click)="openCreateSessionModal()"
+          >
+            <span class="btn-icon">＋</span> 排定新課堂
+          </button>
 
-        <button
-          type="button"
-          class="btn-delete-session"
-          [disabled]="!session() || courseSessions().length === 0"
-          (click)="openDeleteSessionModal()"
-          title="刪除當前所選課堂"
-        >
-          <span class="btn-icon">✕</span> 刪除課堂
-        </button>
+          <button
+            type="button"
+            class="btn-delete-session"
+            [disabled]="!session() || courseSessions().length === 0"
+            (click)="openDeleteSessionModal()"
+            title="刪除當前所選課堂"
+          >
+            <span class="btn-icon">✕</span> 刪除課堂
+          </button>
+        </div>
       }
 
       <div class="session-status-tag">

@@ -366,3 +366,150 @@ describe('StudentManagementComponent (票卡管理員權限與逐堂微調)', ()
     });
   });
 });
+
+describe('StudentManagementComponent (手機版學員選擇器)', () => {
+  let fixture: ComponentFixture<StudentManagementComponent>;
+  let state: BalletStateService;
+  let matchMediaSpy: jasmine.Spy;
+
+  const el = (): HTMLElement => fixture.nativeElement as HTMLElement;
+  const toggle = (): HTMLButtonElement | null => el().querySelector<HTMLButtonElement>('.student-picker-toggle');
+  const panel = (): HTMLElement | null => el().querySelector<HTMLElement>('#students-picker-panel');
+  const listItems = (): HTMLElement[] => Array.from(el().querySelectorAll<HTMLElement>('.student-list-item'));
+  const emptyStateText = (): string => el().querySelector('.empty-student-selection')?.textContent?.trim() ?? '';
+  const NO_STUDENTS_TEXT = '目前尚無學員，請點擊上方「新增學員」開始建立名單';
+
+  const render = (): void => {
+    fixture = TestBed.createComponent(StudentManagementComponent);
+    fixture.detectChanges();
+  };
+
+  const setPhoneViewport = (isPhone: boolean): void => {
+    matchMediaSpy.and.callFake(
+      (query: string) => ({ matches: isPhone && query === '(max-width: 767px)', media: query }) as MediaQueryList
+    );
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await TestBed.configureTestingModule({
+      imports: [StudentManagementComponent]
+    }).compileComponents();
+
+    state = TestBed.inject(BalletStateService);
+    state.resetMockData();
+    TestBed.inject(AuthService).currentUser.set(ADMIN_USER);
+    matchMediaSpy = spyOn(window, 'matchMedia');
+    setPhoneViewport(false);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('有學員時應渲染收合的選擇器並顯示目前學員姓名', () => {
+    render();
+
+    expect(el().querySelector('.students-sidebar')).toBeTruthy();
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle()!.getAttribute('aria-controls')).toBe('students-picker-panel');
+    expect(toggle()!.querySelector('.picker-current-name')!.textContent!.trim()).toBe(state.studentsWithPacks()[0].name);
+    expect(panel()!.classList.contains('is-open')).toBeFalse();
+  });
+
+  it('點擊切換鈕應展開清單，再次點擊應收合', () => {
+    render();
+
+    toggle()!.click();
+    fixture.detectChanges();
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('true');
+    expect(panel()!.classList.contains('is-open')).toBeTrue();
+
+    toggle()!.click();
+    fixture.detectChanges();
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
+    expect(panel()!.classList.contains('is-open')).toBeFalse();
+  });
+
+  it('手機視區選取另一位學員後應收合選擇器並將明細捲入視區', async () => {
+    setPhoneViewport(true);
+    render();
+    // 將 fixture 視圖納入 ApplicationRef.tick：點擊後的 zone tick 先重新渲染再執行 afterNextRender
+    fixture.autoDetectChanges();
+    const target = state.studentsWithPacks()[1];
+    const scrollSpy = spyOn(el().querySelector<HTMLElement>('.student-detail-panel')!, 'scrollIntoView');
+
+    toggle()!.click();
+    await fixture.whenStable();
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('true');
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    listItems()[1].click();
+    await fixture.whenStable();
+
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
+    expect(panel()!.classList.contains('is-open')).toBeFalse();
+    expect(toggle()!.querySelector('.picker-current-name')!.textContent!.trim()).toBe(target.name);
+    expect(el().querySelector('.profile-name')!.textContent!.trim()).toBe(target.name);
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('768px 以上選取另一位學員後應收合選擇器但不捲動明細', async () => {
+    render();
+    fixture.autoDetectChanges();
+    const target = state.studentsWithPacks()[1];
+    const scrollSpy = spyOn(el().querySelector<HTMLElement>('.student-detail-panel')!, 'scrollIntoView');
+
+    toggle()!.click();
+    await fixture.whenStable();
+    listItems()[1].click();
+    await fixture.whenStable();
+
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
+    expect(el().querySelector('.profile-name')!.textContent!.trim()).toBe(target.name);
+    expect(matchMediaSpy).toHaveBeenCalledWith('(max-width: 767px)');
+    expect(scrollSpy).not.toHaveBeenCalled();
+  });
+
+  it('沒有任何學員時不應渲染側欄、切換鈕與清單面板，並顯示不指向清單的尚無學員提示', () => {
+    state.students.set([]);
+    render();
+
+    expect(el().querySelector('.students-sidebar')).toBeNull();
+    expect(toggle()).toBeNull();
+    expect(panel()).toBeNull();
+    expect(el().querySelector('.students-master-detail')!.classList.contains('has-students')).toBeFalse();
+    expect(el().querySelector('.empty-student-selection')).toBeTruthy();
+    expect(emptyStateText()).toBe(NO_STUDENTS_TEXT);
+    expect(emptyStateText()).not.toContain('左側清單');
+  });
+
+  it('授課老師在沒有任何學員時應看到相同提示，且提示所指的新增學員按鈕存在', () => {
+    TestBed.inject(AuthService).currentUser.set(TEACHER_USER);
+    state.students.set([]);
+    render();
+
+    expect(emptyStateText()).toBe(NO_STUDENTS_TEXT);
+    expect(el().querySelector('.btn-add-student')!.textContent).toContain('新增學員');
+  });
+
+  it('有學員時不應顯示尚無學員提示', () => {
+    render();
+
+    expect(el().querySelector('.empty-student-selection')).toBeNull();
+  });
+
+  it('學員全數移除後應一併移除已渲染的側欄', () => {
+    render();
+    expect(el().querySelector('.students-sidebar')).toBeTruthy();
+
+    state.students.set([]);
+    fixture.detectChanges();
+
+    expect(el().querySelector('.students-sidebar')).toBeNull();
+    expect(toggle()).toBeNull();
+    expect(el().querySelector('.empty-student-selection')).toBeTruthy();
+    expect(emptyStateText()).toBe(NO_STUDENTS_TEXT);
+    expect(emptyStateText()).not.toContain('左側清單');
+  });
+});

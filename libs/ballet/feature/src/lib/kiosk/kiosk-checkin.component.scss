@@ -16,7 +16,7 @@
 
   @include iphone {
     padding: 0.75rem var(--container-pad-mobile, 1rem) 0;
-    gap: 1.5rem;
+    gap: 1rem;
   }
 }
 
@@ -43,29 +43,9 @@
     }
   }
 
-  @include iphone {
-    padding: 1.75rem 1.25rem;
-    border-radius: var(--radius-2xl, 24px);
-
-    .hero-title {
-      font-size: 1.9rem;
-      line-height: 1.2;
-    }
-
-    .hero-tagline {
-      font-size: 0.95rem;
-      margin: 0.75rem 0 0.35rem;
-    }
-
-    .hero-meta-bar {
-      margin-top: 1.1rem;
-      gap: 0.45rem;
-
-      .meta-pill {
-        font-size: 0.78rem;
-        padding: 0.35rem 0.65rem;
-      }
-    }
+  // 包覆標題與副標；僅手機版套用版面外框
+  .hero-brand-head {
+    display: contents;
   }
 
   .hero-title {
@@ -195,6 +175,75 @@
       }
     }
   }
+
+  // 手機：移除卡片外框，使子元素直接排在 .kiosk-wrapper 內，讓各選擇器在整段學員名單中都能固定在導覽列下方；品牌區塊保留卡片底色
+  @include iphone {
+    display: contents;
+
+    .hero-brand-head {
+      display: block;
+      width: 100%;
+      padding: 1rem 1.25rem;
+      text-align: center;
+      background: var(--card-bg, #ffffff);
+      border: 1px solid var(--border-subtle, #e5ecf3);
+      border-radius: var(--radius-xl, 20px);
+    }
+
+    .hero-title {
+      font-size: 1.5rem;
+    }
+
+    .hero-tagline {
+      margin: 0.35rem 0 0;
+      font-size: 0.85rem;
+    }
+
+    .session-selector-container.kiosk-selectors-dual {
+      position: sticky;
+      top: calc(var(--safe-top, 0px) + var(--navbar-height-mobile, 56px));
+      z-index: 20;
+      width: 100%;
+      max-width: 100%;
+      margin: 0;
+      padding: 0.55rem 0.75rem;
+      gap: 0.45rem;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid var(--border-subtle, #e5ecf3);
+      border-radius: var(--radius-lg, 16px);
+      box-shadow: 0 6px 18px rgba(45, 62, 80, 0.08);
+
+      .selector-field {
+        flex-direction: row;
+        align-items: center;
+        gap: 0.5rem;
+      }
+
+      .selector-sublabel {
+        flex-shrink: 0;
+        margin-left: 0;
+        white-space: nowrap;
+      }
+
+      .select-wrapper {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .session-select {
+        min-height: var(--touch-target-min, 44px);
+        padding: 0.45rem 2rem 0.45rem 0.75rem;
+        font-size: 16px;
+      }
+    }
+
+    .hero-meta-bar {
+      margin-top: 0;
+      gap: 0.4rem;
+    }
+  }
 }
 
 // 簽到區塊
@@ -241,7 +290,7 @@
 
   @include iphone {
     grid-template-columns: 1fr;
-    gap: 1rem;
+    gap: 0.75rem;
   }
 }
 
@@ -258,9 +307,15 @@
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   cursor: pointer;
 
+  // 手機：姓名與進度橫跨整張卡片；剩餘堂數區塊與簽到操作（或簽名／請假提示）併排於最後一列
   @include iphone {
-    padding: 1.15rem;
-    min-height: 180px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-auto-flow: row dense;
+    align-items: center;
+    gap: 0.45rem 0.75rem;
+    padding: 0.85rem 1rem;
+    min-height: 0;
   }
 
   &:hover {
@@ -274,6 +329,10 @@
     justify-content: space-between;
     align-items: baseline;
 
+    @include iphone {
+      grid-column: 1 / -1;
+    }
+
     .student-name {
       margin: 0;
       font-size: 1.6rem;
@@ -281,7 +340,7 @@
       color: #223140;
 
       @include iphone {
-        font-size: 1.4rem;
+        font-size: 1.2rem;
       }
     }
   }
@@ -324,6 +383,12 @@
     margin-top: 0.6rem;
     font-size: 0.78rem;
 
+    @include iphone {
+      grid-column: 1 / -1;
+      margin-top: 0;
+      padding: 0.25rem 0.55rem;
+    }
+
     .progress-info {
       color: #64748b;
       font-weight: 500;
@@ -346,6 +411,13 @@
     justify-content: center;
     padding: 1rem 0;
 
+    @include iphone {
+      grid-column: 2;
+      justify-self: end;
+      align-items: flex-end;
+      padding: 0;
+    }
+
     .btn-sign {
       background: #8e5b69;
       color: #ffffff;
@@ -360,8 +432,8 @@
       box-shadow: 0 4px 12px rgba(142, 91, 105, 0.25);
 
       @include iphone {
-        min-height: 44px;
-        padding: 0.65rem 1.5rem;
+        min-height: var(--touch-target-min, 44px);
+        padding: 0.55rem 1.4rem;
       }
 
       &:hover {
@@ -376,9 +448,21 @@
       align-items: center;
       gap: 0.25rem;
 
+      // 手機：簽名縮圖置於左側，說明文字與時間垂直堆疊於其右
+      @include iphone {
+        display: grid;
+        grid-template-columns: auto auto;
+        grid-auto-flow: row dense;
+        gap: 0 0.5rem;
+      }
+
       .sig-caption {
         font-size: 0.75rem;
         color: #8c9ba8;
+
+        @include iphone {
+          grid-column: 2;
+        }
       }
 
       .sig-image {
@@ -386,17 +470,32 @@
         height: 48px;
         object-fit: contain;
         background: #ffffff;
+
+        @include iphone {
+          grid-column: 1;
+          grid-row: 1 / span 2;
+          max-width: 72px;
+          height: 36px;
+        }
       }
 
       .sig-time {
         font-size: 0.8rem;
         color: #617384;
+
+        @include iphone {
+          grid-column: 2;
+        }
       }
     }
 
     .leave-notice {
       text-align: center;
       color: #64748b;
+
+      @include iphone {
+        text-align: right;
+      }
 
       .notice-title {
         display: block;
@@ -427,6 +526,14 @@
     color: #64748b;
     border-top: 1px solid #f1f5f9;
     padding-top: 0.6rem;
+
+    @include iphone {
+      grid-column: 1;
+      flex-direction: column;
+      align-items: flex-start;
+      padding-top: 0;
+      border-top: none;
+    }
 
     .pack-status strong {
       color: #8e5b69;

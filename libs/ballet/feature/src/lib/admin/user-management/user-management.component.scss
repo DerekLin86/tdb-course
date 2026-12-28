@@ -388,3 +388,146 @@
   }
 }
 
+// --- 手機版（≤767px）---
+@include iphone {
+  .user-management-page {
+    padding: 0.75rem var(--container-pad-mobile, 1rem) 0;
+  }
+
+  .page-header .page-title {
+    font-size: 1.3rem;
+  }
+
+  .header-stats {
+    width: 100%;
+
+    .stat-pill {
+      flex: 1;
+      padding: 0.45rem 0.75rem;
+    }
+  }
+
+  .content-card {
+    padding: 1rem 0.75rem;
+    border-radius: var(--radius-xl, 20px);
+  }
+
+  .card-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+
+  .filter-tabs {
+    display: flex;
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+
+    .tab-btn {
+      flex: 1 1 auto;
+      min-height: var(--touch-target-min, 44px);
+      padding: 0.5rem 0.6rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+  }
+
+  .search-box {
+    width: 100%;
+
+    .search-input {
+      width: 100%;
+      min-width: 0;
+      min-height: var(--touch-target-min, 44px);
+      font-size: 16px;
+    }
+  }
+
+  // 改為依內容定寬的 grid，每列的操作儲存格獨佔下一列並停留在可視範圍內，其餘欄位維持橫向捲動
+  .data-table {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    width: max-content;
+    min-width: 100%;
+
+    thead,
+    tbody,
+    tr {
+      display: contents;
+    }
+
+    th:last-child {
+      display: none;
+    }
+
+    td {
+      display: flex;
+      align-items: center;
+      border-bottom: none;
+    }
+
+    .role-select {
+      height: auto;
+      min-height: var(--touch-target-min, 44px);
+      font-size: 16px;
+    }
+
+    td.col-actions {
+      display: block;
+      grid-column: 1 / -1;
+      padding: 0 0.75rem 0.75rem;
+      border-bottom: 1px solid #f1f5f9;
+    }
+
+    .btn-action {
+      position: sticky;
+      left: 0.75rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: fit-content;
+      min-height: var(--touch-target-min, 44px);
+      padding: 0.5rem 1rem;
+    }
+
+    td.empty-cell {
+      display: block;
+      grid-column: 1 / -1;
+      position: sticky;
+      left: 0;
+      max-width: calc(100vw - 3.5rem - 2px);
+    }
+  }
+
+  .modal-dialog {
+    padding: 1.15rem;
+  }
+
+  .modal-header .btn-close {
+    flex-shrink: 0;
+    width: var(--touch-target-min, 44px);
+    height: var(--touch-target-min, 44px);
+    min-width: var(--touch-target-min, 44px);
+    min-height: var(--touch-target-min, 44px);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #f1f5f9;
+  }
+
+  .modal-body .form-select {
+    min-height: var(--touch-target-min, 44px);
+    font-size: 16px;
+  }
+
+  .modal-footer {
+    .btn-secondary,
+    .btn-primary,
+    .btn-danger {
+      min-height: var(--touch-target-min, 44px);
+    }
+  }
+}

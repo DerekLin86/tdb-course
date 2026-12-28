@@ -1,5 +1,16 @@
-import { Component, ChangeDetectionStrategy, inject, signal, computed, effect } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  Component,
+  ChangeDetectionStrategy,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  inject,
+  signal,
+  computed,
+  effect,
+  viewChild
+} from '@angular/core';
+import { CommonModule, DOCUMENT } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import {
   AuthService,
@@ -22,6 +33,8 @@ import { DismissibleAlertComponent } from '@libs/shared/ui';
 export class StudentManagementComponent {
   readonly state = inject(BalletStateService);
   readonly auth = inject(AuthService);
+  private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
 
   // 票卡新增 / 展延 / 逐堂微調僅限管理員
   readonly isAdmin = this.auth.isAdmin;
@@ -41,6 +54,10 @@ export class StudentManagementComponent {
   readonly studentSearchKeyword = signal<string>('');
   readonly editingDetailNotes = signal<string>('');
   readonly notesSaveMessage = signal<string | null>(null);
+
+  // 手機版學員選擇器展開狀態（768px 以上選擇器恆為展開的側欄，不讀取此狀態）
+  readonly isStudentPickerOpen = signal<boolean>(false);
+  readonly detailPanel = viewChild<ElementRef<HTMLElement>>('studentDetailPanel');
 
   // 模糊過濾學員清單
   readonly filteredStudentsForHistory = computed(() => {
@@ -339,13 +356,28 @@ export class StudentManagementComponent {
     }
   }
 
+  // 手機版學員選擇器展開 / 收合
+  toggleStudentPicker(): void {
+    this.isStudentPickerOpen.update(open => !open);
+  }
+
   // 切換選取的學員檢視
   selectStudentForHistory(studentId: string): void {
+    this.isStudentPickerOpen.set(false);
     this.selectedStudentIdForHistory.set(studentId);
     const stu = this.studentsWithPacks().find(s => s.id === studentId);
     this.editingDetailNotes.set(stu?.notes || '');
     this.notesSaveMessage.set(null);
     this.state.packAdjustError.set(null);
+
+    // 手機上選擇器收合後版面高度改變，待重新渲染後再捲動至明細頂端
+    if (this.document.defaultView?.matchMedia?.('(max-width: 767px)').matches) {
+      afterNextRender(() => this.scrollDetailIntoView(), { injector: this.injector });
+    }
+  }
+
+  private scrollDetailIntoView(): void {
+    this.detailPanel()?.nativeElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   // 儲存學員備註

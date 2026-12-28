@@ -1810,6 +1810,33 @@ textarea.form-control {
   }
 }
 
+// Phones: only the modal body scrolls, so the header and the action row stay in view
+@include iphone {
+  .modal-backdrop .modal-card {
+    overflow: hidden;
+  }
+
+  .modal-backdrop .modal-card .modal-header {
+    flex-shrink: 0;
+  }
+
+  .modal-backdrop .modal-card .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .modal-backdrop .modal-card .modal-error-hint {
+    flex-shrink: 0;
+  }
+
+  .modal-backdrop .modal-card .modal-footer {
+    flex-shrink: 0;
+    background: var(--card-bg, #ffffff);
+  }
+}
+
 // iOS Touch UX: eliminate 300ms tap delay & remove grey tap overlay
 button,
 [role="button"],

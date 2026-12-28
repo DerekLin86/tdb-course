@@ -29,9 +29,26 @@
   }
 
   <!-- 學員檔案與歷程 Master-Detail 視圖 -->
-  <div class="students-master-detail">
-      <!-- 左側 Master 側欄：學員清單與即時搜尋 -->
+  <div class="students-master-detail" [class.has-students]="studentsWithPacks().length > 0">
+    @if (studentsWithPacks().length > 0) {
+      <!-- 左側 Master 側欄：學員清單與即時搜尋（手機為導覽列下方的可收合選擇器） -->
       <aside class="students-sidebar">
+        <button
+          type="button"
+          class="student-picker-toggle"
+          [attr.aria-expanded]="isStudentPickerOpen()"
+          aria-controls="students-picker-panel"
+          [attr.aria-label]="'切換學員，目前為 ' + (selectedStudentForHistory()?.name || '')"
+          (click)="toggleStudentPicker()"
+        >
+          <span class="picker-avatar" aria-hidden="true">{{ selectedStudentForHistory()?.name?.charAt(0) }}</span>
+          <span class="picker-current-name">{{ selectedStudentForHistory()?.name }}</span>
+          <span class="picker-count">共 {{ studentsWithPacks().length }} 位</span>
+          <svg class="picker-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+        <div id="students-picker-panel" class="students-picker-panel" [class.is-open]="isStudentPickerOpen()">
         <div class="sidebar-header">
           <div class="sidebar-search-box">
             <span class="search-icon">🔍</span>
@@ -97,10 +114,12 @@
             </div>
           }
         </div>
+        </div>
       </aside>
+    }
 
       <!-- 右側 Detail 面板：學員詳情、統計、票卡歷史與課堂出席時間軸 -->
-      <main class="student-detail-panel">
+      <main #studentDetailPanel class="student-detail-panel">
         @if (selectedStudentForHistory(); as stu) {
           <!-- 1. 學員基本檔案卡片 -->
           <div class="detail-card student-profile-card">
@@ -432,7 +451,7 @@
           </div>
         } @else {
           <div class="empty-student-selection">
-            <p>請自左側清單選擇欲調閱之學員</p>
+            <p>目前尚無學員，請點擊上方「新增學員」開始建立名單</p>
           </div>
         }
       </main>

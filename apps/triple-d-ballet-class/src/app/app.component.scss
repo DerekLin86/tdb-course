@@ -13,6 +13,8 @@
   overflow-x: hidden;
 
   @media (max-width: 767px) {
+    overflow-x: hidden;
+    overflow-x: clip;
     padding-bottom: calc(var(--bottom-tabbar-height, 60px) + var(--safe-bottom, 0px) + 1.25rem);
   }
 }

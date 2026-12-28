@@ -103,4 +103,55 @@ describe('KioskCheckinComponent', () => {
     component.onSessionChange(mockEvent);
     expect(component.activeStudentForSigning()).toBeNull();
   });
+
+  describe('期班與堂次選單', () => {
+    const el = (): HTMLElement => fixture.nativeElement as HTMLElement;
+
+    const choose = (selectId: string, value: string): void => {
+      const select = el().querySelector<HTMLSelectElement>(`#${selectId}`);
+      if (!select) {
+        fail(`找不到選單 #${selectId}`);
+        return;
+      }
+      select.value = value;
+      select.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+    };
+
+    const sessionOptionValues = (): string[] =>
+      Array.from(el().querySelectorAll<HTMLOptionElement>('#kiosk-session-select option')).map((o) => o.value);
+
+    it('由期班選單切換期班時應更新選取期班與可選堂次，並關閉開啟中的簽名彈窗', () => {
+      component.activeStudentForSigning.set({
+        student: { id: 'stu-1', name: '陳秀琴', phone: '0912-345-678', registeredAt: '2025-01-10' },
+        remainingCount: 7
+      });
+      fixture.detectChanges();
+      expect(el().querySelector('app-signature-pad')).not.toBeNull();
+
+      choose('kiosk-course-select', 'course-2');
+
+      expect(stateService.selectedCourseId()).toBe('course-2');
+      expect(component.availableSessions().length).toBeGreaterThan(0);
+      expect(component.availableSessions().every((s) => s.courseId === 'course-2')).toBeTrue();
+      expect(sessionOptionValues()).toEqual(component.availableSessions().map((s) => s.id));
+      expect(component.session().courseId).toBe('course-2');
+      expect(component.activeStudentForSigning()).toBeNull();
+      expect(el().querySelector('app-signature-pad')).toBeNull();
+    });
+
+    it('由堂次選單切換堂次時應更新當前堂次並連動名冊', () => {
+      choose('kiosk-session-select', 'session-prev');
+
+      expect(stateService.selectedSessionId()).toBe('session-prev');
+      expect(component.session().id).toBe('session-prev');
+      expect(el().querySelector('.hero-meta-bar')?.textContent).toContain(component.session().date);
+
+      const renderedNames = Array.from(el().querySelectorAll('.student-card .student-name')).map((n) =>
+        n.textContent?.trim()
+      );
+      expect(renderedNames.length).toBeGreaterThan(0);
+      expect(renderedNames).toEqual(stateService.currentSessionAttendance().map((a) => a.student.name));
+    });
+  });
 });

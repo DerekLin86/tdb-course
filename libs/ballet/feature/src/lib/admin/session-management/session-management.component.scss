@@ -98,6 +98,11 @@
     border-color: #8e5b69;
     box-shadow: 0 0 0 3px rgba(142, 91, 105, 0.12);
   }
+
+  @include iphone {
+    font-size: 16px;
+    min-height: var(--input-height-base, 44px);
+  }
 }
 
 %modal-footer-base {
@@ -152,6 +157,9 @@
   @include iphone {
     padding: 0.75rem var(--container-pad-mobile, 1rem) 0;
     gap: 1.25rem;
+    // clip 不會建立捲動容器，內層選擇列才能相對視區固定；不支援時退回 hidden
+    overflow-x: hidden;
+    overflow-x: clip;
   }
 }
 
@@ -211,6 +219,10 @@
   flex-direction: column;
   gap: 1rem;
   min-width: 0;
+
+  @include iphone {
+    display: contents;
+  }
 }
 
 .scope-toolbar {
@@ -378,6 +390,11 @@
     color: #64748b;
   }
 
+  // 建立／刪除按鈕的包裹層；平板與桌面不產生盒子，按鈕直接參與工具列排版
+  .scope-actions-row {
+    display: contents;
+  }
+
   @include tablet-ipad {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -420,22 +437,36 @@
   }
 
   @include iphone {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.75rem;
-    padding: 1rem;
+    // 工具列本身不產生盒子，選擇列才能以頁面容器為範圍固定在導覽列下方
+    display: contents;
 
     .scope-label {
       flex-basis: auto;
+      margin-bottom: -0.75rem;
+      padding: 0 0.25rem;
+      font-size: 0.72rem;
+      letter-spacing: 0.1em;
     }
 
     .session-selector-group {
+      position: sticky;
+      top: calc(var(--safe-top, 0px) + var(--navbar-height-mobile, 56px));
+      z-index: 21;
+      box-sizing: border-box;
       width: 100%;
       min-width: 0;
       max-width: 100%;
+      height: 52px;
       display: flex;
       align-items: center;
       gap: 0.5rem;
+      padding: 0.25rem 0.75rem;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid var(--border-subtle, #e5ecf3);
+      border-radius: var(--radius-md, 12px);
+      box-shadow: 0 4px 12px rgba(45, 62, 80, 0.06);
 
       .selector-label {
         font-size: 0.85rem;
@@ -450,7 +481,15 @@
         width: 0;
         min-width: 0;
         max-width: 100%;
+        min-height: var(--input-height-base, 44px);
+        font-size: 16px;
       }
+    }
+
+    .scope-actions-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.5rem;
     }
 
     .btn-create-course,
@@ -464,6 +503,14 @@
     .session-status-tag {
       text-align: center;
     }
+  }
+}
+
+// 課堂選擇列固定在期班選擇列正下方
+.scope-session > .scope-toolbar > .session-selector-group {
+  @include iphone {
+    top: calc(var(--safe-top, 0px) + var(--navbar-height-mobile, 56px) + 52px);
+    z-index: 20;
   }
 }
 
@@ -1089,6 +1136,73 @@
       padding: 0.55rem 1.25rem;
       border-radius: 10px;
       font-size: 0.9rem;
+    }
+  }
+
+  // 手機：改為依內容定寬的 grid，每列的操作儲存格獨佔下一列並停留在可視範圍內，其餘欄位維持橫向捲動
+  @include iphone {
+    display: grid;
+    grid-template-columns: repeat(6, auto);
+    width: max-content;
+    min-width: 100%;
+
+    thead,
+    tbody,
+    tr {
+      display: contents;
+    }
+
+    th,
+    td {
+      padding: 0.65rem 0.75rem;
+    }
+
+    th:last-child {
+      display: none;
+    }
+
+    td {
+      display: flex;
+      align-items: center;
+      border-bottom: none;
+    }
+
+    // 列底線改畫在操作列下方，姓名欄只保留右側陰影
+    td.col-name {
+      box-shadow: 6px 0 8px -6px rgba(38, 51, 66, 0.12);
+    }
+
+    td.col-action {
+      display: block;
+      grid-column: 1 / -1;
+      padding: 0 0.75rem 0.75rem;
+      border-bottom: 1px solid #edf2f7;
+
+      // 寬度上限為表格捲動區可視寬度扣除左右 0.75rem，放不下時按鈕換行而不被裁切
+      .action-group {
+        position: sticky;
+        left: 0.75rem;
+        width: fit-content;
+        max-width: calc(100vw - 5.5rem - 2px);
+        flex-wrap: wrap;
+      }
+
+      .action-select {
+        font-size: 16px;
+        min-height: var(--touch-target-min, 44px);
+      }
+
+      .btn-remove-session {
+        min-height: var(--touch-target-min, 44px);
+      }
+    }
+
+    td.empty-roster-cell {
+      display: block;
+      grid-column: 1 / -1;
+      position: sticky;
+      left: 0;
+      max-width: calc(100vw - 4rem - 2px);
     }
   }
 }

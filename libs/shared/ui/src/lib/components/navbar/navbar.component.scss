@@ -1,5 +1,16 @@
 @use 'responsive' as *;
 
+// Phones: the host element is exactly as tall as the navbar, so the inner sticky bar
+// cannot leave it; make the host itself sticky at the top of the viewport.
+:host {
+  @include iphone {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+  }
+}
+
 .app-navbar {
   background: transparent;
   display: flex;
@@ -258,12 +269,18 @@
 
 /* Mobile (< 768px) */
 @include iphone {
+  // Page-level sticky bars offset themselves by --safe-top + --navbar-height-mobile
+  // to sit flush under the navbar; min-height lets enlarged text grow the bar.
   .app-navbar {
-    padding-top: calc(var(--safe-top, 0px) + 0.75rem);
+    min-height: calc(var(--navbar-height-mobile, 56px) + var(--safe-top, 0px));
+    padding-top: var(--safe-top, 0px);
+    align-items: center;
+    background: rgba(255, 255, 255, 0.92);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .navbar-inner {
-    padding: 0 var(--container-pad-mobile, 1rem) 0.75rem;
+    padding: 0 var(--container-pad-mobile, 1rem);
     flex-direction: row;
     align-items: center;
     justify-content: space-between;

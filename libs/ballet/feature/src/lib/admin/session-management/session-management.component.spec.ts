@@ -469,6 +469,36 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
         .forEach(selector => expect(sessionScope.querySelector(selector)).withContext(selector).toBeNull());
     });
 
+    it('admin 期班與課堂的建立／刪除按鈕應各自收在所屬區塊的 scope-actions-row 內，選單仍留在原區塊', () => {
+      component.authService.currentUser.set(ADMIN_USER);
+      fixture.detectChanges();
+
+      const host = fixture.nativeElement as HTMLElement;
+      const courseRows = host.querySelectorAll<HTMLElement>('.scope-course .scope-actions-row');
+      const sessionRows = host.querySelectorAll<HTMLElement>('.scope-session .scope-actions-row');
+      expect(courseRows.length).toBe(1);
+      expect(sessionRows.length).toBe(1);
+
+      ['.btn-create-course', '.btn-delete-course']
+        .forEach(selector => expect(courseRows[0].querySelector(selector)).withContext(selector).toBeTruthy());
+      ['.btn-create-session', '.btn-delete-session']
+        .forEach(selector => expect(sessionRows[0].querySelector(selector)).withContext(selector).toBeTruthy());
+
+      expect(host.querySelector('.scope-course #courseSelect')).toBeTruthy();
+      expect(host.querySelector('.scope-session #sessionSelect')).toBeTruthy();
+      expect(host.querySelector('.scope-actions-row select')).toBeNull();
+    });
+
+    it('teacher 不渲染 scope-actions-row，不留空的按鈕列容器，期班與課堂選單仍在原區塊', () => {
+      component.authService.currentUser.set(TEACHER_USER);
+      fixture.detectChanges();
+
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('.scope-actions-row')).toBeNull();
+      expect(host.querySelector('.scope-course #courseSelect')).toBeTruthy();
+      expect(host.querySelector('.scope-session #sessionSelect')).toBeTruthy();
+    });
+
     it('admin 財務看板顯示目標師資收入、場租打平與達標人數，結餘標示為師資收入', () => {
       component.authService.currentUser.set(ADMIN_USER);
       fixture.detectChanges();
@@ -516,20 +546,34 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
   });
 
   describe('10. 出勤名冊手動操作欄 (Action Column Cell Layout)', () => {
-    it('手動操作儲存格應維持 table-cell 以與同列等高，選單與移出按鈕由內層 action-group 以 flex 排列', () => {
+    it('手機寬度下手動操作儲存格應位於同列姓名下方並自表格左緣起算，操作群組落在捲動區可視範圍內，選單與移出按鈕由內層 action-group 以 flex 排列', () => {
       fixture.detectChanges();
       const el = fixture.nativeElement as HTMLElement;
       expect(component.attendanceList().length).toBeGreaterThan(0);
 
       const actionCell = el.querySelector('.data-table tbody td.col-action') as HTMLElement;
       expect(actionCell).toBeTruthy();
-      expect(getComputedStyle(actionCell).display).toBe('table-cell');
+      expect(window.innerWidth).withContext('以下版面斷言描述 767px 以下的手機版面').toBeLessThanOrEqual(767);
+
+      const wrapper = actionCell.closest('.table-responsive') as HTMLElement;
+      const table = actionCell.closest('.data-table') as HTMLElement;
+      const nameCell = (actionCell.closest('tr') as HTMLElement).querySelector('td.col-name') as HTMLElement;
+      wrapper.scrollLeft = 0;
+
+      const cellRect = actionCell.getBoundingClientRect();
+      expect(cellRect.top).toBeGreaterThanOrEqual(nameCell.getBoundingClientRect().bottom - 1);
+      expect(Math.abs(cellRect.left - table.getBoundingClientRect().left)).toBeLessThanOrEqual(1);
 
       const actionGroup = actionCell.querySelector('.action-group') as HTMLElement;
       expect(actionGroup).toBeTruthy();
       expect(getComputedStyle(actionGroup).display).toBe('flex');
       expect(actionGroup.querySelector('.action-select')).toBeTruthy();
       expect(actionGroup.querySelector('.btn-remove-session')).toBeTruthy();
+
+      const wrapperRect = wrapper.getBoundingClientRect();
+      const groupRect = actionGroup.getBoundingClientRect();
+      expect(groupRect.left).toBeGreaterThanOrEqual(wrapperRect.left - 1);
+      expect(groupRect.right).toBeLessThanOrEqual(wrapperRect.right + 1);
     });
   });
 });

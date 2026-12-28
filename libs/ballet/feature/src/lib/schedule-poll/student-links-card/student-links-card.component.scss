@@ -1,3 +1,5 @@
+@use 'responsive' as *;
+
 .student-links-card {
   background: var(--card-bg, #ffffff);
   border: 1px solid var(--border-subtle, #e5ecf3);
@@ -294,16 +296,55 @@
   }
 }
 
-@media (max-width: 640px) {
+// Phones: the URL cannot wrap, so every level is allowed to shrink below it;
+// the URL takes its own truncated line with the copy button full-width underneath.
+@include iphone {
+  :host {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .student-links-card {
     padding: 0.85rem 0.9rem;
+    min-width: 0;
+  }
+
+  .student-links-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .student-link-row {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .student-link-main {
+    min-width: 0;
   }
 
   .student-link-actions {
     flex: 1 1 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
   }
 
   .student-link-url {
+    display: block;
+    width: 100%;
+    max-width: 100%;
     text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .copy-link-btn {
+    width: 100%;
+    min-height: var(--touch-target-min, 44px);
   }
 }
