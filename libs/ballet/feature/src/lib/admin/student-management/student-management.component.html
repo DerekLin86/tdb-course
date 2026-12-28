@@ -268,6 +268,10 @@
               <p class="pack-adjust-error" role="alert">{{ msg }}</p>
             }
 
+            @if (packPurchaseMessage(); as msg) {
+              <p class="pack-purchase-status" role="status">{{ msg }}</p>
+            }
+
             <div class="table-responsive">
               <table class="packs-table">
                 <thead>
@@ -471,6 +475,49 @@
         <footer class="viewer-footer">
           <button type="button" class="btn-close-viewer" (click)="closeSignatureModal()">
             關閉檢視
+          </button>
+        </footer>
+      </div>
+    </div>
+  }
+
+  <!-- 儲值確認彈窗 -->
+  @if (packPurchase(); as draft) {
+    <div class="modal-backdrop" (click)="closePackPurchase()">
+      <div
+        class="session-form-card pack-purchase-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="packPurchaseTitle"
+        (click)="$event.stopPropagation()"
+        (keydown.escape)="closePackPurchase()"
+      >
+        <header class="form-card-header">
+          <h3 id="packPurchaseTitle">確認儲值票卡</h3>
+        </header>
+        <div class="form-card-body">
+          @if (packPurchaseError(); as msg) {
+            <div class="form-error-alert" role="alert">{{ msg }}</div>
+            <p class="form-tip">在此視窗重新送出，不會重複儲值。</p>
+          }
+          <p class="pack-purchase-prompt">
+            @if (draft.type === 'trial') {
+              確定為【{{ draft.studentName }}】儲值 1 堂體驗課（優惠價 NT$ 400）嗎？每位學員終身限購 1 次。
+            } @else {
+              確定為【{{ draft.studentName }}】儲值 {{ draft.count }} 堂課票卡嗎？
+            }
+          </p>
+        </div>
+        <footer class="form-card-footer">
+          <button type="button" class="btn-cancel" [disabled]="packPurchasePending()" (click)="closePackPurchase()">取消</button>
+          <button
+            #packPurchaseConfirm
+            type="button"
+            class="btn-submit"
+            [disabled]="packPurchasePending()"
+            (click)="submitPackPurchase()"
+          >
+            {{ packPurchasePending() ? '儲值中…' : '確認儲值' }}
           </button>
         </footer>
       </div>

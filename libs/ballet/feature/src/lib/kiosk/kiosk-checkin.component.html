@@ -159,6 +159,8 @@
     <app-signature-pad
       [studentName]="active.student.name"
       [remainingCount]="active.remainingCount"
+      [pending]="checkInPending()"
+      [saveError]="checkInError()"
       (signed)="handleSignatureSaved($event)"
       (cancelled)="closeSignModal()"
     />
@@ -166,7 +168,7 @@
 
   <!-- 簽到成功通知 -->
   @if (toastMessage(); as msg) {
-    <div class="toast-card">
+    <div class="toast-card" role="status">
       {{ msg }}
     </div>
   }

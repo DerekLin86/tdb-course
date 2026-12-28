@@ -2314,6 +2314,10 @@
   }
 
   .modal-body {
+    .alert-error {
+      @extend %modal-error-alert;
+    }
+
     padding: 1.5rem 1.75rem;
     display: flex;
     flex-direction: column;
@@ -2391,6 +2395,13 @@
 
       &:active {
         transform: translateY(0);
+      }
+
+      &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+        transform: none;
+        box-shadow: none;
       }
     }
   }

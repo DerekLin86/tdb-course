@@ -8,17 +8,21 @@ import {
   signal,
   computed,
   effect,
-  viewChild
+  viewChild,
+  DestroyRef
 } from '@angular/core';
 import { CommonModule, DOCUMENT } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { finalize } from 'rxjs';
 import {
   AuthService,
   BalletStateService,
   StudentWithActivePack,
   TicketPack,
   TicketPackAdjustDelta,
-  StudentAttendanceHistoryItem
+  StudentAttendanceHistoryItem,
+  TicketPackPurchaseDraft
 } from '@libs/ballet/data-access';
 import { DismissibleAlertComponent } from '@libs/shared/ui';
 
@@ -35,6 +39,7 @@ export class StudentManagementComponent {
   readonly auth = inject(AuthService);
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
 
   // 票卡新增 / 逐堂微調僅限管理員
   readonly isAdmin = this.auth.isAdmin;
@@ -58,6 +63,13 @@ export class StudentManagementComponent {
   // 手機版學員選擇器展開狀態（768px 以上選擇器恆為展開的側欄，不讀取此狀態）
   readonly isStudentPickerOpen = signal<boolean>(false);
   readonly detailPanel = viewChild<ElementRef<HTMLElement>>('studentDetailPanel');
+
+  // 儲值確認彈窗
+  readonly packPurchase = signal<TicketPackPurchaseDraft | null>(null);
+  readonly packPurchasePending = signal<boolean>(false);
+  readonly packPurchaseError = signal<string | null>(null);
+  readonly packPurchaseMessage = signal<string | null>(null);
+  private readonly packPurchaseConfirm = viewChild<ElementRef<HTMLButtonElement>>('packPurchaseConfirm');
 
   // 模糊過濾學員清單
   readonly filteredStudentsForHistory = computed(() => {
@@ -158,6 +170,7 @@ export class StudentManagementComponent {
     effect(() => {
       this.selectedHistoryStudentId();
       this.state.packAdjustError.set(null);
+      this.packPurchaseMessage.set(null);
     }, { allowSignalWrites: true });
   }
 
@@ -290,27 +303,58 @@ export class StudentManagementComponent {
     }
   }
 
-  // 儲值票卡
+  // 開啟儲值確認彈窗
   handleAddPack(student: StudentWithActivePack, type: '5_class' | '10_class' | 'trial'): void {
     if (!this.isAdmin()) return;
-    if (type === 'trial') {
-      if (this.state.hasPurchasedTrial(student.id)) {
-        alert(`【${student.name}】已曾購買過體驗課，每位學員終身限購 1 次！請選購 5 堂或 10 堂常規方案。`);
-        return;
-      }
-      if (confirm(`確定為【${student.name}】儲值 1 堂體驗課（優惠價 NT$ 400）嗎？每位學員終身限購 1 次。`)) {
-        const res = this.state.addTicketPack(student.id, 'trial', 1, 14, 400);
-        alert(res.message);
-      }
+    if (type === 'trial' && this.state.hasPurchasedTrial(student.id)) {
+      alert(`【${student.name}】已曾購買過體驗課，每位學員終身限購 1 次！請選購 5 堂或 10 堂常規方案。`);
       return;
     }
+    const plan = {
+      trial: { count: 1, validityDays: 14 },
+      '5_class': { count: 5, validityDays: 60 },
+      '10_class': { count: 10, validityDays: 100 }
+    }[type];
 
-    const count = type === '5_class' ? 5 : 10;
-    const days = type === '5_class' ? 60 : 100;
-    if (confirm(`確定為【${student.name}】儲值 ${count} 堂課票卡嗎？`)) {
-      const res = this.state.addTicketPack(student.id, type, count, days);
-      alert(res.message);
-    }
+    this.packPurchaseError.set(null);
+    this.packPurchaseMessage.set(null);
+    this.packPurchase.set({
+      packId: this.state.newTicketPackId(), studentId: student.id, studentName: student.name, type, ...plan
+    });
+    this.focusPackPurchaseConfirm();
+  }
+
+  closePackPurchase(): void {
+    if (this.packPurchasePending()) return;
+    this.packPurchase.set(null);
+  }
+
+  submitPackPurchase(): void {
+    const draft = this.packPurchase();
+    if (!draft || this.packPurchasePending()) return;
+
+    this.packPurchasePending.set(true);
+    this.packPurchaseError.set(null);
+    this.state.addTicketPack(
+      draft.studentId, draft.type, draft.count, draft.validityDays, undefined, draft.packId
+    ).pipe(
+      finalize(() => this.packPurchasePending.set(false)),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(result => {
+      this.packPurchasePending.set(false);
+      if (result.success) {
+        this.closePackPurchase();
+        this.packPurchaseMessage.set(result.message);
+      } else {
+        this.packPurchaseError.set(result.message);
+        this.focusPackPurchaseConfirm();
+      }
+    });
+  }
+
+  /** 送出時停用按鈕會失去焦點，失敗後須移回，Escape 才能關閉彈窗 */
+  private focusPackPurchaseConfirm(): void {
+    afterNextRender(() => this.packPurchaseConfirm()?.nativeElement.focus(), { injector: this.injector });
   }
 
   // 票卡方案顯示名稱

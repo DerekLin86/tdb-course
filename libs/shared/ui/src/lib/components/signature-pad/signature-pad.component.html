@@ -47,6 +47,7 @@
       <button
         type="button"
         class="btn-clear"
+        [disabled]="pending()"
         (click)="clearSignature()"
         aria-label="清除並重新簽名"
       >
@@ -60,10 +61,8 @@
     </div>
 
     <!-- 錯誤提示 -->
-    @if (errorMessage()) {
-      <div class="error-banner">
-        {{ errorMessage() }}
-      </div>
+    @if (errorMessage() || saveError(); as msg) {
+      <div class="error-banner" role="alert">{{ msg }}</div>
     }
 
     <!-- 主要操作區：確認簽到按鈕獨立放大高對比全寬顯示，防止熟齡誤觸 -->
@@ -71,9 +70,10 @@
       <button
         type="button"
         class="btn-confirm"
+        [disabled]="pending()"
         (click)="confirmSignature()"
       >
-        確認簽到
+        {{ pending() ? '簽到送出中…' : '確認簽到' }}
       </button>
     </footer>
   </div>

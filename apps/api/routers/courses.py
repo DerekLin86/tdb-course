@@ -2,6 +2,7 @@
 REST router for curriculum courses and cohorts.
 """
 from datetime import datetime
+import logging
 import random
 import time
 from typing import List, Optional, Tuple
@@ -25,6 +26,7 @@ from schemas.course_enrollment import (
     StudentBatchImportItem,
     CourseEnrollmentBatchImportCreate,
     CourseEnrollmentBatchImportResponse,
+    FailedPackItem,
 )
 from schemas.student import StudentResponse, TicketPackResponse
 from services.attendance_service import AttendanceService
@@ -36,6 +38,7 @@ router = APIRouter(
     tags=["Courses"],
     dependencies=[Depends(require_teacher_or_admin)],
 )
+logger = logging.getLogger(__name__)
 
 
 @router.get("", response_model=List[CourseResponse])
@@ -310,7 +313,9 @@ def enroll_students_batch(
     payload: CourseEnrollmentBatchCreate,
     db: Session = Depends(get_db),
 ):
-    """Batch enroll multiple existing students into a course."""
+    """Batch enroll multiple existing students into a course. Unknown ids are skipped and listed
+    in the response.
+    """
     with db.write_lock():
         course = db.get_fresh(Course, course_id)
         if not course:
@@ -325,10 +330,13 @@ def enroll_students_batch(
         enrolled_count = 0
         existing_count = 0
         enrollments = []
+        skipped_student_ids: List[str] = []
 
         for student_id in payload.student_ids:
             student = db.get_fresh(Student, student_id)
             if not student:
+                if student_id not in skipped_student_ids:
+                    skipped_student_ids.append(student_id)
                 continue
             enr_record, is_new = _enroll_single_student(
                 db, course_id, student, enrolled_date, now_iso
@@ -344,6 +352,7 @@ def enroll_students_batch(
         enrolled_count=enrolled_count,
         existing_count=existing_count,
         enrollments=enrollments,
+        skipped_student_ids=skipped_student_ids,
     )
 
 
@@ -360,7 +369,8 @@ def batch_import_students_into_course(
 ):
     """Batch import students (create or match by phone), provision initial ticket pack if new
     and the caller is an admin, and enroll into the course with session attendance
-    synchronization. Teachers enroll students without packs.
+    synchronization. Teachers enroll students without packs. A pack that cannot be created is
+    listed in failed_packs; its student is still saved and enrolled.
     """
     with db.write_lock():
         course = db.get_fresh(Course, course_id)
@@ -379,6 +389,7 @@ def batch_import_students_into_course(
         existing_students_count = 0
         enrolled_count = 0
         enrollments = []
+        failed_packs: List[FailedPackItem] = []
 
         for idx, item in enumerate(payload.students):
             clean_name = item.name.strip()
@@ -424,8 +435,19 @@ def batch_import_students_into_course(
 
                         try:
                             TicketService.purchase_pack(db, student.id, valid_type)
-                        except Exception:
-                            pass
+                        except Exception as err:
+                            logger.exception("initial ticket pack failed for student %s", student.id)
+                            # Only an HTTPException detail is written for users.
+                            reason = (
+                                str(err.detail)
+                                if isinstance(err, HTTPException)
+                                else "票卡建立失敗，請至學員管理補登票卡"
+                            )
+                            failed_packs.append(
+                                FailedPackItem(
+                                    student_id=student.id, student_name=student.name, reason=reason
+                                )
+                            )
 
             enr_record, is_new = _enroll_single_student(
                 db, course_id, student, enrolled_date, now_iso
@@ -442,6 +464,7 @@ def batch_import_students_into_course(
         existing_students_count=existing_students_count,
         enrolled_count=enrolled_count,
         enrollments=enrollments,
+        failed_packs=failed_packs,
     )
 
 

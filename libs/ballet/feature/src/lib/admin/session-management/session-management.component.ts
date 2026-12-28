@@ -1,6 +1,8 @@
-import { Component, ChangeDetectionStrategy, inject, signal, computed } from '@angular/core';
+import { Component, ChangeDetectionStrategy, DestroyRef, inject, signal, computed, WritableSignal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Observable, finalize, tap } from 'rxjs';
 import {
   BalletStateService,
   AttendanceStatus,
@@ -8,7 +10,8 @@ import {
   TicketPack,
   Course,
   CreateClassSessionParams,
-  AuthService
+  AuthService,
+  SaveResult
 } from '@libs/ballet/data-access';
 import { DismissibleAlertComponent, MultiDateCalendarComponent } from '@libs/shared/ui';
 
@@ -39,6 +42,7 @@ export interface PreviewSessionItem {
 export class SessionManagementComponent {
   readonly state = inject(BalletStateService);
   readonly authService = inject(AuthService);
+  private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
     this.state.studentCreateError.set(null);
@@ -79,6 +83,11 @@ export class SessionManagementComponent {
   // 刪除課堂確認彈窗 Signals
   readonly showDeleteSessionModal = signal<boolean>(false);
   readonly sessionToDelete = signal<ClassSession | null>(null);
+
+  readonly deleteError = signal<string | null>(null);
+
+  // 加入名冊或刪除送出中：停用送出按鈕，且不可關閉彈窗
+  readonly savePending = signal<boolean>(false);
 
   // 排定新課堂彈窗與表單 Signals
   readonly showCreateSessionModal = signal<boolean>(false);
@@ -254,39 +263,58 @@ export class SessionManagementComponent {
 
   openDeleteCourseModal(): void {
     if (this.currentCourse()) {
+      this.deleteError.set(null);
       this.showDeleteCourseModal.set(true);
     }
   }
 
   closeDeleteCourseModal(): void {
+    if (this.savePending()) return;
     this.showDeleteCourseModal.set(false);
   }
 
   confirmDeleteCourse(): void {
     const curr = this.currentCourse();
-    if (!curr) return;
-    this.state.deleteCourse(curr.id);
-    this.closeDeleteCourseModal();
+    if (!curr || this.savePending()) return;
+    this.runSave(this.state.deleteCourse(curr.id), this.deleteError, () => this.closeDeleteCourseModal());
   }
 
   openDeleteSessionModal(session?: ClassSession): void {
     const target = session || this.session();
     if (target) {
       this.sessionToDelete.set(target);
+      this.deleteError.set(null);
       this.showDeleteSessionModal.set(true);
     }
   }
 
   closeDeleteSessionModal(): void {
+    if (this.savePending()) return;
     this.showDeleteSessionModal.set(false);
     this.sessionToDelete.set(null);
   }
 
   confirmDeleteSession(): void {
     const target = this.sessionToDelete() || this.session();
-    if (!target) return;
-    this.state.deleteSession(target.id);
-    this.closeDeleteSessionModal();
+    if (!target || this.savePending()) return;
+    this.runSave(this.state.deleteSession(target.id), this.deleteError, () => this.closeDeleteSessionModal());
+  }
+
+  /** 伺服器接受後執行 onSaved；失敗時顯示錯誤並保留彈窗 */
+  private runSave(save: Observable<SaveResult>, error: WritableSignal<string | null>, onSaved: () => void): void {
+    this.savePending.set(true);
+    error.set(null);
+    save.pipe(
+      finalize(() => this.savePending.set(false)),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(result => {
+      this.savePending.set(false);
+      if (result.success) {
+        onSaved();
+      } else {
+        error.set(result.message);
+      }
+    });
   }
 
   // 開啟排定新課堂彈窗
@@ -486,6 +514,7 @@ export class SessionManagementComponent {
   }
 
   closeEnrollModal(): void {
+    if (this.savePending()) return;
     this.showEnrollModal.set(false);
     this.selectedStudentIdsToEnroll.set([]);
     this.existingSearchQuery.set('');
@@ -513,6 +542,7 @@ export class SessionManagementComponent {
   }
 
   submitBatchEnrollStudents(): void {
+    if (this.savePending()) return;
     const course = this.currentCourse();
     const curr = this.session();
     const courseId = course?.id || curr?.courseId;
@@ -527,11 +557,18 @@ export class SessionManagementComponent {
       return;
     }
 
-    this.state.enrollStudentsBatchInCourse(courseId, this.selectedStudentIdsToEnroll());
-    this.closeEnrollModal();
+    const save = this.state.enrollStudentsBatchInCourse(courseId, this.selectedStudentIdsToEnroll()).pipe(
+      // 部分學員未加入時，自選取清單移除已加入者
+      tap(() => {
+        const available = new Set(this.availableStudentsToEnroll().map(s => s.id));
+        this.selectedStudentIdsToEnroll.update(ids => ids.filter(id => available.has(id)));
+      })
+    );
+    this.runSave(save, this.enrollError, () => this.closeEnrollModal());
   }
 
   submitEnrollStudent(): void {
+    if (this.savePending()) return;
     const studentId = this.selectedStudentToEnroll();
     const course = this.currentCourse();
     const curr = this.session();
@@ -542,24 +579,18 @@ export class SessionManagementComponent {
       return;
     }
 
-    if (courseId) {
-      const enr = this.state.enrollStudentInCourse(courseId, studentId);
-      if (enr) {
-        this.closeEnrollModal();
-        return;
-      }
-    } else if (curr) {
-      const rec = this.state.enrollStudentInSession(curr.id, studentId);
-      if (rec) {
-        this.closeEnrollModal();
-        return;
-      }
+    if (!courseId && !curr) {
+      this.enrollError.set('加入期班名冊失敗');
+      return;
     }
-
-    this.enrollError.set('加入期班名冊失敗');
+    const save = courseId
+      ? this.state.enrollStudentInCourse(courseId, studentId)
+      : this.state.enrollStudentInSession(curr!.id, studentId);
+    this.runSave(save, this.enrollError, () => this.closeEnrollModal());
   }
 
   submitQuickCreateAndEnroll(): void {
+    if (this.savePending()) return;
     const course = this.currentCourse();
     const curr = this.session();
     const courseId = course?.id || curr?.courseId;
@@ -589,22 +620,13 @@ export class SessionManagementComponent {
       return;
     }
 
-    const newStudent = this.state.addStudent({
+    const save = this.state.addStudentAndEnroll({
       name,
       phone,
       notes: notes || undefined,
       initialPackType: this.authService.isAdmin() ? packType : 'none'
-    });
-
-    if (newStudent) {
-      if (courseId) {
-        this.state.enrollStudentInCourse(courseId, newStudent.id);
-      } else if (curr) {
-        this.state.enrollStudentInSession(curr.id, newStudent.id);
-      }
-    }
-
-    this.closeEnrollModal();
+    }, { courseId, sessionId: curr?.id });
+    this.runSave(save, this.enrollError, () => this.closeEnrollModal());
   }
 
   handleRemoveFromCourse(studentId: string, studentName: string): void {

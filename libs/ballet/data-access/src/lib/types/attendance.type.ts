@@ -201,6 +201,8 @@ export interface CourseEnrollmentBatchResponse {
   enrolledCount: number;
   existingCount: number;
   enrollments: CourseEnrollment[];
+  /** 查無資料而未加入之學員 id */
+  skippedStudentIds?: string[];
 }
 
 export interface StudentBatchImportItem {
@@ -215,6 +217,12 @@ export interface CourseEnrollmentBatchImportRequest {
   enrolledAt?: string;
 }
 
+export interface BatchImportFailedPack {
+  studentId: string;
+  studentName: string;
+  reason: string;
+}
+
 export interface CourseEnrollmentBatchImportResponse {
   courseId: string;
   totalProcessed: number;
@@ -222,5 +230,7 @@ export interface CourseEnrollmentBatchImportResponse {
   existingStudentsCount: number;
   enrolledCount: number;
   enrollments: CourseEnrollment[];
+  /** 已建立並加入期班，但初始票卡建立失敗之學員 */
+  failedPacks?: BatchImportFailedPack[];
 }
 

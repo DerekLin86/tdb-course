@@ -1,5 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { finalize } from 'rxjs';
 import { AttendanceRecord, BalletStateService, Student, TicketPack } from '@libs/ballet/data-access';
 import { DismissibleAlertComponent, SignaturePadComponent } from '@libs/shared/ui';
 
@@ -18,6 +20,7 @@ export interface KioskAttendanceItem extends AttendanceRecord {
 })
 export class KioskCheckinComponent {
   readonly state = inject(BalletStateService);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly courses = this.state.courses;
   readonly currentCourse = this.state.currentCourse;
@@ -44,6 +47,10 @@ export class KioskCheckinComponent {
 
   // 簽到成功祝賀 Toast
   readonly toastMessage = signal<string | null>(null);
+
+  // 簽到送出中與未成功訊息（顯示於簽名彈窗）
+  readonly checkInPending = signal<boolean>(false);
+  readonly checkInError = signal<string | null>(null);
 
   // 切換選取的期班課程
   onCourseChange(event: Event): void {
@@ -85,28 +92,37 @@ export class KioskCheckinComponent {
       return;
     }
 
+    this.checkInError.set(null);
     this.activeStudentForSigning.set({
       student: item.student,
       remainingCount: remaining
     });
   }
 
+  // 送出中不可關閉，避免回應套用到下一位學員之彈窗
   closeSignModal(): void {
+    if (this.checkInPending()) return;
     this.activeStudentForSigning.set(null);
   }
 
   handleSignatureSaved(dataUrl: string): void {
     const signingStudent = this.activeStudentForSigning();
-    if (!signingStudent) return;
+    if (!signingStudent || this.checkInPending()) return;
 
-    const res = this.state.checkInWithSignature(signingStudent.student.id, dataUrl);
-    this.closeSignModal();
-
-    if (res.success) {
-      this.showToast(res.message);
-    } else {
-      alert(res.message);
-    }
+    this.checkInPending.set(true);
+    this.checkInError.set(null);
+    this.state.checkInWithSignature(signingStudent.student.id, dataUrl).pipe(
+      finalize(() => this.checkInPending.set(false)),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(res => {
+      this.checkInPending.set(false);
+      if (res.success) {
+        this.closeSignModal();
+        this.showToast(res.message);
+      } else {
+        this.checkInError.set(res.message);
+      }
+    });
   }
 
   private showToast(msg: string): void {

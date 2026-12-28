@@ -290,7 +290,9 @@ def purchase_ticket_pack(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ):
-    """Admin-only: purchase a 5-class or 10-class ticket pack for a student."""
+    """Admin-only: purchase a 5-class or 10-class ticket pack for a student. Safe to retry with the
+    same pack id; 409 when that id belongs to a different purchase.
+    """
     with db.write_lock():
         student = db.get_fresh(Student, payload.student_id)
         if not student:
@@ -309,8 +311,12 @@ def purchase_ticket_pack(
             return TicketPackResponse.model_validate(pack)
         except HTTPException:
             raise
-        except Exception as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        except Exception as err:
+            logger.exception("purchase_ticket_pack failed for student %s", payload.student_id)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="票卡儲值失敗，請稍後再試",
+            ) from err
 
 
 @router.patch("/ticket-packs/{pack_id}/extend", response_model=TicketPackResponse)
@@ -325,10 +331,14 @@ def extend_ticket_pack(
     try:
         pack = TicketService.extend_pack(db, pack_id=pack_id, extra_days=payload.extra_days)
         return TicketPackResponse.model_validate(pack)
-    except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as err:
+        logger.exception("extend_ticket_pack failed for pack %s", pack_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="票卡展延失敗，請稍後再試",
+        ) from err
 
 
 @router.patch("/ticket-packs/{pack_id}/adjust", response_model=TicketPackResponse)

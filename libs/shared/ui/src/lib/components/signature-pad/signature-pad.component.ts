@@ -30,6 +30,10 @@ export class SignaturePadComponent implements AfterViewInit, OnDestroy {
   readonly studentName = input.required<string>();
   readonly remainingCount = input<number>(0);
   readonly config = input<SignaturePadConfig>({});
+  /** 簽到送出中：停用確認與清除 */
+  readonly pending = input<boolean>(false);
+  /** 簽到未成功時由父層傳入之錯誤訊息 */
+  readonly saveError = input<string | null>(null);
 
   // Signal Outputs
   readonly signed = output<string>(); // emits Base64 PNG

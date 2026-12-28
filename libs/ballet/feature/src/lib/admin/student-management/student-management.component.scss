@@ -943,7 +943,8 @@
       }
     }
 
-    .pack-adjust-error {
+    .pack-adjust-error,
+    .pack-purchase-status {
       margin: 0 0 0.75rem;
       padding: 0.6rem 0.9rem;
       border: 1px solid var(--primary-border, #d4b8c0);
@@ -1558,6 +1559,8 @@
       @extend %modal-error-alert;
     }
 
+    .pack-purchase-prompt { margin: 0; color: #334155; line-height: 1.6; }
+
     .form-section {
       display: flex;
       flex-direction: column;
@@ -1612,5 +1615,7 @@
   .form-card-footer {
     @extend %modal-footer-base;
     padding: 1.25rem 1.75rem;
+
+    .btn-submit:disabled, .btn-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
   }
 }

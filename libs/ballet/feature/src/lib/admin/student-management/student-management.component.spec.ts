@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { StudentManagementComponent } from './student-management.component';
 import { AuthService, BalletStateService, TicketPack, User } from '@libs/ballet/data-access';
 
@@ -522,21 +522,24 @@ describe('StudentManagementComponent (票卡管理員權限與逐堂微調)', ()
 
     it('儲值確認訊息不含效期天數，仍以原天數建立票卡', () => {
       render(ADMIN_USER);
-      const confirmSpy = spyOn(window, 'confirm').and.returnValue(true);
-      spyOn(window, 'alert');
       const addPackSpy = spyOn(state, 'addTicketPack').and.callThrough();
       const stu = component.selectedStudentForHistory()!;
 
-      component.handleAddPack(stu, '5_class');
-      component.handleAddPack(stu, 'trial');
-
-      for (const [message] of confirmSpy.calls.allArgs()) {
-        expectNoValidityText(message as string);
-        expect(message).not.toContain('天');
+      for (const type of ['5_class', 'trial'] as const) {
+        component.handleAddPack(stu, type);
+        fixture.detectChanges();
+        const dialog = el().querySelector('.pack-purchase-dialog')!;
+        expectNoValidityText(dialog.textContent!);
+        expect(dialog.textContent).not.toContain('天');
+        dialog.querySelector<HTMLButtonElement>('.btn-submit')!.click();
+        fixture.detectChanges();
+        expect(el().querySelector('.pack-purchase-dialog')).toBeNull();
       }
-      expect(addPackSpy).toHaveBeenCalledWith('stu-1', '5_class', 5, 60);
-      expect(addPackSpy).toHaveBeenCalledWith('stu-1', 'trial', 1, 14, 400);
+      const packId = jasmine.stringMatching(/^pack-/) as unknown as string;
+      expect(addPackSpy).toHaveBeenCalledWith('stu-1', '5_class', 5, 60, undefined, packId);
+      expect(addPackSpy).toHaveBeenCalledWith('stu-1', 'trial', 1, 14, undefined, packId);
       const created = state.ticketPacks().find(p => p.type === 'trial')!;
+      expect(created.pricePaid).toBe(400);
       expect(created.expiryDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(created.status).toBe('active');
     });
@@ -778,5 +781,101 @@ describe('StudentManagementComponent (後端名冊載入失敗)', () => {
     expect(host.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('名冊與課堂資料載入失敗');
     expect(host.querySelectorAll('.student-list-item').length).toBe(0);
     expect(TestBed.inject(BalletStateService).students()).toEqual([]);
+  });
+});
+
+describe('StudentManagementComponent (儲值須經伺服器確認)', () => {
+  const api = 'http://localhost:8010/api/v1';
+  let fixture: ComponentFixture<StudentManagementComponent>;
+  let httpMock: HttpTestingController;
+
+  const host = (): HTMLElement => fixture.nativeElement as HTMLElement;
+  const dialog = (): HTMLElement | null => host().querySelector<HTMLElement>('.pack-purchase-dialog');
+  const submitButton = (): HTMLButtonElement => dialog()!.querySelector<HTMLButtonElement>('.btn-submit')!;
+  const packRows = (): number => host().querySelectorAll('.packs-table .pack-type-tag').length;
+  const openDialog = (): void => {
+    host().querySelector<HTMLButtonElement>('.btn-quick-5')!.click();
+    fixture.detectChanges();
+  };
+  const submit = (): TestRequest => {
+    submitButton().click();
+    fixture.detectChanges();
+    return httpMock.expectOne(`${api}/ticket-packs`);
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await TestBed.configureTestingModule({
+      imports: [StudentManagementComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    }).compileComponents();
+    httpMock = TestBed.inject(HttpTestingController);
+    TestBed.inject(AuthService).currentUser.set(ADMIN_USER);
+    fixture = TestBed.createComponent(StudentManagementComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(`${api}/courses`).flush([]);
+    httpMock.expectOne(`${api}/students`).flush([{ id: 'stu-a', name: '測試學員甲', registeredAt: '2026-10-01', ticketPacks: [] }]);
+    httpMock.expectOne(`${api}/sessions`).flush([]);
+    fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+    localStorage.clear();
+  });
+
+  for (const status of [400, 401, 500, 0]) {
+    it(`儲值回應 ${status} 時顯示錯誤、保留彈窗，不顯示成功且票卡不變`, () => {
+      openDialog();
+      const req = submit();
+      expect(submitButton().disabled).toBeTrue();
+      expect(packRows()).toBe(0);
+
+      if (status === 0) req.error(new ProgressEvent('error'));
+      else req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
+      fixture.detectChanges();
+
+      const message = dialog()!.querySelector('[role="alert"]')!.textContent!;
+      expect(message.trim()).not.toBe('');
+      if (status === 0) expect(message).toContain('無法確認票卡是否已儲值');
+      expect(host().querySelector('.pack-purchase-status')).toBeNull();
+      expect(packRows()).toBe(0);
+      expect(submitButton().disabled).toBeFalse();
+    });
+  }
+
+  it('同一彈窗重試沿用票卡編號，接受後才顯示票卡與成功訊息；重新開啟則使用新編號', () => {
+    openDialog();
+    const first = submit();
+    first.error(new ProgressEvent('error'));
+    fixture.detectChanges();
+    const retry = submit();
+    expect(retry.request.body.id).toBe(first.request.body.id);
+
+    retry.flush({
+      ...retry.request.body, remainingCount: 5, purchaseDate: '2026-10-01', expiryDate: '2099-12-31', status: 'active'
+    });
+    fixture.detectChanges();
+    expect(dialog()).toBeNull();
+    expect(packRows()).toBe(1);
+    expect(host().querySelector('.pack-purchase-status[role="status"]')!.textContent).toContain('已成功為學員儲值 5 堂課');
+
+    spyOn(Math, 'random').and.returnValue(0.123456);
+    spyOn(Date, 'now').and.returnValue(1);
+    openDialog();
+    const next = submit();
+    expect(next.request.body.id).not.toBe(first.request.body.id);
+    next.flush(null, { status: 500, statusText: 'Error' });
+  });
+
+  it('開啟後焦點在確認按鈕，Escape 關閉彈窗', async () => {
+    fixture.autoDetectChanges();
+    host().querySelector<HTMLButtonElement>('.btn-quick-5')!.click();
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(submitButton());
+
+    submitButton().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await fixture.whenStable();
+    expect(dialog()).toBeNull();
   });
 });

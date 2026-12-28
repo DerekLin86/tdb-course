@@ -1,6 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { By } from '@angular/platform-browser';
 import { KioskCheckinComponent } from './kiosk-checkin.component';
-import { BalletStateService } from '@libs/ballet/data-access';
+import { AuthService, BalletStateService } from '@libs/ballet/data-access';
 
 describe('KioskCheckinComponent', () => {
   let component: KioskCheckinComponent;
@@ -188,5 +191,98 @@ describe('KioskCheckinComponent', () => {
       expect(renderedNames.length).toBeGreaterThan(0);
       expect(renderedNames).toEqual(stateService.currentSessionAttendance().map((a) => a.student.name));
     });
+  });
+});
+
+describe('KioskCheckinComponent (簽到須經伺服器確認)', () => {
+  const api = 'http://localhost:8010/api/v1';
+  const student = { id: 'stu-a', name: '測試學員甲', registeredAt: '2026-10-01' };
+  const pack = (id: string, remainingCount: number) => ({
+    id, studentId: 'stu-a', type: '5_class', totalCount: 5, remainingCount, purchaseDate: '2026-10-01',
+    expiryDate: '2099-12-31', status: remainingCount > 0 ? 'active' : 'depleted'
+  });
+  const record = {
+    id: 'att-a', sessionId: 'session-a', studentId: 'stu-a', studentName: '測試學員甲', status: 'registered', deductedCount: 0
+  };
+  let fixture: ComponentFixture<KioskCheckinComponent>;
+  let httpMock: HttpTestingController;
+
+  const host = (): HTMLElement => fixture.nativeElement as HTMLElement;
+  const remainingText = (): string => host().querySelector('.card-bottom')!.textContent!.replace(/\s+/g, ' ').trim();
+  const confirmButton = (): HTMLButtonElement => host().querySelector<HTMLButtonElement>('app-signature-pad .btn-confirm')!;
+
+  const sign = (): TestRequest => {
+    host().querySelector<HTMLButtonElement>('.btn-sign')!.click();
+    fixture.detectChanges();
+    fixture.debugElement.query(By.css('app-signature-pad')).triggerEventHandler('signed', 'data:image/png;base64,c3BlYw==');
+    fixture.detectChanges();
+    return httpMock.expectOne(`${api}/sessions/session-a/check-in`);
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await TestBed.configureTestingModule({
+      imports: [KioskCheckinComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    }).compileComponents();
+    httpMock = TestBed.inject(HttpTestingController);
+    TestBed.inject(AuthService).currentUser.set({ id: 'usr-kiosk', displayName: '測試老師', role: 'teacher', isLinked: true });
+    fixture = TestBed.createComponent(KioskCheckinComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(`${api}/courses`).flush([{
+      id: 'course-a', title: '測試期班', description: '', totalSessions: 8, defaultVenueCost: 1000, defaultTeacherFee: 2500,
+      defaultFeePerStudent: 600, minThreshold: 4, status: 'active'
+    }]);
+    httpMock.expectOne(`${api}/students`).flush([{ ...student, ticketPacks: [pack('pack-a', 3)] }]);
+    httpMock.expectOne(`${api}/sessions`).flush([{
+      id: 'session-a', courseId: 'course-a', date: '2026-10-03', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30',
+      title: '測試課堂', venueName: '測試教室', venueCost: 1000, feePerStudent: 600, maxCapacity: 10, minThreshold: 4, status: 'scheduled'
+    }]);
+    httpMock.expectOne(`${api}/courses/course-a/students`).flush([]);
+    httpMock.expectOne(`${api}/courses/course-a/attendance`).flush([record]);
+    fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+    localStorage.clear();
+  });
+
+  for (const status of [400, 401, 500, 0]) {
+    it(`簽到回應 ${status} 時顯示錯誤、保留簽名彈窗，不顯示成功且堂數不變`, () => {
+      const req = sign();
+      expect(confirmButton().disabled).toBeTrue();
+      expect(host().querySelector('.toast-card')).toBeNull();
+
+      if (status === 0) req.error(new ProgressEvent('error'));
+      else req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
+      fixture.detectChanges();
+
+      expect(host().querySelector('app-signature-pad [role="alert"]')!.textContent!.trim()).not.toBe('');
+      expect(host().textContent).not.toContain('簽到成功');
+      expect(host().querySelector('.toast-card')).toBeNull();
+      expect(host().querySelector('.badge-attended')).toBeNull();
+      expect(remainingText()).toBe('剩餘 3 堂');
+      expect(confirmButton().disabled).toBeFalse();
+    });
+  }
+
+  it('伺服器接受後才顯示成功，並以回應之全部票卡取代現有票卡', () => {
+    const req = sign();
+    expect(remainingText()).toBe('剩餘 3 堂');
+
+    req.flush({
+      success: true, message: '簽到成功',
+      record: {
+        ...record, status: 'attended', deductedCount: 1,
+        student: { ...student, ticketPacks: [pack('pack-a', 0), pack('pack-b', 4)] }
+      }
+    });
+    fixture.detectChanges();
+
+    expect(host().querySelector('app-signature-pad')).toBeNull();
+    expect(host().querySelector('.toast-card')!.textContent).toContain('測試學員甲 簽到成功！剩餘 4 堂。');
+    expect(remainingText()).toBe('剩餘 4 堂');
+    expect(host().querySelector('.badge-attended')).toBeTruthy();
   });
 });

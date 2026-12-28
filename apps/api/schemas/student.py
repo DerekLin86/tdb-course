@@ -24,9 +24,9 @@ class TicketPackCreate(CamelModel):
     id: Optional[str] = None
     student_id: str
     type: TicketPackType
-    total_count: int
-    validity_days: int
-    price_paid: Optional[int] = None
+    total_count: int = Field(ge=1, le=100)
+    validity_days: int = Field(ge=1, le=3650)
+    price_paid: Optional[int] = Field(default=None, ge=0, le=1_000_000)
 
 
 class TicketPackExtendRequest(CamelModel):

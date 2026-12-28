@@ -1,6 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { SessionManagementComponent } from './session-management.component';
-import { BalletStateService, User } from '@libs/ballet/data-access';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { AuthService, BalletStateService, User } from '@libs/ballet/data-access';
 
 const ADMIN_USER: User = { id: 'usr-admin', displayName: '管理員', role: 'admin', isLinked: true };
 const TEACHER_USER: User = { id: 'usr-teacher', displayName: '授課老師', role: 'teacher', isLinked: true };
@@ -201,7 +203,7 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
 
   describe('5. 建立單筆新學員並加入名冊 (Quick Create & Enroll Submission)', () => {
     it('姓名為空時，submitQuickCreateAndEnroll 應設定 enrollError 且不呼叫 addStudent', () => {
-      const addSpy = spyOn(stateService, 'addStudent');
+      const addSpy = spyOn(stateService, 'addStudentAndEnroll');
       component.openEnrollModal();
       component.newQuickStudentName.set('');
       component.newQuickStudentPhone.set('0988111222');
@@ -213,7 +215,7 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
     });
 
     it('電話為空時，submitQuickCreateAndEnroll 應設定 enrollError 且不呼叫 addStudent', () => {
-      const addSpy = spyOn(stateService, 'addStudent');
+      const addSpy = spyOn(stateService, 'addStudentAndEnroll');
       component.openEnrollModal();
       component.newQuickStudentName.set('新同學');
       component.newQuickStudentPhone.set('');
@@ -225,7 +227,7 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
     });
 
     it('電話已被既有學員使用時，應設定 enrollError 提示重複且不呼叫 addStudent', () => {
-      const addSpy = spyOn(stateService, 'addStudent');
+      const addSpy = spyOn(stateService, 'addStudentAndEnroll');
       component.openEnrollModal();
       component.newQuickStudentName.set('重名同學');
       component.newQuickStudentPhone.set('0912345678');
@@ -236,9 +238,8 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
       expect(addSpy).not.toHaveBeenCalled();
     });
 
-    it('資料有效時，應呼叫 state.addStudent 與 state.enrollStudentInCourse 並關閉彈窗', () => {
-      const addSpy = spyOn(stateService, 'addStudent').and.callThrough();
-      const enrollCourseSpy = spyOn(stateService, 'enrollStudentInCourse').and.callThrough();
+    it('資料有效時，應呼叫 state.addStudentAndEnroll 並關閉彈窗', () => {
+      const addSpy = spyOn(stateService, 'addStudentAndEnroll').and.callThrough();
       component.authService.currentUser.set(ADMIN_USER);
 
       component.openEnrollModal();
@@ -254,10 +255,10 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
         phone: '0999888777',
         notes: '腳踝曾扭傷',
         initialPackType: 'trial'
-      });
+      }, { courseId: 'course-1', sessionId: 'session-upcoming' });
       const createdStudent = stateService.students().find(s => s.phone === '0999888777');
       expect(createdStudent).toBeTruthy();
-      expect(enrollCourseSpy).toHaveBeenCalledWith('course-1', createdStudent!.id);
+      expect(stateService.courseEnrollments().some(e => e.courseId === 'course-1' && e.studentId === createdStudent!.id)).toBeTrue();
       expect(component.showEnrollModal()).toBeFalse();
     });
   });
@@ -293,7 +294,7 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
 
     it('teacher 即使 newQuickStudentPackType 被設為 10_class，送出時仍帶 initialPackType: none 且不建立票卡', () => {
       component.authService.currentUser.set(TEACHER_USER);
-      const addSpy = spyOn(stateService, 'addStudent').and.callThrough();
+      const addSpy = spyOn(stateService, 'addStudentAndEnroll').and.callThrough();
 
       component.openEnrollModal();
       component.newQuickStudentName.set('老師新增學員');
@@ -305,7 +306,7 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
         name: '老師新增學員',
         phone: '0955000111',
         initialPackType: 'none'
-      }));
+      }), jasmine.anything());
       const created = stateService.students().find(s => s.phone === '0955000111')!;
       expect(created).toBeTruthy();
       expect(stateService.ticketPacks().some(p => p.studentId === created.id)).toBeFalse();
@@ -655,4 +656,150 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
       expect(groupRect.right).toBeLessThanOrEqual(wrapperRect.right + 1);
     });
   });
+});
+
+describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
+  const api = 'http://localhost:8010/api/v1';
+  const pack = (remainingCount: number) => ({
+    id: 'pack-a', studentId: 'stu-a', type: '5_class', totalCount: 5, remainingCount, purchaseDate: '2026-10-01',
+    expiryDate: '2099-12-31', status: 'active'
+  });
+  const roster = (remainingCount: number) => [
+    { id: 'stu-a', name: '測試學員甲', registeredAt: '2026-10-01', ticketPacks: [pack(remainingCount)] },
+    { id: 'stu-b', name: '測試學員乙', registeredAt: '2026-10-01', ticketPacks: [] }
+  ];
+  const session = (id: string, date: string) => ({
+    id, courseId: 'course-a', date, dayOfWeek: '週六', startTime: '14:00', endTime: '15:30', title: '測試課堂',
+    venueName: '測試教室', venueCost: 1000, feePerStudent: 600, maxCapacity: 10, minThreshold: 4, status: 'scheduled'
+  });
+  let fixture: ComponentFixture<SessionManagementComponent>;
+  let component: SessionManagementComponent;
+  let state: BalletStateService;
+  let httpMock: HttpTestingController;
+
+  const host = (): HTMLElement => fixture.nativeElement as HTMLElement;
+  const alertText = (): string => host().querySelector('.modal-card [role="alert"]')?.textContent?.trim() ?? '';
+  const press = (selector: string): void => {
+    fixture.detectChanges();
+    host().querySelector<HTMLButtonElement>(selector)!.click();
+    fixture.detectChanges();
+  };
+  const openBatch = (): void => {
+    component.openEnrollModal();
+    component.selectedStudentIdsToEnroll.set(['stu-b']);
+  };
+  const openQuickCreate = (): void => {
+    component.openEnrollModal();
+    component.enrollMode.set('new');
+    component.newQuickStudentName.set('測試學員丙');
+    component.newQuickStudentPhone.set('0900-000-103');
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await TestBed.configureTestingModule({
+      imports: [SessionManagementComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    }).compileComponents();
+    httpMock = TestBed.inject(HttpTestingController);
+    state = TestBed.inject(BalletStateService);
+    TestBed.inject(AuthService).currentUser.set(ADMIN_USER);
+    fixture = TestBed.createComponent(SessionManagementComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+    httpMock.expectOne(`${api}/courses`).flush([{
+      id: 'course-a', title: '測試期班', description: '', totalSessions: 8, defaultVenueCost: 1000, defaultTeacherFee: 2500,
+      defaultFeePerStudent: 600, minThreshold: 4, status: 'active'
+    }]);
+    httpMock.expectOne(`${api}/students`).flush(roster(3));
+    httpMock.expectOne(`${api}/sessions`).flush([session('session-a', '2026-10-03'), session('session-b', '2026-10-10')]);
+    httpMock.expectOne(`${api}/courses/course-a/students`).flush([
+      { id: 'enr-a', courseId: 'course-a', studentId: 'stu-a', enrolledAt: '2026-10-01', status: 'active' }
+    ]);
+    httpMock.expectOne(`${api}/courses/course-a/attendance`).flush([]);
+    fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+    localStorage.clear();
+  });
+
+  const saves = [
+    { name: '批次加入名冊', open: openBatch, button: '.modal-enroll .btn-primary',
+      url: `${api}/courses/course-a/students/batch`, count: () => state.courseEnrollments().length },
+    { name: '建立學員並加入名冊', open: openQuickCreate, button: '.modal-enroll .btn-primary',
+      url: `${api}/students`, count: () => state.students().length },
+    { name: '刪除課堂', open: () => component.openDeleteSessionModal(), button: '.modal-delete-session .btn-danger-confirm',
+      url: `${api}/sessions/session-a`, count: () => state.sessions().length },
+    { name: '刪除期班', open: () => component.openDeleteCourseModal(), button: '.modal-delete-course .btn-danger-confirm',
+      url: `${api}/courses/course-a`, count: () => state.courses().length }
+  ];
+  for (const save of saves) {
+    for (const status of [400, 401, 500, 0]) {
+      it(`${save.name}回應 ${status} 時顯示錯誤、保留彈窗且資料不變`, () => {
+        const before = save.count();
+        save.open();
+        press(save.button);
+        const req = httpMock.expectOne(save.url);
+        expect(host().querySelector<HTMLButtonElement>(save.button)!.disabled).toBeTrue();
+        expect(save.count()).toBe(before);
+
+        if (status === 0) req.error(new ProgressEvent('error'));
+        else req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
+        fixture.detectChanges();
+
+        expect(alertText()).not.toBe('');
+        expect(alertText()).not.toMatch(/^已|已建立|已加入|已刪除/);
+        expect(save.count()).toBe(before);
+        expect(state.getTotalRemainingCount('stu-a')).toBe(3);
+        expect(host().querySelector<HTMLButtonElement>(save.button)!.disabled).toBeFalse();
+      });
+    }
+  }
+
+  it('批次加入有學員被略過時以姓名顯示', () => {
+    openBatch();
+    press('.modal-enroll .btn-primary');
+    httpMock.expectOne(`${api}/courses/course-a/students/batch`).flush({
+      courseId: 'course-a', enrolledCount: 0, existingCount: 0, enrollments: [], skippedStudentIds: ['stu-b']
+    });
+    fixture.detectChanges();
+    expect(alertText()).toContain('測試學員乙');
+  });
+
+  it('建立學員後票卡儲值失敗時仍加入名冊，並指出失敗步驟', () => {
+    openQuickCreate();
+    press('.modal-enroll .btn-primary');
+    const create = httpMock.expectOne(`${api}/students`);
+    httpMock.expectNone(`${api}/ticket-packs`);
+    create.flush(create.request.body);
+    httpMock.expectOne(`${api}/ticket-packs`).flush({ detail: '測試錯誤' }, { status: 500, statusText: 'Error' });
+    const studentId = (create.request.body as { id: string }).id;
+    httpMock.expectOne(`${api}/courses/course-a/students`).flush({
+      id: 'enr-c', courseId: 'course-a', studentId, enrolledAt: '2026-10-01', status: 'active'
+    });
+    fixture.detectChanges();
+
+    expect(alertText()).toContain('學員【測試學員丙】已建立；票卡儲值失敗：測試錯誤');
+    expect(state.courseEnrollments().some(e => e.studentId === studentId)).toBeTrue();
+    expect(state.ticketPacks().some(p => p.studentId === studentId)).toBeFalse();
+  });
+
+  for (const target of [
+    { name: '課堂', open: () => component.openDeleteSessionModal(), button: '.modal-delete-session .btn-danger-confirm', url: `${api}/sessions/session-a` },
+    { name: '期班', open: () => component.openDeleteCourseModal(), button: '.modal-delete-course .btn-danger-confirm', url: `${api}/courses/course-a` }
+  ]) {
+    it(`刪除${target.name}成功後關閉彈窗，並重新載入退還後之餘額`, () => {
+      target.open();
+      press(target.button);
+      httpMock.expectOne(target.url).flush({ success: true, message: '已刪除', refundedCount: 1 });
+      httpMock.expectOne(`${api}/students`).flush(roster(4));
+      fixture.detectChanges();
+
+      expect(host().querySelector('.modal-card')).toBeNull();
+      expect(state.sessions().some(s => s.id === 'session-a')).toBeFalse();
+      expect(state.getTotalRemainingCount('stu-a')).toBe(4);
+    });
+  }
 });

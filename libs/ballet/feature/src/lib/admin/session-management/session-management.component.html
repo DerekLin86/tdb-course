@@ -960,7 +960,7 @@
 
         <div class="modal-body">
           @if (enrollError()) {
-            <div class="alert-error">{{ enrollError() }}</div>
+            <div class="alert-error" role="alert">{{ enrollError() }}</div>
           }
 
           <p class="modal-desc">
@@ -1100,18 +1100,18 @@
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn-cancel" (click)="closeEnrollModal()">取消</button>
+          <button type="button" class="btn-cancel" [disabled]="savePending()" (click)="closeEnrollModal()">取消</button>
           @if (enrollMode() === 'existing') {
             <button
               type="button"
               class="btn-primary"
-              [disabled]="selectedStudentIdsToEnroll().length === 0"
+              [disabled]="savePending() || selectedStudentIdsToEnroll().length === 0"
               (click)="submitBatchEnrollStudents()"
             >
               確認加入選取學員 ({{ selectedStudentIdsToEnroll().length }} 位)
             </button>
           } @else {
-            <button type="button" class="btn-primary" (click)="submitQuickCreateAndEnroll()">
+            <button type="button" class="btn-primary" [disabled]="savePending()" (click)="submitQuickCreateAndEnroll()">
               建立並加入本課
             </button>
           }
@@ -1134,6 +1134,9 @@
         </div>
 
         <div class="modal-body">
+          @if (deleteError(); as msg) {
+            <div class="alert-error" role="alert">{{ msg }}</div>
+          }
           @if (currentCourse(); as course) {
             <div class="delete-warning-card">
               <div class="warning-title">即將移除期班：<strong>{{ course.title }}</strong></div>
@@ -1148,8 +1151,8 @@
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn-cancel" (click)="closeDeleteCourseModal()">取消</button>
-          <button type="button" class="btn-danger-confirm" (click)="confirmDeleteCourse()">
+          <button type="button" class="btn-cancel" [disabled]="savePending()" (click)="closeDeleteCourseModal()">取消</button>
+          <button type="button" class="btn-danger-confirm" [disabled]="savePending()" (click)="confirmDeleteCourse()">
             確認刪除期班
           </button>
         </div>
@@ -1171,6 +1174,9 @@
         </div>
 
         <div class="modal-body">
+          @if (deleteError(); as msg) {
+            <div class="alert-error" role="alert">{{ msg }}</div>
+          }
           @if (sessionToDelete() || session(); as sess) {
             <div class="delete-warning-card">
               <div class="warning-title">即將移除課堂：<strong>{{ sess.title }}</strong></div>
@@ -1186,8 +1192,8 @@
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn-cancel" (click)="closeDeleteSessionModal()">取消</button>
-          <button type="button" class="btn-danger-confirm" (click)="confirmDeleteSession()">
+          <button type="button" class="btn-cancel" [disabled]="savePending()" (click)="closeDeleteSessionModal()">取消</button>
+          <button type="button" class="btn-danger-confirm" [disabled]="savePending()" (click)="confirmDeleteSession()">
             確認刪除課堂
           </button>
         </div>

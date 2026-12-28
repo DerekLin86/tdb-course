@@ -220,7 +220,8 @@ npm run validate:pr
 - 學員查詢他人或不存在的 id 一律回相同的 `403`；學員讀取本人資料時，回應中的 `notes`（教師備註）為 `null`。
 - `GET /students/{student_id}/attendance` 回傳該學員的上課歷程，依課堂日期與開始時間由新到舊排序，略過課堂已不存在的紀錄，不含簽名、備註與費用，並帶 `Cache-Control: no-store`。
 - `GET /courses/{course_id}/attendance` 一次回傳該期班所有課堂（含已取消）的出勤紀錄，依課堂日期、開始時間、學員 id 排序，不含巢狀的學員與票卡資料；課程不存在回 `404`。
-- 期班批次匯入 (`POST /courses/{course_id}/students/batch-import`) 僅在呼叫者為管理員時建立初始票卡。
+- 期班批次匯入 (`POST /courses/{course_id}/students/batch-import`) 僅在呼叫者為管理員時建立初始票卡；建立失敗的票卡列於回應的 `failedPacks`，學員與報名仍會保留。批次報名 (`.../students/batch`) 將查無的學員 id 列於 `skippedStudentIds`。
+- `POST /ticket-packs` 可用相同票卡 `id` 安全重試：同學員、同類型、同總堂數時回傳既有票卡且不變更餘額，否則回 `409`。
 - `get_current_user_optional` 回傳的 `User` 已自 session 分離；要修改使用者的端點須重新查詢。
 - `apps/api/tests/test_access_control.py` 逐一檢查上述受保護 router 的實際路由，新增端點須同時登錄其權限類別。
 

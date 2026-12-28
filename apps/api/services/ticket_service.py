@@ -2,9 +2,8 @@
 Ticket pack management: purchase, FIFO deduction, refund, expiry extension.
 """
 from datetime import date, datetime, timedelta
-import random
-import time
 from typing import Any, Dict, List, Optional
+import uuid
 from fastapi import HTTPException
 from database import Session, select, desc, asc
 from models.student import Student, TicketPack
@@ -30,8 +29,30 @@ class TicketService:
         price_paid: Optional[int] = None,
         pack_id: Optional[str] = None,
     ) -> TicketPack:
-        """Purchases and activates a new ticket pack for a student."""
+        """Purchases and activates a new ticket pack for a student.
+        Repeating a purchase with the same pack_id returns the stored pack as it is now, so a
+        client that got no answer can safely retry; an id used for anything else is a 409.
+        """
+        config = TicketService.PACK_CONFIGS.get(
+            pack_type, {"total_count": 5, "validity_days": 60, "price_paid": 3000}
+        )
+        count = total_count if total_count is not None else config["total_count"]
+        days = validity_days if validity_days is not None else config["validity_days"]
+        price = price_paid if price_paid is not None else config["price_paid"]
+
         with db.write_lock():
+            # Before the trial limit, which a retried trial purchase would otherwise hit.
+            existing = db.get_fresh(TicketPack, pack_id) if pack_id else None
+            if existing:
+                if (existing.student_id, existing.type, existing.total_count) == (
+                    student_id, pack_type, count
+                ):
+                    return existing
+                raise HTTPException(
+                    status_code=409,
+                    detail="此票卡編號已被使用，請重新整理後再試",
+                )
+
             if pack_type == "trial":
                 stmt = (
                     select(TicketPack).where(
@@ -46,17 +67,10 @@ class TicketService:
                         detail="每位學員終身限購 1 次體驗課，無法重複購買！"
                     )
 
-            config = TicketService.PACK_CONFIGS.get(
-                pack_type, {"total_count": 5, "validity_days": 60, "price_paid": 3000}
-            )
-            count = total_count if total_count is not None else config["total_count"]
-            days = validity_days if validity_days is not None else config["validity_days"]
-            price = price_paid if price_paid is not None else config["price_paid"]
-
             today = date.today()
             expiry = today + timedelta(days=days)
 
-            actual_pack_id = pack_id or f"pack-{int(time.time() * 1000)}-{random.randint(100, 999)}"
+            actual_pack_id = pack_id or f"pack-{uuid.uuid4().hex}"
             pack = TicketPack(
                 id=actual_pack_id,
                 student_id=student_id,
@@ -203,10 +217,15 @@ class TicketService:
         with db.write_lock():
             pack = db.get_fresh(TicketPack, pack_id)
             if not pack:
-                raise ValueError(f"查無票卡 ID: {pack_id}")
+                raise HTTPException(status_code=404, detail=f"查無票卡 ID: {pack_id}")
 
             curr_expiry = datetime.strptime(pack.expiry_date, "%Y-%m-%d").date()
-            new_expiry = curr_expiry + timedelta(days=extra_days)
+            try:
+                new_expiry = curr_expiry + timedelta(days=extra_days)
+            except OverflowError as err:
+                raise HTTPException(
+                    status_code=400, detail="展延後的到期日超出可設定範圍"
+                ) from err
             pack.expiry_date = new_expiry.strftime("%Y-%m-%d")
 
             if pack.remaining_count > 0:

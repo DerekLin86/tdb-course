@@ -30,7 +30,7 @@ router = APIRouter(
 
 
 def _enrich_attendance_response(db: Session, record: AttendanceRecord) -> AttendanceRecordResponse:
-    """Enriches an attendance record with student profile and active pack."""
+    """Enriches an attendance record with student profile, active pack and all of the student's packs."""
     student = db.get(Student, record.student_id)
     student_resp: Optional[StudentResponse] = None
     pack_resp: Optional[TicketPackResponse] = None
@@ -51,6 +51,9 @@ def _enrich_attendance_response(db: Session, record: AttendanceRecord) -> Attend
             "active_pack": pack_resp,
             "days_until_expiry": enriched["days_until_expiry"],
             "is_near_expiry": enriched["is_near_expiry"],
+            "ticket_packs": [
+                TicketPackResponse.model_validate(pack) for pack in enriched["ticket_packs"]
+            ],
             "total_remaining_count": enriched.get("total_remaining_count", 0),
         })
 

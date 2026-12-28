@@ -58,3 +58,13 @@ export interface PurchaseTicketPackParams {
 export interface ExtendTicketPackParams {
   extraDays?: number;
 }
+
+/** 儲值確認彈窗內容；packId 於彈窗開啟期間固定，重試時沿用同一張票卡 */
+export interface TicketPackPurchaseDraft {
+  packId: string;
+  studentId: string;
+  studentName: string;
+  type: '5_class' | '10_class' | 'trial';
+  count: number;
+  validityDays: number;
+}

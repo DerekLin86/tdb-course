@@ -1,4 +1,4 @@
-import { Student, TicketPack, TicketPackType } from './student.type';
+import { Student, StudentWithActivePack, TicketPack, TicketPackType } from './student.type';
 import { AttendanceRecord, AttendanceStatus } from './attendance.type';
 
 export interface CheckInRequest {
@@ -10,7 +10,7 @@ export interface CheckInResponse {
   success: boolean;
   message: string;
   record: AttendanceRecord & {
-    student?: Student;
+    student?: StudentWithActivePack;
     activePack?: TicketPack;
   };
 }
@@ -84,6 +84,12 @@ export interface SystemResetResponse {
 }
 
 export interface DeleteCourseResponse {
+  success: boolean;
+  message: string;
+}
+
+/** 需經伺服器確認之儲存結果；success 為 false 時 message 說明未完成之項目 */
+export interface SaveResult {
   success: boolean;
   message: string;
 }

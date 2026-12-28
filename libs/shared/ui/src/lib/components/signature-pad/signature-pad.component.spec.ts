@@ -78,4 +78,18 @@ describe('SignaturePadComponent', () => {
     expect(component.strokeCount()).toBe(0);
     expect(component.errorMessage()).toBe('');
   });
+
+  it('送出中停用確認按鈕；儲存失敗時以 role="alert" 顯示訊息', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    fixture.componentRef.setInput('pending', true);
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLButtonElement>('.btn-confirm')!.disabled).toBeTrue();
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+
+    fixture.componentRef.setInput('pending', false);
+    fixture.componentRef.setInput('saveError', '簽到失敗：測試錯誤');
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLButtonElement>('.btn-confirm')!.disabled).toBeFalse();
+    expect(el.querySelector('[role="alert"]')!.textContent).toContain('簽到失敗：測試錯誤');
+  });
 });

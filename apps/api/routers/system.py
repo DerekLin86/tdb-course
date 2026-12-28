@@ -1,6 +1,7 @@
 """apps/api/routers/system.py
 System reset and administrative utilities.
 """
+import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from database import Session, engine, get_db, is_production, reconcile_student_ticket_packs, reset_db
 from schemas.system import SystemResetResponse
@@ -11,6 +12,7 @@ router = APIRouter(
     tags=["System Utilities"],
     dependencies=[Depends(require_teacher_or_admin)],
 )
+logger = logging.getLogger(__name__)
 
 
 @router.post("/reset", response_model=SystemResetResponse, status_code=status.HTTP_200_OK)
@@ -45,8 +47,9 @@ def trigger_ticket_reconciliation(db: Session = Depends(get_db)):
             "message": "票卡堂數與出勤記錄對賬完成",
             "details": result,
         }
-    except Exception as e:
+    except Exception as err:
+        logger.exception("ticket reconciliation failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"對賬作業執行失敗: {str(e)}",
-        )
+            detail="對賬作業執行失敗，請稍後再試",
+        ) from err
