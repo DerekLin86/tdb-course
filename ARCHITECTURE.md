@@ -81,7 +81,8 @@ triple-d-ballet-class/
 │           │   │       ├── signature-pad/     # 貝茲曲線高平滑手寫簽名板
 │           │   │       ├── dev-role-switcher/ # 開發除錯角色切換器
 │           │   │       └── dismissible-alert/ # 可關閉的錯誤提示橫幅 (role="alert")
-│           │   └── index.ts         # 唯一對外導出進入點 (@libs/shared/ui)
+│           │   ├── index.ts         # 對外導出進入點 (@libs/shared/ui)
+│           │   └── shell.ts         # 急載應用外殼進入點 (@libs/shared/ui/shell)
 │           └── project.json
 ├── nx.json                          # Nx 設定 (defaultBase: main, useDaemonProcess: false)
 ├── tsconfig.base.json               # Nx 路徑別名映射 (@libs/...)
@@ -98,6 +99,7 @@ triple-d-ballet-class/
    - 所有跨模組參照一律使用 `tsconfig.base.json` 的路徑別名：
      - `@libs/ballet/data-access`
      - `@libs/shared/ui`
+     - `@libs/shared/ui/shell` (eagerly loaded app shell: navbar、dev-role-switcher；僅導出這兩個元件，避免把 Material datepicker 拉進初始 bundle)
      - `@libs/ballet/feature`
    - 嚴禁越界使用相對路徑跨庫參照（例如 `../../libs/shared/ui`）。
    - 庫標籤 (Tags) 約束：

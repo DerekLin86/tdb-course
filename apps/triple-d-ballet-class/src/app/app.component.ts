@@ -1,6 +1,6 @@
 import { Component } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
-import { NavbarComponent, DevRoleSwitcherComponent } from '@libs/shared/ui';
+import { NavbarComponent, DevRoleSwitcherComponent } from '@libs/shared/ui/shell';
 
 @Component({
   selector: 'app-root',

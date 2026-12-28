@@ -17,6 +17,7 @@
     "paths": {
       "@libs/ballet/data-access": ["libs/ballet/data-access/src/index.ts"],
       "@libs/shared/ui": ["libs/shared/ui/src/index.ts"],
+      "@libs/shared/ui/shell": ["libs/shared/ui/src/shell.ts"],
       "@libs/ballet/feature": ["libs/ballet/feature/src/index.ts"]
     }
   },
