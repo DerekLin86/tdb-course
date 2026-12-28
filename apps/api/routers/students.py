@@ -161,42 +161,43 @@ def get_student_by_id(student_id: str, db: Session = Depends(get_db)):
 @router.put("/students/{student_id}", response_model=StudentResponse)
 def update_student(student_id: str, payload: StudentUpdate, db: Session = Depends(get_db)):
     """Update student details (name, phone, notes). Validates phone uniqueness."""
-    student = db.get(Student, student_id)
-    if not student:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
+    with db.write_lock():
+        student = db.get_fresh(Student, student_id)
+        if not student:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
 
-    if "phone" in payload.model_fields_set:
-        if payload.phone:
-            if payload.phone != student.phone:
-                existing_phone = (
-                    db.query(Student)
-                    .filter(Student.phone == payload.phone, Student.id != student_id)
-                    .first()
-                )
-                if existing_phone:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail=f"電話號碼 {payload.phone} 已被註冊（學員：{existing_phone.name}）",
+        if "phone" in payload.model_fields_set:
+            if payload.phone:
+                if payload.phone != student.phone:
+                    existing_phone = (
+                        db.query(Student)
+                        .filter(Student.phone == payload.phone, Student.id != student_id)
+                        .first()
                     )
-            student.phone = payload.phone
-        else:
-            student.phone = None
+                    if existing_phone:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail=f"電話號碼 {payload.phone} 已被註冊（學員：{existing_phone.name}）",
+                        )
+                student.phone = payload.phone
+            else:
+                student.phone = None
 
-    if "emergency_contact" in payload.model_fields_set:
-        student.emergency_contact = payload.emergency_contact
+        if "emergency_contact" in payload.model_fields_set:
+            student.emergency_contact = payload.emergency_contact
 
-    if payload.name is not None:
-        student.name = payload.name
-    if payload.notes is not None:
-        student.notes = payload.notes
-    if payload.line_user_id is not None:
-        student.line_user_id = payload.line_user_id
-    if payload.avatar_url is not None:
-        student.avatar_url = payload.avatar_url
+        if payload.name is not None:
+            student.name = payload.name
+        if payload.notes is not None:
+            student.notes = payload.notes
+        if payload.line_user_id is not None:
+            student.line_user_id = payload.line_user_id
+        if payload.avatar_url is not None:
+            student.avatar_url = payload.avatar_url
 
-    student.updated_at = datetime.now().isoformat()
-    db.commit()
-    db.refresh(student)
+        student.updated_at = datetime.now().isoformat()
+        db.commit()
+        db.refresh(student)
 
     enriched = TicketService.enrich_student_data(db, student)
     active_pack = enriched["active_pack"]
@@ -225,13 +226,14 @@ def update_student(student_id: str, payload: StudentUpdate, db: Session = Depend
 @router.delete("/students/{student_id}", status_code=status.HTTP_200_OK)
 def delete_student(student_id: str, db: Session = Depends(get_db)):
     """Delete a student and cascade-remove associated tickets and attendance records."""
-    student = db.get(Student, student_id)
-    if not student:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
+    with db.write_lock():
+        student = db.get_fresh(Student, student_id)
+        if not student:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
 
-    student_name = student.name
-    db.delete(student)
-    db.commit()
+        student_name = student.name
+        db.delete(student)
+        db.commit()
     return {"message": f"學員 {student_name} 已成功刪除", "success": True}
 
 
@@ -242,25 +244,26 @@ def purchase_ticket_pack(
     _admin: User = Depends(require_admin),
 ):
     """Admin-only: purchase a 5-class or 10-class ticket pack for a student."""
-    student = db.get(Student, payload.student_id)
-    if not student:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
+    with db.write_lock():
+        student = db.get_fresh(Student, payload.student_id)
+        if not student:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
 
-    try:
-        pack = TicketService.purchase_pack(
-            db,
-            student_id=payload.student_id,
-            pack_type=payload.type,
-            total_count=payload.total_count,
-            validity_days=payload.validity_days,
-            price_paid=payload.price_paid,
-            pack_id=payload.id,
-        )
-        return TicketPackResponse.model_validate(pack)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        try:
+            pack = TicketService.purchase_pack(
+                db,
+                student_id=payload.student_id,
+                pack_type=payload.type,
+                total_count=payload.total_count,
+                validity_days=payload.validity_days,
+                price_paid=payload.price_paid,
+                pack_id=payload.id,
+            )
+            return TicketPackResponse.model_validate(pack)
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.patch("/ticket-packs/{pack_id}/extend", response_model=TicketPackResponse)

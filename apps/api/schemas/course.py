@@ -39,3 +39,9 @@ class CourseResponse(CourseBase):
     id: str
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+
+
+class CourseDeleteResponse(CamelModel):
+    success: bool = True
+    message: str
+    refunded_count: int = 0

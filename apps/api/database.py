@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Generator, Generic, List, Optional, Set, Type, TypeVar, Union
@@ -422,6 +423,30 @@ class Session:
             if not row:
                 return None
             return self._get_or_create_instance(model_cls, dict(row))
+
+    def get_fresh(self, model_cls: Type[T], ident: Any) -> Optional[T]:
+        """Reads a row by id from the database, never from the identity map.
+        When the row no longer exists its cached instance is dropped, because commit() upserts
+        every cached instance and would insert the row again.
+        """
+        inst = self.query(model_cls).filter(model_cls.id == ident).first()  # type: ignore[attr-defined]
+        if inst is None:
+            self._identity_map.pop((model_cls.__tablename__, ident), None)
+        return inst
+
+    @contextmanager
+    def write_lock(self) -> Generator[None, None, None]:
+        """Holds the engine lock for a whole read-check-write-commit sequence.
+        Any exception rolls the session back before the lock is released, so neither a partial
+        write nor a stale cached row can reach a later commit. The lock is reentrant, and the
+        caller still commits explicitly.
+        """
+        with self.engine._lock:
+            try:
+                yield
+            except Exception:
+                self.rollback()
+                raise
 
     def add(self, instance: BaseModel):
         if instance not in self._new:
@@ -970,7 +995,11 @@ def reconcile_student_ticket_packs(engine: Engine) -> Dict[str, Any]:
 
 
 def init_db(seed: bool = True, force_seed: bool = False) -> None:
-    """Initialize database tables and optionally seed mock data."""
+    """Initialize database tables and optionally seed mock data.
+
+    Runs on every start, so it must never recompute stored ticket balances or enrollments:
+    manual adjustments and roster removals cannot be derived from attendance history.
+    """
     from models.user import User
     from models.student import Student, TicketPack
     from models.session import ClassSession
@@ -982,16 +1011,6 @@ def init_db(seed: bool = True, force_seed: bool = False) -> None:
     from seed import seed_mock_data
 
     Base.metadata.create_all(bind=engine)
-    try:
-        backfill_course_enrollments(engine)
-    except Exception as e:
-        print(f"Warning: backfill_course_enrollments skipped or failed: {e}")
-
-    try:
-        reconcile_student_ticket_packs(engine)
-    except Exception as e:
-        print(f"Warning: reconcile_student_ticket_packs skipped or failed: {e}")
-
     try:
         backfill_teacher_profiles(engine)
     except Exception as e:

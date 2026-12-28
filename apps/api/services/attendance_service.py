@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from database import Session, select
 from models.session import ClassSession
-from models.student import Student
+from models.student import Student, TicketPack
 from models.attendance import AttendanceRecord
 from services.ticket_service import TicketService
 
@@ -14,46 +14,60 @@ class AttendanceService:
     """Encapsulates check-in, leave rules, and attendance operations."""
 
     @staticmethod
+    def _settle_deduction(
+        db: Session, student_id: str, record: Optional[AttendanceRecord], new_deducted: int
+    ) -> Optional[TicketPack]:
+        """Charges or refunds only the difference between new_deducted and what the class already
+        cost the student. Does not commit or update the record. Returns the pack that changed.
+        """
+        delta = new_deducted - (record.deducted_count if record else 0)
+        if delta > 0:
+            return TicketService.deduct_ticket(db, student_id, count=delta, commit=False)
+        if delta < 0:
+            return TicketService.refund_ticket(db, student_id, count=-delta, commit=False)
+        return None
+
+    @staticmethod
     def check_in(
         db: Session, session_id: str, student_id: str, signature_data_url: str
     ) -> Dict[str, Any]:
         """Mode A iPad Kiosk check-in with Base64 signature and 1-ticket deduction."""
-        session = db.get(ClassSession, session_id)
-        if not session:
-            raise ValueError("查無當前課程")
-        if session.status == "cancelled":
-            raise ValueError("該課堂已取消順延，無法簽到")
+        with db.write_lock():
+            session = db.get_fresh(ClassSession, session_id)
+            if not session:
+                raise ValueError("查無當前課程")
+            if session.status == "cancelled":
+                raise ValueError("該課堂已取消順延，無法簽到")
 
-        student = db.get(Student, student_id)
-        if not student:
-            raise ValueError("查無該學員")
+            student = db.get_fresh(Student, student_id)
+            if not student:
+                raise ValueError("查無該學員")
 
-        if not signature_data_url or not signature_data_url.startswith("data:image/"):
-            raise ValueError("手寫簽名資料無效或為空")
+            if not signature_data_url or not signature_data_url.startswith("data:image/"):
+                raise ValueError("手寫簽名資料無效或為空")
 
-        if ";base64," not in signature_data_url:
-            raise ValueError("手寫簽名資料格式錯誤，缺少 Base64 編碼")
+            if ";base64," not in signature_data_url:
+                raise ValueError("手寫簽名資料格式錯誤，缺少 Base64 編碼")
 
-        b64_part = signature_data_url.split(";base64,", 1)[1].strip()
-        if len(b64_part) < 50:
-            raise ValueError("手寫簽名資料無效或簽名筆跡過短")
+            b64_part = signature_data_url.split(";base64,", 1)[1].strip()
+            if len(b64_part) < 50:
+                raise ValueError("手寫簽名資料無效或簽名筆跡過短")
 
-        # 1. Idempotency check: if already attended, do not deduct again
-        stmt = select(AttendanceRecord).where(
-            AttendanceRecord.session_id == session_id,
-            AttendanceRecord.student_id == student_id,
-        )
-        record = db.scalars(stmt).first()
-        if record and record.status == "attended":
-            return {
-                "success": True,
-                "message": f"{student.name} 先前已完成簽到！",
-                "record": record,
-            }
+            # 1. Idempotency check: if already attended, do not deduct again
+            stmt = select(AttendanceRecord).where(
+                AttendanceRecord.session_id == session_id,
+                AttendanceRecord.student_id == student_id,
+            )
+            record = db.scalars(stmt).first()
+            if record and record.status == "attended":
+                return {
+                    "success": True,
+                    "message": f"{student.name} 先前已完成簽到！",
+                    "record": record,
+                }
 
-        try:
-            # 2. Ticket deduction (throws ValueError if depleted, commit=False for atomicity)
-            pack = TicketService.deduct_ticket(db, student_id, count=1, commit=False)
+            # 2. Ticket deduction (throws ValueError if a ticket is due and none is left)
+            pack = AttendanceService._settle_deduction(db, student_id, record, 1)
 
             # 3. Create or update attendance record
             now_time = datetime.now().strftime("%H:%M:%S")
@@ -80,15 +94,13 @@ class AttendanceService:
 
             db.commit()
             db.refresh(record)
-            db.refresh(pack)
+            pack = pack or TicketService.get_active_pack(db, student_id)
+            remaining = pack.remaining_count if pack else 0
             return {
                 "success": True,
-                "message": f"✅ {student.name} 簽到成功！剩餘 {pack.remaining_count} 堂。",
+                "message": f"✅ {student.name} 簽到成功！剩餘 {remaining} 堂。",
                 "record": record,
             }
-        except Exception:
-            db.rollback()
-            raise
 
     @staticmethod
     def request_leave(
@@ -99,54 +111,54 @@ class AttendanceService:
         simulation_hours: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Submits leave request applying the 24-hour break-even policy."""
-        session = db.get(ClassSession, session_id)
-        if not session:
-            raise ValueError("查無當前課程")
-        if session.status == "cancelled":
-            raise ValueError("該課堂已取消順延，無法提出請假")
+        with db.write_lock():
+            session = db.get_fresh(ClassSession, session_id)
+            if not session:
+                raise ValueError("查無當前課程")
+            if session.status == "cancelled":
+                raise ValueError("該課堂已取消順延，無法提出請假")
 
-        student = db.get(Student, student_id)
-        if not student:
-            raise ValueError("查無該學員")
+            student = db.get_fresh(Student, student_id)
+            if not student:
+                raise ValueError("查無該學員")
 
-        # Check existing record
-        stmt = select(AttendanceRecord).where(
-            AttendanceRecord.session_id == session_id,
-            AttendanceRecord.student_id == student_id,
-        )
-        record = db.scalars(stmt).first()
-        if record:
-            if record.status == "attended":
-                raise ValueError("學員已完成現場簽到，無法提出請假！")
-            if record.status in ["leave_advance", "leave_late"]:
-                # Idempotent: return existing record without deducting additional tickets
-                if reason and record.leave_reason != reason:
-                    record.leave_reason = reason
-                    db.commit()
-                    db.refresh(record)
-                return {
-                    "success": True,
-                    "is_advance": record.status == "leave_advance",
-                    "deducted_count": record.deducted_count,
-                    "message": f"{student.name} 先前已完成請假（{record.status}），不重複扣堂。",
-                    "record": record,
-                }
+            # Check existing record
+            stmt = select(AttendanceRecord).where(
+                AttendanceRecord.session_id == session_id,
+                AttendanceRecord.student_id == student_id,
+            )
+            record = db.scalars(stmt).first()
+            if record:
+                if record.status == "attended":
+                    raise ValueError("學員已完成現場簽到，無法提出請假！")
+                if record.status in ["leave_advance", "leave_late"]:
+                    # Idempotent: return existing record without deducting additional tickets
+                    if reason and record.leave_reason != reason:
+                        record.leave_reason = reason
+                        db.commit()
+                        db.refresh(record)
+                    return {
+                        "success": True,
+                        "is_advance": record.status == "leave_advance",
+                        "deducted_count": record.deducted_count,
+                        "message": f"{student.name} 先前已完成請假（{record.status}），不重複扣堂。",
+                        "record": record,
+                    }
 
-        # Determine hours until class
-        if simulation_hours is not None:
-            hours_left = float(simulation_hours)
-        else:
-            try:
-                class_dt_str = f"{session.date} {session.start_time}"
-                class_dt = datetime.strptime(class_dt_str, "%Y-%m-%d %H:%M")
-                hours_left = (class_dt - datetime.now()).total_seconds() / 3600.0
-            except ValueError:
-                hours_left = 30.0
+            # Determine hours until class
+            if simulation_hours is not None:
+                hours_left = float(simulation_hours)
+            else:
+                try:
+                    class_dt_str = f"{session.date} {session.start_time}"
+                    class_dt = datetime.strptime(class_dt_str, "%Y-%m-%d %H:%M")
+                    hours_left = (class_dt - datetime.now()).total_seconds() / 3600.0
+                except ValueError:
+                    hours_left = 30.0
 
-        is_advance = hours_left >= 24.0
-        now_iso = datetime.now().isoformat()
+            is_advance = hours_left >= 24.0
+            now_iso = datetime.now().isoformat()
 
-        try:
             if is_advance:
                 deducted_count = 0
                 status = "leave_advance"
@@ -156,11 +168,11 @@ class AttendanceService:
             else:
                 deducted_count = 1
                 status = "leave_late"
-                # Deduct 1 ticket for venue cost sharing with commit=False for atomicity
-                TicketService.deduct_ticket(db, student_id, count=1, commit=False)
                 leave_reason = reason or "逾時請假 (分攤場租扣堂)"
                 remark = f"開課前 {round(hours_left, 1)} 小時請假（未達24小時前），依規則扣抵 1 堂場租"
                 msg = f"距開課僅剩 {round(hours_left, 1)} 小時（不足24小時），已為您完成請假，並依規定扣抵 1 堂場租。"
+
+            AttendanceService._settle_deduction(db, student_id, record, deducted_count)
 
             if record:
                 record.status = status
@@ -192,22 +204,19 @@ class AttendanceService:
                 "message": msg,
                 "record": record,
             }
-        except Exception:
-            db.rollback()
-            raise
 
     @staticmethod
     def cancel_leave(db: Session, session_id: str, student_id: str) -> Dict[str, Any]:
         """Cancels leave request. Refunds 1 ticket if previously deducted for late leave."""
-        stmt = select(AttendanceRecord).where(
-            AttendanceRecord.session_id == session_id,
-            AttendanceRecord.student_id == student_id,
-        )
-        record = db.scalars(stmt).first()
-        if not record or record.status not in ["leave_advance", "leave_late"]:
-            raise ValueError("查無該學員之請假紀錄")
+        with db.write_lock():
+            stmt = select(AttendanceRecord).where(
+                AttendanceRecord.session_id == session_id,
+                AttendanceRecord.student_id == student_id,
+            )
+            record = db.scalars(stmt).first()
+            if not record or record.status not in ["leave_advance", "leave_late"]:
+                raise ValueError("查無該學員之請假紀錄")
 
-        try:
             was_refunded = False
             if record.status == "leave_late" and record.deducted_count > 0:
                 TicketService.refund_ticket(db, student_id, count=record.deducted_count, commit=False)
@@ -226,22 +235,19 @@ class AttendanceService:
                 "refunded": was_refunded,
                 "message": "已取消請假，恢復預約出席" + ("，並已退還扣除之 1 堂票卡！" if was_refunded else "。"),
             }
-        except Exception:
-            db.rollback()
-            raise
 
     @staticmethod
     def cancel_session_due_to_threshold(
         db: Session, session_id: str, reason: Optional[str] = None
     ) -> Dict[str, Any]:
         """Cancels session due to under-threshold risk, atomically refunding all deducted tickets."""
-        session = db.get(ClassSession, session_id)
-        if not session:
-            raise ValueError("查無該課堂")
-        if session.status == "cancelled":
-            raise ValueError("該課堂已處於取消狀態")
+        with db.write_lock():
+            session = db.get_fresh(ClassSession, session_id)
+            if not session:
+                raise ValueError("查無該課堂")
+            if session.status == "cancelled":
+                raise ValueError("該課堂已處於取消狀態")
 
-        try:
             session.status = "cancelled"
             session.cancellation_reason = reason or "人數未達最低開班門檻（場租損益防護退租）"
 
@@ -263,40 +269,58 @@ class AttendanceService:
                 "message": "課堂已取消順延，所有已扣堂數已全數退還學員！",
                 "refunded_count": total_refunded,
             }
-        except Exception:
-            db.rollback()
-            raise
+
+    @staticmethod
+    def delete_sessions_with_refund(db: Session, sessions: List[ClassSession]) -> int:
+        """Marks sessions and their attendance for deletion and refunds the tickets they used.
+        Cancelled sessions are not refunded: cancelling already did. The caller holds
+        db.write_lock() and commits. Returns the number of tickets refunded.
+        """
+        records: List[AttendanceRecord] = []
+        deducted_by_student: Dict[str, int] = {}
+        for session in sessions:
+            stmt = select(AttendanceRecord).where(AttendanceRecord.session_id == session.id)
+            for record in db.scalars(stmt).all():
+                records.append(record)
+                if session.status != "cancelled" and record.deducted_count > 0:
+                    deducted_by_student[record.student_id] = (
+                        deducted_by_student.get(record.student_id, 0) + record.deducted_count
+                    )
+
+        refunded_count = sum(
+            TicketService.refund_tickets_bulk(db, student_id, count)
+            for student_id, count in deducted_by_student.items()
+        )
+        for record in records:
+            db.delete(record)
+        for session in sessions:
+            db.delete(session)
+        return refunded_count
 
     @staticmethod
     def override_status(
         db: Session, session_id: str, student_id: str, status: str, remark: Optional[str] = None
     ) -> AttendanceRecord:
         """Manual admin override of attendance status with atomic ticket deduction/refund."""
-        session = db.get(ClassSession, session_id)
-        if not session:
-            raise ValueError("查無該課堂")
-        if session.status == "cancelled":
-            raise ValueError("該課堂已取消順延，無法手動變更出勤狀態")
+        with db.write_lock():
+            session = db.get_fresh(ClassSession, session_id)
+            if not session:
+                raise ValueError("查無該課堂")
+            if session.status == "cancelled":
+                raise ValueError("該課堂已取消順延，無法手動變更出勤狀態")
 
-        student = db.get(Student, student_id)
-        if not student:
-            raise ValueError("查無該學員")
+            student = db.get_fresh(Student, student_id)
+            if not student:
+                raise ValueError("查無該學員")
 
-        stmt = select(AttendanceRecord).where(
-            AttendanceRecord.session_id == session_id,
-            AttendanceRecord.student_id == student_id,
-        )
-        record = db.scalars(stmt).first()
+            stmt = select(AttendanceRecord).where(
+                AttendanceRecord.session_id == session_id,
+                AttendanceRecord.student_id == student_id,
+            )
+            record = db.scalars(stmt).first()
 
-        old_deducted = record.deducted_count if record else 0
-        new_deducted = 1 if status in ["attended", "leave_late", "absent"] else 0
-        delta = new_deducted - old_deducted
-
-        try:
-            if delta > 0:
-                TicketService.deduct_ticket(db, student_id, count=delta, commit=False)
-            elif delta < 0:
-                TicketService.refund_ticket(db, student_id, count=abs(delta), commit=False)
+            new_deducted = 1 if status in ["attended", "leave_late", "absent"] else 0
+            AttendanceService._settle_deduction(db, student_id, record, new_deducted)
 
             now_time = datetime.now().strftime("%H:%M:%S")
             if record:
@@ -322,6 +346,3 @@ class AttendanceService:
             db.commit()
             db.refresh(record)
             return record
-        except Exception:
-            db.rollback()
-            raise

@@ -278,8 +278,9 @@ Triple Dream Ballet 專案針對教室 iPad 現場與學員/老師手機端實�
 當系統架構從「學員與單堂課綁定」演進升級為「學員與期班課程綁定 (`CourseEnrollment`)」時：
 
 1. **冪等回填保證 (`backfill_course_enrollments`)**：
-   - 於 `apps/api/database.py` 中實現自動回填函式，系統啟動時由 `init_db()` 自動執行。
+   - 於 `apps/api/database.py` 中實現冪等回填函式，僅供遷移時手動呼叫；`init_db()` 不會執行，避免已移出名冊但保有歷史出勤的學員於重啟後被重新註冊。
    - 透過 `INSERT INTO course_enrollments ... SELECT ... FROM attendance_records a JOIN class_sessions s ... WHERE NOT EXISTS (...)` 語法，將既有出勤紀錄之學員自動補齊為期班註冊。
+   - 票卡對帳 `reconcile_student_ticket_packs` 同樣不在啟動時執行，僅由 `POST /api/v1/system/reconcile-tickets` 手動觸發；執行時會依出勤紀錄重算剩餘堂數，覆寫手動調整的結果。
 2. **生產環境零停機、零資料遺失**：
    - 不修改亦不刪除任何既有 `attendance_records` 資料行。
    - 所有歷史手寫簽名 Base64 圖檔、請假申請理由、扣堂紀錄與時間戳記 100% 完整保留。

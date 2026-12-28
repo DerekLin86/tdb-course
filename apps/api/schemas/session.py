@@ -74,4 +74,5 @@ class CancelThresholdResponse(CamelModel):
 class SessionDeleteResponse(CamelModel):
     success: bool = True
     message: str
+    refunded_count: int = 0
 

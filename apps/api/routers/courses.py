@@ -14,7 +14,7 @@ from models.student import Student
 from models.session import ClassSession
 from models.attendance import AttendanceRecord
 from models.user import User
-from schemas.course import CourseCreate, CourseResponse
+from schemas.course import CourseCreate, CourseDeleteResponse, CourseResponse
 from schemas.course_enrollment import (
     CourseEnrollmentCreate,
     CourseEnrollmentResponse,
@@ -26,6 +26,7 @@ from schemas.course_enrollment import (
     CourseEnrollmentBatchImportResponse,
 )
 from schemas.student import StudentResponse, TicketPackResponse
+from services.attendance_service import AttendanceService
 from services.auth_service import get_current_user_optional
 from services.ticket_service import TicketService
 
@@ -77,28 +78,27 @@ def get_course(course_id: str, db: Session = Depends(get_db)):
     return CourseResponse.model_validate(course)
 
 
-@router.delete("/{course_id}", status_code=status.HTTP_200_OK)
+@router.delete("/{course_id}", response_model=CourseDeleteResponse, status_code=status.HTTP_200_OK)
 def delete_course(course_id: str, db: Session = Depends(get_db)):
-    """Delete a curriculum course and cascade-remove associated sessions and attendance records."""
-    course = db.get(Course, course_id)
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"查無此課程 (Course ID: {course_id})",
-        )
-    course_title = course.title
-    sessions = db.query(ClassSession).filter(ClassSession.course_id == course_id).all()
-    for s in sessions:
-        attendance_records = db.query(AttendanceRecord).filter(AttendanceRecord.session_id == s.id).all()
-        for a in attendance_records:
-            db.delete(a)
-        db.delete(s)
-    db.delete(course)
-    db.commit()
-    return {
-        "success": True,
-        "message": f"課程【{course_title}】及所屬課堂與出勤紀錄已安全刪除",
-    }
+    """Delete a curriculum course, refund the tickets its sessions used, and cascade-remove
+    associated sessions and attendance records.
+    """
+    with db.write_lock():
+        course = db.get_fresh(Course, course_id)
+        if not course:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"查無此課程 (Course ID: {course_id})",
+            )
+        course_title = course.title
+        sessions = db.query(ClassSession).filter(ClassSession.course_id == course_id).all()
+        refunded_count = AttendanceService.delete_sessions_with_refund(db, sessions)
+        db.delete(course)
+        db.commit()
+    return CourseDeleteResponse(
+        message=f"課程【{course_title}】及所屬課堂與出勤紀錄已安全刪除",
+        refunded_count=refunded_count,
+    )
 
 
 def _enrich_student_response(db: Session, student: Student) -> StudentResponse:
@@ -180,7 +180,7 @@ def _enroll_single_student(
     enrolled_date: str,
     now_iso: str,
 ) -> Tuple[CourseEnrollment, bool]:
-    """Enroll a student into a course and sync sessions.
+    """Enroll a student into a course and sync sessions. The caller holds db.write_lock().
     Returns (CourseEnrollment, is_new_or_reactivated: bool).
     """
     existing_enr = (
@@ -259,25 +259,26 @@ def enroll_student_in_course(
     db: Session = Depends(get_db),
 ):
     """Enroll a student into a course and synchronize existing course sessions' attendance rosters."""
-    course = db.get(Course, course_id)
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"查無此課程 (Course ID: {course_id})",
-        )
-    student = db.get(Student, payload.student_id)
-    if not student:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"查無此學員 (Student ID: {payload.student_id})",
-        )
+    with db.write_lock():
+        course = db.get_fresh(Course, course_id)
+        if not course:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"查無此課程 (Course ID: {course_id})",
+            )
+        student = db.get_fresh(Student, payload.student_id)
+        if not student:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"查無此學員 (Student ID: {payload.student_id})",
+            )
 
-    enrolled_date = payload.enrolled_at or datetime.now().strftime("%Y-%m-%d")
-    now_iso = datetime.now().isoformat()
+        enrolled_date = payload.enrolled_at or datetime.now().strftime("%Y-%m-%d")
+        now_iso = datetime.now().isoformat()
 
-    enr_record, _ = _enroll_single_student(
-        db, course_id, student, enrolled_date, now_iso
-    )
+        enr_record, _ = _enroll_single_student(
+            db, course_id, student, enrolled_date, now_iso
+        )
 
     return _build_enrollment_response(db, enr_record, student)
 
@@ -293,32 +294,33 @@ def enroll_students_batch(
     db: Session = Depends(get_db),
 ):
     """Batch enroll multiple existing students into a course."""
-    course = db.get(Course, course_id)
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"查無此課程 (Course ID: {course_id})",
-        )
+    with db.write_lock():
+        course = db.get_fresh(Course, course_id)
+        if not course:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"查無此課程 (Course ID: {course_id})",
+            )
 
-    enrolled_date = payload.enrolled_at or datetime.now().strftime("%Y-%m-%d")
-    now_iso = datetime.now().isoformat()
+        enrolled_date = payload.enrolled_at or datetime.now().strftime("%Y-%m-%d")
+        now_iso = datetime.now().isoformat()
 
-    enrolled_count = 0
-    existing_count = 0
-    enrollments = []
+        enrolled_count = 0
+        existing_count = 0
+        enrollments = []
 
-    for student_id in payload.student_ids:
-        student = db.get(Student, student_id)
-        if not student:
-            continue
-        enr_record, is_new = _enroll_single_student(
-            db, course_id, student, enrolled_date, now_iso
-        )
-        if is_new:
-            enrolled_count += 1
-        else:
-            existing_count += 1
-        enrollments.append(_build_enrollment_response(db, enr_record, student))
+        for student_id in payload.student_ids:
+            student = db.get_fresh(Student, student_id)
+            if not student:
+                continue
+            enr_record, is_new = _enroll_single_student(
+                db, course_id, student, enrolled_date, now_iso
+            )
+            if is_new:
+                enrolled_count += 1
+            else:
+                existing_count += 1
+            enrollments.append(_build_enrollment_response(db, enr_record, student))
 
     return CourseEnrollmentBatchResponse(
         course_id=course_id,
@@ -343,77 +345,78 @@ def batch_import_students_into_course(
     and the caller is an authenticated admin, and enroll into the course with session
     attendance synchronization. Teachers and anonymous callers enroll students without packs.
     """
-    course = db.get(Course, course_id)
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"查無此課程 (Course ID: {course_id})",
-        )
-
-    enrolled_date = payload.enrolled_at or datetime.now().strftime("%Y-%m-%d")
-    now_iso = datetime.now().isoformat()
-    can_provision_packs = current_user is not None and current_user.role == "admin"
-
-    total_processed = 0
-    created_students_count = 0
-    existing_students_count = 0
-    enrolled_count = 0
-    enrollments = []
-
-    for idx, item in enumerate(payload.students):
-        clean_name = item.name.strip()
-        clean_phone = item.phone.strip()
-        if not clean_name or not clean_phone:
-            continue
-
-        total_processed += 1
-        existing_student = (
-            db.query(Student).filter(Student.phone == clean_phone).first()
-        )
-
-        if existing_student:
-            student = existing_student
-            existing_students_count += 1
-        else:
-            created_students_count += 1
-            stu_id = f"stu-{int(time.time() * 1000)}-{idx}-{random.randint(100, 999)}"
-            student = Student(
-                id=stu_id,
-                name=clean_name,
-                phone=clean_phone,
-                notes=item.notes,
-                registered_at=enrolled_date,
+    with db.write_lock():
+        course = db.get_fresh(Course, course_id)
+        if not course:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"查無此課程 (Course ID: {course_id})",
             )
-            db.add(student)
-            db.commit()
-            db.refresh(student)
 
-            # Provision initial tickets only for an admin caller, if specified and valid
-            if can_provision_packs and item.initial_pack_type:
-                pack_key = item.initial_pack_type.strip().lower()
-                if pack_key not in ["none", ""]:
-                    valid_type = "10_class"
-                    if pack_key in TicketService.PACK_CONFIGS:
-                        valid_type = pack_key
-                    elif "5" in pack_key:
-                        valid_type = "5_class"
-                    elif "single" in pack_key or "1" in pack_key or "單堂" in pack_key:
-                        valid_type = "single"
-                    elif "trial" in pack_key or "體驗" in pack_key:
-                        valid_type = "trial"
+        enrolled_date = payload.enrolled_at or datetime.now().strftime("%Y-%m-%d")
+        now_iso = datetime.now().isoformat()
+        can_provision_packs = current_user is not None and current_user.role == "admin"
 
-                    try:
-                        TicketService.purchase_pack(db, student.id, valid_type)
-                    except Exception:
-                        pass
+        total_processed = 0
+        created_students_count = 0
+        existing_students_count = 0
+        enrolled_count = 0
+        enrollments = []
 
-        enr_record, is_new = _enroll_single_student(
-            db, course_id, student, enrolled_date, now_iso
-        )
-        if is_new:
-            enrolled_count += 1
+        for idx, item in enumerate(payload.students):
+            clean_name = item.name.strip()
+            clean_phone = item.phone.strip()
+            if not clean_name or not clean_phone:
+                continue
 
-        enrollments.append(_build_enrollment_response(db, enr_record, student))
+            total_processed += 1
+            existing_student = (
+                db.query(Student).filter(Student.phone == clean_phone).first()
+            )
+
+            if existing_student:
+                student = existing_student
+                existing_students_count += 1
+            else:
+                created_students_count += 1
+                stu_id = f"stu-{int(time.time() * 1000)}-{idx}-{random.randint(100, 999)}"
+                student = Student(
+                    id=stu_id,
+                    name=clean_name,
+                    phone=clean_phone,
+                    notes=item.notes,
+                    registered_at=enrolled_date,
+                )
+                db.add(student)
+                db.commit()
+                db.refresh(student)
+
+                # Provision initial tickets only for an admin caller, if specified and valid
+                if can_provision_packs and item.initial_pack_type:
+                    pack_key = item.initial_pack_type.strip().lower()
+                    if pack_key not in ["none", ""]:
+                        valid_type = "10_class"
+                        if pack_key in TicketService.PACK_CONFIGS:
+                            valid_type = pack_key
+                        elif "5" in pack_key:
+                            valid_type = "5_class"
+                        elif "single" in pack_key or "1" in pack_key or "單堂" in pack_key:
+                            valid_type = "single"
+                        elif "trial" in pack_key or "體驗" in pack_key:
+                            valid_type = "trial"
+
+                        try:
+                            TicketService.purchase_pack(db, student.id, valid_type)
+                        except Exception:
+                            pass
+
+            enr_record, is_new = _enroll_single_student(
+                db, course_id, student, enrolled_date, now_iso
+            )
+            if is_new:
+                enrolled_count += 1
+
+            enrollments.append(_build_enrollment_response(db, enr_record, student))
 
     return CourseEnrollmentBatchImportResponse(
         course_id=course_id,
@@ -430,43 +433,44 @@ def remove_student_from_course(course_id: str, student_id: str, db: Session = De
     """Remove student from course: removes pending unfulfilled 'registered' session attendances,
     while safely preserving all historical attended and leave records!
     """
-    course = db.get(Course, course_id)
-    if not course:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"查無此課程 (Course ID: {course_id})",
-        )
-    enr = db.query(CourseEnrollment).filter(
-        CourseEnrollment.course_id == course_id,
-        CourseEnrollment.student_id == student_id
-    ).first()
-    if not enr:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="該學員尚未註冊加入此期班",
-        )
+    with db.write_lock():
+        course = db.get_fresh(Course, course_id)
+        if not course:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"查無此課程 (Course ID: {course_id})",
+            )
+        enr = db.query(CourseEnrollment).filter(
+            CourseEnrollment.course_id == course_id,
+            CourseEnrollment.student_id == student_id
+        ).first()
+        if not enr:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="該學員尚未註冊加入此期班",
+            )
 
-    sessions = db.query(ClassSession).filter(ClassSession.course_id == course_id).all()
-    session_ids = [s.id for s in sessions]
+        sessions = db.query(ClassSession).filter(ClassSession.course_id == course_id).all()
+        session_ids = [s.id for s in sessions]
 
-    removed_count = 0
-    preserved_count = 0
+        removed_count = 0
+        preserved_count = 0
 
-    if session_ids:
-        records = db.query(AttendanceRecord).filter(
-            AttendanceRecord.session_id.in_(session_ids),
-            AttendanceRecord.student_id == student_id
-        ).all()
+        if session_ids:
+            records = db.query(AttendanceRecord).filter(
+                AttendanceRecord.session_id.in_(session_ids),
+                AttendanceRecord.student_id == student_id
+            ).all()
 
-        for rec in records:
-            if rec.status == "registered":
-                db.delete(rec)
-                removed_count += 1
-            else:
-                preserved_count += 1
+            for rec in records:
+                if rec.status == "registered":
+                    db.delete(rec)
+                    removed_count += 1
+                else:
+                    preserved_count += 1
 
-    db.delete(enr)
-    db.commit()
+        db.delete(enr)
+        db.commit()
 
     return CourseEnrollmentDeleteResponse(
         success=True,

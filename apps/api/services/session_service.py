@@ -34,7 +34,7 @@ def populate_session_roster(db: Session, session: ClassSession) -> None:
 
     now_iso = datetime.now().isoformat()
     for enr in enrollments:
-        student = db.get(Student, enr.student_id)
+        student = db.get_fresh(Student, enr.student_id)
         if not student:
             continue
 

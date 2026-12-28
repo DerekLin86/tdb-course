@@ -31,46 +31,47 @@ class TicketService:
         pack_id: Optional[str] = None,
     ) -> TicketPack:
         """Purchases and activates a new ticket pack for a student."""
-        if pack_type == "trial":
-            stmt = (
-                select(TicketPack).where(
-                    TicketPack.student_id == student_id,
-                    TicketPack.type == "trial"
+        with db.write_lock():
+            if pack_type == "trial":
+                stmt = (
+                    select(TicketPack).where(
+                        TicketPack.student_id == student_id,
+                        TicketPack.type == "trial"
+                    )
                 )
+                existing_trial = db.scalars(stmt).first()
+                if existing_trial:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="每位學員終身限購 1 次體驗課，無法重複購買！"
+                    )
+
+            config = TicketService.PACK_CONFIGS.get(
+                pack_type, {"total_count": 5, "validity_days": 60, "price_paid": 3000}
             )
-            existing_trial = db.scalars(stmt).first()
-            if existing_trial:
-                raise HTTPException(
-                    status_code=400,
-                    detail="每位學員終身限購 1 次體驗課，無法重複購買！"
-                )
+            count = total_count if total_count is not None else config["total_count"]
+            days = validity_days if validity_days is not None else config["validity_days"]
+            price = price_paid if price_paid is not None else config["price_paid"]
 
-        config = TicketService.PACK_CONFIGS.get(
-            pack_type, {"total_count": 5, "validity_days": 60, "price_paid": 3000}
-        )
-        count = total_count if total_count is not None else config["total_count"]
-        days = validity_days if validity_days is not None else config["validity_days"]
-        price = price_paid if price_paid is not None else config["price_paid"]
+            today = date.today()
+            expiry = today + timedelta(days=days)
 
-        today = date.today()
-        expiry = today + timedelta(days=days)
-
-        actual_pack_id = pack_id or f"pack-{int(time.time() * 1000)}-{random.randint(100, 999)}"
-        pack = TicketPack(
-            id=actual_pack_id,
-            student_id=student_id,
-            type=pack_type,
-            total_count=count,
-            remaining_count=count,
-            purchase_date=today.strftime("%Y-%m-%d"),
-            expiry_date=expiry.strftime("%Y-%m-%d"),
-            status="active",
-            price_paid=price,
-        )
-        db.add(pack)
-        db.commit()
-        db.refresh(pack)
-        return pack
+            actual_pack_id = pack_id or f"pack-{int(time.time() * 1000)}-{random.randint(100, 999)}"
+            pack = TicketPack(
+                id=actual_pack_id,
+                student_id=student_id,
+                type=pack_type,
+                total_count=count,
+                remaining_count=count,
+                purchase_date=today.strftime("%Y-%m-%d"),
+                expiry_date=expiry.strftime("%Y-%m-%d"),
+                status="active",
+                price_paid=price,
+            )
+            db.add(pack)
+            db.commit()
+            db.refresh(pack)
+            return pack
 
     @staticmethod
     def get_active_pack(db: Session, student_id: str) -> Optional[TicketPack]:
@@ -86,11 +87,22 @@ class TicketService:
             )
             .order_by(asc(TicketPack.expiry_date))
         )
-        pack = db.scalars(stmt).first()
-        if pack and pack.status != "active":
-            pack.status = "active"
-            db.commit()
-            db.refresh(pack)
+        with db.engine._lock:
+            pack = db.scalars(stmt).first()
+            if pack and pack.status != "active":
+                # A single-row UPDATE, not Session.commit(): commit() writes back every loaded row,
+                # which would undo concurrent changes and persist a caller's unfinished work.
+                conn = db.engine.get_connection()
+                try:
+                    conn.execute(
+                        "UPDATE ticket_packs SET status = 'active' WHERE id = ? AND remaining_count > 0",
+                        (pack.id,),
+                    )
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+                pack.status = "active"
         return pack
 
     @staticmethod
@@ -100,17 +112,18 @@ class TicketService:
         """Deducts tickets from the active pack using FIFO priority.
         Raises ValueError if insufficient balance.
         """
-        pack = TicketService.get_active_pack(db, student_id)
-        if not pack or pack.remaining_count < count:
-            raise ValueError("票卡堂數已用罄，請先儲值！")
+        with db.write_lock():
+            pack = TicketService.get_active_pack(db, student_id)
+            if not pack or pack.remaining_count < count:
+                raise ValueError("票卡堂數已用罄，請先儲值！")
 
-        pack.remaining_count -= count
-        if pack.remaining_count <= 0:
-            pack.status = "depleted"
-        if commit:
-            db.commit()
-            db.refresh(pack)
-        return pack
+            pack.remaining_count -= count
+            if pack.remaining_count <= 0:
+                pack.status = "depleted"
+            if commit:
+                db.commit()
+                db.refresh(pack)
+            return pack
 
     @staticmethod
     def refund_ticket(
@@ -122,82 +135,113 @@ class TicketService:
         remaining_count < total_count. The target pack becomes active once it has
         remaining tickets.
         """
-        target_pack: Optional[TicketPack] = None
-        active_pack = TicketService.get_active_pack(db, student_id)
+        with db.write_lock():
+            target_pack: Optional[TicketPack] = None
+            active_pack = TicketService.get_active_pack(db, student_id)
 
-        if active_pack and (active_pack.remaining_count + count <= active_pack.total_count):
-            target_pack = active_pack
-        else:
+            if active_pack and (active_pack.remaining_count + count <= active_pack.total_count):
+                target_pack = active_pack
+            else:
+                stmt = (
+                    select(TicketPack)
+                    .where(TicketPack.student_id == student_id)
+                    .order_by(desc(TicketPack.expiry_date))
+                )
+                all_student_packs = db.scalars(stmt).all()
+                packs_with_room = [p for p in all_student_packs if p.remaining_count < p.total_count]
+                if packs_with_room:
+                    target_pack = packs_with_room[0]
+                elif active_pack:
+                    target_pack = active_pack
+                elif all_student_packs:
+                    target_pack = all_student_packs[0]
+
+            if target_pack:
+                target_pack.remaining_count = min(
+                    target_pack.total_count, target_pack.remaining_count + count
+                )
+                if target_pack.remaining_count > 0:
+                    target_pack.status = "active"
+                if commit:
+                    db.commit()
+                    db.refresh(target_pack)
+            return target_pack
+
+    @staticmethod
+    def refund_tickets_bulk(db: Session, student_id: str, count: int) -> int:
+        """Spreads a refund over a student's packs and returns the number of tickets refunded.
+        Fills the usable pack with the earliest expiry first, then the others from the latest
+        expiry; no pack exceeds total_count, so the result can be lower than count.
+        Does not commit. Call it once per student and do not query that student's packs again
+        before the commit: a query overwrites unsaved attributes with the stored values.
+        """
+        with db.write_lock():
             stmt = (
                 select(TicketPack)
                 .where(TicketPack.student_id == student_id)
-                .order_by(desc(TicketPack.expiry_date))
+                .order_by(asc(TicketPack.expiry_date))
             )
-            all_student_packs = db.scalars(stmt).all()
-            packs_with_room = [p for p in all_student_packs if p.remaining_count < p.total_count]
-            if packs_with_room:
-                target_pack = packs_with_room[0]
-            elif active_pack:
-                target_pack = active_pack
-            elif all_student_packs:
-                target_pack = all_student_packs[0]
+            packs = db.scalars(stmt).all()
+            usable = next((p for p in packs if p.remaining_count > 0), None)
+            by_latest_expiry = sorted(packs, key=lambda p: p.expiry_date, reverse=True)
+            ordered = [usable] if usable else []
+            ordered += [p for p in by_latest_expiry if p is not usable]
 
-        if target_pack:
-            target_pack.remaining_count = min(
-                target_pack.total_count, target_pack.remaining_count + count
-            )
-            if target_pack.remaining_count > 0:
-                target_pack.status = "active"
-            if commit:
-                db.commit()
-                db.refresh(target_pack)
-        return target_pack
+            left = count
+            for pack in ordered:
+                added = min(left, pack.total_count - pack.remaining_count)
+                if added <= 0:
+                    continue
+                pack.remaining_count += added
+                pack.status = "active"
+                left -= added
+            return count - left
 
     @staticmethod
     def extend_pack(db: Session, pack_id: str, extra_days: int = 30) -> TicketPack:
         """Extends pack expiration date. Sets the pack active whenever remaining > 0."""
-        stmt = select(TicketPack).where(TicketPack.id == pack_id)
-        pack = db.scalars(stmt).first()
-        if not pack:
-            raise ValueError(f"查無票卡 ID: {pack_id}")
+        with db.write_lock():
+            pack = db.get_fresh(TicketPack, pack_id)
+            if not pack:
+                raise ValueError(f"查無票卡 ID: {pack_id}")
 
-        curr_expiry = datetime.strptime(pack.expiry_date, "%Y-%m-%d").date()
-        new_expiry = curr_expiry + timedelta(days=extra_days)
-        pack.expiry_date = new_expiry.strftime("%Y-%m-%d")
+            curr_expiry = datetime.strptime(pack.expiry_date, "%Y-%m-%d").date()
+            new_expiry = curr_expiry + timedelta(days=extra_days)
+            pack.expiry_date = new_expiry.strftime("%Y-%m-%d")
 
-        if pack.remaining_count > 0:
-            pack.status = "active"
-        db.commit()
-        db.refresh(pack)
-        return pack
+            if pack.remaining_count > 0:
+                pack.status = "active"
+            db.commit()
+            db.refresh(pack)
+            return pack
 
     @staticmethod
     def adjust_pack(db: Session, pack_id: str, delta: int) -> TicketPack:
         """Adjusts a single pack's remaining count by +1 or -1 and recomputes its status.
         A +1 on a full pack raises total_count with it; a -1 on an empty pack is rejected.
         """
-        stmt = select(TicketPack).where(TicketPack.id == pack_id)
-        pack = db.scalars(stmt).first()
-        if not pack:
-            raise HTTPException(status_code=404, detail=f"查無票卡 ID: {pack_id}")
+        with db.write_lock():
+            pack = db.get_fresh(TicketPack, pack_id)
+            if not pack:
+                raise HTTPException(status_code=404, detail=f"查無票卡 ID: {pack_id}")
 
-        if delta == 1:
-            pack.remaining_count += 1
-            if pack.remaining_count > pack.total_count:
-                pack.total_count = pack.remaining_count
-        elif delta == -1:
-            if pack.remaining_count <= 0:
-                raise HTTPException(status_code=400, detail="票卡剩餘堂數已為 0，無法再扣減")
-            pack.remaining_count -= 1
-        else:
-            raise ValueError("delta must be 1 or -1")
+            if delta == 1:
+                pack.remaining_count += 1
+                if pack.remaining_count > pack.total_count:
+                    pack.total_count = pack.remaining_count
+            elif delta == -1:
+                if pack.remaining_count <= 0:
+                    raise HTTPException(status_code=400, detail="票卡剩餘堂數已為 0，無法再扣減")
+                pack.remaining_count -= 1
+            else:
+                raise ValueError("delta must be 1 or -1")
 
-        pack.status = "depleted" if pack.remaining_count <= 0 else "active"
+            pack.status = "depleted" if pack.remaining_count <= 0 else "active"
 
-        pack.updated_at = datetime.now().isoformat()
-        db.commit()
-        db.refresh(pack)
-        return pack
+            pack.updated_at = datetime.now().isoformat()
+            db.commit()
+            db.refresh(pack)
+            return pack
 
     @staticmethod
     def enrich_student_data(db: Session, student: Student) -> Dict[str, Any]:

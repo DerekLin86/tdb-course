@@ -275,18 +275,18 @@ def _pack_rows(db_session: Session, student_id: str) -> Dict[str, Tuple[int, str
     return {row["id"]: (row["remaining_count"], row["status"]) for row in cur.fetchall()}
 
 
-def test_init_db_production_recovers_expired_packs_idempotently(
+def test_init_db_production_preserves_ticket_packs(
     db_session: Session, seed_student: Student, monkeypatch: pytest.MonkeyPatch
 ):
-    """In production init_db turns an 'expired' pack with classes left back to active, keeps every
-    remaining count and the empty pack depleted, never seeds, and changes nothing on a second run."""
+    """In production init_db never seeds and leaves every pack's balance and status as stored, even
+    when they differ from what the attendance history adds up to."""
     today = date.today()
 
     def _day(offset: int) -> str:
         return (today + timedelta(days=offset)).strftime("%Y-%m-%d")
 
     for index, att_status in enumerate(["attended", "leave_late", "absent"], start=1):
-        session_id = f"session-recover-{index}"
+        session_id = f"session-kept-{index}"
         db_session.add(
             ClassSession(
                 id=session_id,
@@ -310,9 +310,9 @@ def test_init_db_production_recovers_expired_packs_idempotently(
             )
         )
     packs = [
-        ("pack-recover-d", "single", 1, 0, -90, -60, "depleted"),
-        ("pack-recover-e", "5_class", 5, 3, -70, -10, "expired"),
-        ("pack-recover-a", "10_class", 10, 10, -5, 60, "active"),
+        ("pack-kept-d", "single", 1, 0, -90, -60, "depleted"),
+        ("pack-kept-e", "5_class", 5, 3, -70, -10, "expired"),
+        ("pack-kept-a", "10_class", 10, 8, -5, 60, "active"),
     ]
     for pack_id, pack_type, total, remaining, purchase_offset, expiry_offset, pack_status in packs:
         db_session.add(
@@ -329,33 +329,22 @@ def test_init_db_production_recovers_expired_packs_idempotently(
         )
     db_session.commit()
     before = _pack_rows(db_session, seed_student.id)
-    assert before["pack-recover-e"] == (3, "expired")
-    assert sum(remaining for remaining, _ in before.values()) == 13
+    assert before == {
+        "pack-kept-d": (0, "depleted"),
+        "pack-kept-e": (3, "expired"),
+        "pack-kept-a": (8, "active"),
+    }
 
     mock_seed = MagicMock()
     monkeypatch.setattr(seed, "seed_mock_data", mock_seed)
     monkeypatch.setattr(database, "engine", db_session.engine)
     monkeypatch.setenv("ENVIRONMENT", "production")
-
     assert database.is_production()
-    database.init_db()
 
-    mock_seed.assert_not_called()
-    expected = {
-        "pack-recover-d": (0, "depleted"),
-        "pack-recover-e": (3, "active"),
-        "pack-recover-a": (10, "active"),
-    }
-    recovered = _pack_rows(db_session, seed_student.id)
-    assert recovered == expected
-    assert sum(remaining for remaining, _ in recovered.values()) == 13
-
-    database.init_db()
-
-    mock_seed.assert_not_called()
-    assert _pack_rows(db_session, seed_student.id) == expected
-    assert reconcile_student_ticket_packs(db_session.engine)["reconciled_packs"] == 0
-    assert _pack_rows(db_session, seed_student.id) == expected
+    for _ in range(2):
+        database.init_db()
+        mock_seed.assert_not_called()
+        assert _pack_rows(db_session, seed_student.id) == before
 
 
 def test_reconciliation_rolls_back_attendance_updates_when_pack_update_fails(

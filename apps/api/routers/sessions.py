@@ -6,7 +6,6 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from database import Session, get_db, desc, asc
 from models.session import ClassSession
-from models.attendance import AttendanceRecord
 from schemas.session import (
     ClassSessionCreate,
     ClassSessionBatchCreate,
@@ -76,40 +75,41 @@ def get_sessions(db: Session = Depends(get_db)):
 @router.post("", response_model=ClassSessionResponse, status_code=status.HTTP_201_CREATED)
 def create_session(payload: ClassSessionCreate, db: Session = Depends(get_db)):
     """Create a new class session schedule."""
-    sess_id = _generate_session_id(
-        db=db,
-        date=payload.date,
-        start_time=payload.start_time,
-        course_id=payload.course_id,
-        explicit_id=payload.id,
-    )
-    session = ClassSession(
-        id=sess_id,
-        date=payload.date,
-        day_of_week=payload.day_of_week,
-        start_time=payload.start_time,
-        end_time=payload.end_time,
-        title=payload.title,
-        venue_name=payload.venue_name,
-        venue_cost=payload.venue_cost,
-        fee_per_student=payload.fee_per_student,
-        max_capacity=payload.max_capacity,
-        min_threshold=payload.min_threshold,
-        status=payload.status,
-        cancellation_reason=payload.cancellation_reason,
-        course_id=payload.course_id,
-        session_index=payload.session_index,
-        teacher_fee=payload.teacher_fee,
-        other_cost=payload.other_cost,
-    )
-    db.add(session)
+    with db.write_lock():
+        sess_id = _generate_session_id(
+            db=db,
+            date=payload.date,
+            start_time=payload.start_time,
+            course_id=payload.course_id,
+            explicit_id=payload.id,
+        )
+        session = ClassSession(
+            id=sess_id,
+            date=payload.date,
+            day_of_week=payload.day_of_week,
+            start_time=payload.start_time,
+            end_time=payload.end_time,
+            title=payload.title,
+            venue_name=payload.venue_name,
+            venue_cost=payload.venue_cost,
+            fee_per_student=payload.fee_per_student,
+            max_capacity=payload.max_capacity,
+            min_threshold=payload.min_threshold,
+            status=payload.status,
+            cancellation_reason=payload.cancellation_reason,
+            course_id=payload.course_id,
+            session_index=payload.session_index,
+            teacher_fee=payload.teacher_fee,
+            other_cost=payload.other_cost,
+        )
+        db.add(session)
 
-    if session.course_id:
-        _populate_session_roster(db, session)
-        _reindex_course_sessions(db, session.course_id, [session])
+        if session.course_id:
+            _populate_session_roster(db, session)
+            _reindex_course_sessions(db, session.course_id, [session])
 
-    db.commit()
-    db.refresh(session)
+        db.commit()
+        db.refresh(session)
     return ClassSessionResponse.model_validate(session)
 
 
@@ -123,56 +123,57 @@ def create_sessions_batch(payload: ClassSessionBatchCreate, db: Session = Depend
     if not payload.sessions:
         return []
 
-    created_sessions: List[ClassSession] = []
-    used_ids: set = set()
+    with db.write_lock():
+        created_sessions: List[ClassSession] = []
+        used_ids: set = set()
 
-    for item in payload.sessions:
-        sess_id = _generate_session_id(
-            db=db,
-            date=item.date,
-            start_time=item.start_time,
-            course_id=item.course_id,
-            explicit_id=item.id,
-            used_ids=used_ids,
-        )
-        session = ClassSession(
-            id=sess_id,
-            date=item.date,
-            day_of_week=item.day_of_week,
-            start_time=item.start_time,
-            end_time=item.end_time,
-            title=item.title,
-            venue_name=item.venue_name,
-            venue_cost=item.venue_cost,
-            fee_per_student=item.fee_per_student,
-            max_capacity=item.max_capacity,
-            min_threshold=item.min_threshold,
-            status=item.status,
-            cancellation_reason=item.cancellation_reason,
-            course_id=item.course_id,
-            session_index=item.session_index,
-            teacher_fee=item.teacher_fee,
-            other_cost=item.other_cost,
-        )
-        db.add(session)
-        created_sessions.append(session)
+        for item in payload.sessions:
+            sess_id = _generate_session_id(
+                db=db,
+                date=item.date,
+                start_time=item.start_time,
+                course_id=item.course_id,
+                explicit_id=item.id,
+                used_ids=used_ids,
+            )
+            session = ClassSession(
+                id=sess_id,
+                date=item.date,
+                day_of_week=item.day_of_week,
+                start_time=item.start_time,
+                end_time=item.end_time,
+                title=item.title,
+                venue_name=item.venue_name,
+                venue_cost=item.venue_cost,
+                fee_per_student=item.fee_per_student,
+                max_capacity=item.max_capacity,
+                min_threshold=item.min_threshold,
+                status=item.status,
+                cancellation_reason=item.cancellation_reason,
+                course_id=item.course_id,
+                session_index=item.session_index,
+                teacher_fee=item.teacher_fee,
+                other_cost=item.other_cost,
+            )
+            db.add(session)
+            created_sessions.append(session)
 
-    # 1. Populate attendance records for enrolled students for each session
-    for session in created_sessions:
-        if session.course_id:
-            _populate_session_roster(db, session)
+        # 1. Populate attendance records for enrolled students for each session
+        for session in created_sessions:
+            if session.course_id:
+                _populate_session_roster(db, session)
 
-    # 2. Re-index session_index chronologically for affected courses
-    affected_courses = {s.course_id for s in created_sessions if s.course_id}
-    for course_id in affected_courses:
-        _reindex_course_sessions(db, course_id, created_sessions)
+        # 2. Re-index session_index chronologically for affected courses
+        affected_courses = {s.course_id for s in created_sessions if s.course_id}
+        for course_id in affected_courses:
+            _reindex_course_sessions(db, course_id, created_sessions)
 
-    # 3. Commit all additions and reindexings atomically
-    db.commit()
+        # 3. Commit all additions and reindexings atomically
+        db.commit()
 
-    # 4. Refresh all created sessions to reflect final persisted state
-    for session in created_sessions:
-        db.refresh(session)
+        # 4. Refresh all created sessions to reflect final persisted state
+        for session in created_sessions:
+            db.refresh(session)
 
     # 5. Order created sessions by asc(date), asc(start_time)
     created_sessions.sort(key=lambda s: (s.date, s.start_time))
@@ -190,37 +191,31 @@ def get_session(session_id: str, db: Session = Depends(get_db)):
 
 @router.delete("/{session_id}", response_model=SessionDeleteResponse, status_code=status.HTTP_200_OK)
 def delete_session(session_id: str, db: Session = Depends(get_db)):
-    """Delete a class session, cascade-remove its attendance records,
-    and chronologically re-index remaining course sessions.
+    """Delete a class session, refund the tickets it used, cascade-remove its attendance
+    records, and chronologically re-index remaining course sessions.
     """
-    session = db.get(ClassSession, session_id)
-    if not session:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"查無此課堂 (Session ID: {session_id})",
-        )
-    course_id = session.course_id
-    session_title = session.title or ""
+    with db.write_lock():
+        session = db.get_fresh(ClassSession, session_id)
+        if not session:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"查無此課堂 (Session ID: {session_id})",
+            )
+        course_id = session.course_id
+        session_title = session.title or ""
 
-    # Cascade-delete associated attendance records
-    attendance_records = db.query(AttendanceRecord).filter(
-        AttendanceRecord.session_id == session.id
-    ).all()
-    for att in attendance_records:
-        db.delete(att)
+        refunded_count = AttendanceService.delete_sessions_with_refund(db, [session])
 
-    # Delete session
-    db.delete(session)
+        # Re-index remaining sessions in the course if course_id is present
+        if course_id:
+            _reindex_course_sessions(db, course_id)
 
-    # Re-index remaining sessions in the course if course_id is present
-    if course_id:
-        _reindex_course_sessions(db, course_id)
-
-    db.commit()
+        db.commit()
 
     return {
         "success": True,
         "message": f"課堂【{session_title}】及所屬出勤紀錄已安全刪除",
+        "refunded_count": refunded_count,
     }
 
 
