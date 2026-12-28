@@ -23,7 +23,7 @@ from models.attendance import AttendanceRecord
 # ============================================================================
 
 def test_leave_boundary_exact_24_hours(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -35,7 +35,7 @@ def test_leave_boundary_exact_24_hours(
         "leaveReason": "正好開課前 24.0 小時請假",
         "simulationHours": 24.0,
     }
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["isAdvance"] is True
@@ -43,13 +43,13 @@ def test_leave_boundary_exact_24_hours(
     assert data["record"]["status"] == "leave_advance"
 
     # Check student active pack count
-    resp_student = client.get("/api/v1/students")
+    resp_student = staff_client.get("/api/v1/students")
     stu_data = next((s for s in resp_student.json() if s["id"] == seed_student.id), None)
     assert stu_data["activePack"]["remainingCount"] == initial_remaining
 
 
 def test_leave_boundary_23_999_hours(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -61,7 +61,7 @@ def test_leave_boundary_23_999_hours(
         "leaveReason": "距開課 23.999 小時請假（差 3.6 秒滿 24 小時）",
         "simulationHours": 23.999,
     }
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["isAdvance"] is False
@@ -69,13 +69,13 @@ def test_leave_boundary_23_999_hours(
     assert data["record"]["status"] == "leave_late"
 
     # Check student active pack count decremented by 1
-    resp_student = client.get("/api/v1/students")
+    resp_student = staff_client.get("/api/v1/students")
     stu_data = next((s for s in resp_student.json() if s["id"] == seed_student.id), None)
     assert stu_data["activePack"]["remainingCount"] == initial_remaining - 1
 
 
 def test_leave_boundary_microsecond_precision(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -88,32 +88,32 @@ def test_leave_boundary_microsecond_precision(
         "studentId": seed_student.id,
         "simulationHours": 24.0000001,
     }
-    resp1 = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload1)
+    resp1 = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload1)
     assert resp1.status_code == 200
     assert resp1.json()["isAdvance"] is True
     assert resp1.json()["deductedCount"] == 0
 
     # Cancel to reset state
-    client.post(f"/api/v1/sessions/{seed_session.id}/cancel-leave", json={"studentId": seed_student.id})
+    staff_client.post(f"/api/v1/sessions/{seed_session.id}/cancel-leave", json={"studentId": seed_student.id})
 
     # 2. 23.9999999 -> late
     payload2 = {
         "studentId": seed_student.id,
         "simulationHours": 23.9999999,
     }
-    resp2 = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload2)
+    resp2 = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload2)
     assert resp2.status_code == 200
     assert resp2.json()["isAdvance"] is False
     assert resp2.json()["deductedCount"] == 1
 
     # Verify balance
-    resp_student = client.get("/api/v1/students")
+    resp_student = staff_client.get("/api/v1/students")
     stu_data = next((s for s in resp_student.json() if s["id"] == seed_student.id), None)
     assert stu_data["activePack"]["remainingCount"] == initial_remaining - 1
 
 
 def test_leave_simulation_datetime_calculation(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -135,7 +135,7 @@ def test_leave_simulation_datetime_calculation(
     db_session.add(session_future)
     db_session.commit()
 
-    resp = client.post(
+    resp = staff_client.post(
         f"/api/v1/sessions/{session_future.id}/leave",
         json={"studentId": seed_student.id},
     )
@@ -157,7 +157,7 @@ def test_leave_simulation_datetime_calculation(
     db_session.add(session_near)
     db_session.commit()
 
-    resp_near = client.post(
+    resp_near = staff_client.post(
         f"/api/v1/sessions/{session_near.id}/leave",
         json={"studentId": seed_student.id},
     )
@@ -171,7 +171,7 @@ def test_leave_simulation_datetime_calculation(
 # ============================================================================
 
 def test_adversarial_duplicate_late_leave_ticket_drain(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -190,7 +190,7 @@ def test_adversarial_duplicate_late_leave_ticket_drain(
     }
 
     # First leave request
-    resp1 = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
+    resp1 = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
     assert resp1.status_code == 200
     db_session.refresh(seed_pack)
     first_remaining = seed_pack.remaining_count
@@ -199,7 +199,7 @@ def test_adversarial_duplicate_late_leave_ticket_drain(
     # Second leave request with different reason (e.g. updating reason or double tap)
     payload["leaveReason"] = "第二回請假：改為發燒"
     payload["simulationHours"] = 10.0
-    resp2 = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
+    resp2 = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
     assert resp2.status_code == 200
 
     db_session.refresh(seed_pack)
@@ -219,7 +219,7 @@ def test_adversarial_duplicate_late_leave_ticket_drain(
     print(f"[EMPIRICAL TEST] AttendanceRecord deducted_count in DB = {att_rec.deducted_count}")
 
     # Cancel leave and see how many tickets get refunded
-    resp_cancel = client.post(
+    resp_cancel = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/cancel-leave",
         json={"studentId": seed_student.id},
     )
@@ -232,7 +232,7 @@ def test_adversarial_duplicate_late_leave_ticket_drain(
 
 
 def test_adversarial_advance_leave_overwritten_by_late_leave(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -246,7 +246,7 @@ def test_adversarial_advance_leave_overwritten_by_late_leave(
     initial_remaining = seed_pack.remaining_count
 
     # 1. Advance leave at 30h
-    resp1 = client.post(
+    resp1 = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 30.0, "leaveReason": "事前出差請假"},
     )
@@ -256,7 +256,7 @@ def test_adversarial_advance_leave_overwritten_by_late_leave(
     assert seed_pack.remaining_count == initial_remaining
 
     # 2. Resubmitted at 6h
-    resp2 = client.post(
+    resp2 = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 6.0, "leaveReason": "出差地點變更補充說明"},
     )
@@ -272,7 +272,7 @@ def test_adversarial_advance_leave_overwritten_by_late_leave(
 # ============================================================================
 
 def test_adversarial_leave_on_cancelled_session(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -286,11 +286,11 @@ def test_adversarial_leave_on_cancelled_session(
     initial_remaining = seed_pack.remaining_count
 
     # 1. Cancel session
-    resp_cancel_sess = client.post(f"/api/v1/sessions/{seed_session.id}/cancel-threshold")
+    resp_cancel_sess = staff_client.post(f"/api/v1/sessions/{seed_session.id}/cancel-threshold")
     assert resp_cancel_sess.status_code == 200
 
     # 2. Attempt check-in on cancelled session (should be rejected)
-    resp_checkin = client.post(
+    resp_checkin = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/check-in",
         json={"studentId": seed_student.id, "signatureDataUrl": "data:image/png;base64,iVBORw0KGgo="},
     )
@@ -298,7 +298,7 @@ def test_adversarial_leave_on_cancelled_session(
     print("\n[EMPIRICAL TEST] Check-in on cancelled session correctly rejected:", resp_checkin.json()["detail"])
 
     # 3. Attempt leave on cancelled session
-    resp_leave = client.post(
+    resp_leave = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 12.0, "leaveReason": "不知道已經停課而請假"},
     )
@@ -318,7 +318,7 @@ def test_adversarial_leave_on_cancelled_session(
     (2 * 1024 * 1024, "2MB"),
 ])
 def test_massive_base64_signature_byte_fidelity(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_session: ClassSession,
     seed_student: Student,
@@ -343,7 +343,7 @@ def test_massive_base64_signature_byte_fidelity(
     start_time = datetime.now()
 
     # 1. Post Check-in
-    resp = client.post(
+    resp = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/check-in",
         json={"studentId": seed_student.id, "signatureDataUrl": signature_data_url},
     )
@@ -359,7 +359,7 @@ def test_massive_base64_signature_byte_fidelity(
 
     # 2. Verify retrieval via GET /attendance
     get_start = datetime.now()
-    resp_att = client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
+    resp_att = staff_client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
     get_elapsed = (datetime.now() - get_start).total_seconds()
     assert resp_att.status_code == 200
     records = resp_att.json()
@@ -392,7 +392,7 @@ def test_massive_base64_signature_byte_fidelity(
 # ============================================================================
 
 def test_bulk_500kb_signatures_roster_serialization(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_session: ClassSession,
 ):
@@ -430,7 +430,7 @@ def test_bulk_500kb_signatures_roster_serialization(
         sig = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
         hashes[stu.id] = hashlib.sha256(sig.encode("utf-8")).hexdigest()
 
-        resp = client.post(
+        resp = staff_client.post(
             f"/api/v1/sessions/{seed_session.id}/check-in",
             json={"studentId": stu.id, "signatureDataUrl": sig},
         )
@@ -438,7 +438,7 @@ def test_bulk_500kb_signatures_roster_serialization(
 
     # Retrieve all signatures via single GET call
     start_t = datetime.now()
-    resp_roster = client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
+    resp_roster = staff_client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
     elapsed = (datetime.now() - start_t).total_seconds()
     assert resp_roster.status_code == 200
     records = resp_roster.json()
@@ -463,7 +463,7 @@ def test_bulk_500kb_signatures_roster_serialization(
 # ============================================================================
 
 def test_depleted_pack_late_leave_rejected(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_session: ClassSession,
     seed_student: Student,
@@ -485,7 +485,7 @@ def test_depleted_pack_late_leave_rejected(
     db_session.add(pack)
     db_session.commit()
 
-    resp = client.post(
+    resp = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 12.0},
     )
@@ -495,7 +495,7 @@ def test_depleted_pack_late_leave_rejected(
 
 
 def test_depleted_pack_advance_leave_allowed(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_session: ClassSession,
     seed_student: Student,
@@ -517,7 +517,7 @@ def test_depleted_pack_advance_leave_allowed(
     db_session.add(pack)
     db_session.commit()
 
-    resp = client.post(
+    resp = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 30.0},
     )
@@ -528,7 +528,7 @@ def test_depleted_pack_advance_leave_allowed(
 
 
 def test_negative_simulation_hours_behavior(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -537,14 +537,14 @@ def test_negative_simulation_hours_behavior(
     Behavior observation: hours_left < 24.0 -> late leave with 1 ticket deduction.
     """
     initial_remaining = seed_pack.remaining_count
-    resp = client.post(
+    resp = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": -3.0, "leaveReason": "課後事後請假補單"},
     )
     assert resp.status_code == 200
     assert resp.json()["isAdvance"] is False
     assert resp.json()["deductedCount"] == 1
-    resp_stu = client.get("/api/v1/students")
+    resp_stu = staff_client.get("/api/v1/students")
     stu = next((s for s in resp_stu.json() if s["id"] == seed_student.id), None)
     assert stu["activePack"]["remainingCount"] == initial_remaining - 1
     print("\n[EDGE CASE] Post-class negative simulation hours treated as late leave (1 ticket deducted).")

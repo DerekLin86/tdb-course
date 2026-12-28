@@ -63,20 +63,22 @@ export class StudentPortalComponent {
 
   // Student & Attendance Signals
   readonly student = computed<StudentWithActivePack | null>(() => {
-    const studentId = this.currentUser()?.studentId;
-    if (!studentId) return null;
-    return this.state.studentsWithPacks().find(s => s.id === studentId) || null;
+    const record = this.state.myStudentRecord();
+    return record && record.id === this.currentUser()?.studentId ? record : null;
   });
+
+  readonly recordError = this.state.myRecordError;
 
   readonly remainingClasses = computed(() => {
     return this.student()?.totalRemainingCount ?? 0;
   });
 
-  readonly attendanceHistory = computed(() => {
-    const studentId = this.currentUser()?.studentId;
-    if (!studentId) return [];
-    return this.state.getStudentAttendanceHistory(studentId);
-  });
+  readonly attendanceHistory = this.state.myAttendanceHistory;
+
+  /** 累積出勤場次：歷程含尚未上課之預約，不計入 */
+  readonly pastAttendanceCount = computed(
+    () => this.attendanceHistory().filter(item => item.status !== 'registered').length
+  );
 
   handleLogout(): void {
     this.auth.logout();

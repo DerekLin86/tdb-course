@@ -2,7 +2,7 @@
 Pytest integration tests for course-level student enrollment, idempotent backfill,
 and session attendance inheritance.
 """
-from typing import Dict, Optional
+from typing import Dict
 import uuid
 import pytest
 from fastapi.testclient import TestClient
@@ -24,10 +24,8 @@ def setup_db():
     yield
 
 
-def _seeded_user_headers(user_id: Optional[str]) -> Dict[str, str]:
-    """Bearer header for a seeded account (usr-admin / usr-teacher); empty for anonymous."""
-    if user_id is None:
-        return {}
+def _seeded_user_headers(user_id: str) -> Dict[str, str]:
+    """Bearer header for a seeded account (usr-admin / usr-teacher)."""
     with SessionLocal() as db:
         user = db.get(User, user_id)
         assert user is not None
@@ -80,7 +78,7 @@ def test_backfill_course_enrollments_idempotency():
 
 def test_enroll_student_in_course_syncs_existing_sessions():
     """Enrolling a student in a course should automatically register them in all existing sessions."""
-    client = TestClient(app)
+    client = TestClient(app, headers=_seeded_user_headers("usr-teacher"))
     resp = client.post("/api/v1/courses/course-1/students", json={"studentId": "stu-10"})
     assert resp.status_code == 201
     data = resp.json()
@@ -101,7 +99,7 @@ def test_enroll_student_in_course_syncs_existing_sessions():
 
 def test_enroll_student_in_course_idempotent():
     """Multiple enroll calls for the same student return the existing enrollment."""
-    client = TestClient(app)
+    client = TestClient(app, headers=_seeded_user_headers("usr-teacher"))
     resp1 = client.post("/api/v1/courses/course-1/students", json={"studentId": "stu-5"})
     assert resp1.status_code == 201
     resp2 = client.post("/api/v1/courses/course-1/students", json={"studentId": "stu-5"})
@@ -111,7 +109,7 @@ def test_enroll_student_in_course_idempotent():
 
 def test_remove_student_from_course_preserves_attended_records():
     """Removing student from course deletes scheduled reservations but preserves historical attendances."""
-    client = TestClient(app)
+    client = TestClient(app, headers=_seeded_user_headers("usr-teacher"))
     resp = client.delete("/api/v1/courses/course-1/students/stu-1")
     assert resp.status_code == 200
     data = resp.json()
@@ -154,7 +152,7 @@ def test_batch_enroll_students_in_course():
         db.merge(session)
         db.commit()
 
-    client = TestClient(app)
+    client = TestClient(app, headers=_seeded_user_headers("usr-teacher"))
     payload = {
         "studentIds": ["stu-2", "stu-3"],
         "enrolledAt": "2026-10-20",
@@ -212,7 +210,7 @@ def test_batch_import_students_into_course():
         db.merge(session)
         db.commit()
 
-    client = TestClient(app)
+    client = TestClient(app, headers=_seeded_user_headers("usr-teacher"))
     new_phone = "0988-999-000"
     existing_phone = "0912-345-678"  # stu-1
 
@@ -279,9 +277,8 @@ def test_batch_import_students_into_course():
                 assert att.deducted_count == 0
 
 
-@pytest.mark.parametrize("caller_id", ["usr-teacher", None])
-def test_batch_import_by_non_admin_enrolls_without_ticket_pack(caller_id: Optional[str]):
-    """Teacher or anonymous batch-import still creates and enrolls new students, but provisions no pack."""
+def test_batch_import_by_teacher_enrolls_without_ticket_pack():
+    """Teacher batch-import still creates and enrolls new students, but provisions no pack."""
     new_phone = f"0977-{uuid.uuid4().hex[:6]}"
     payload = {
         "students": [
@@ -293,11 +290,10 @@ def test_batch_import_by_non_admin_enrolls_without_ticket_pack(caller_id: Option
         ],
         "enrolledAt": "2026-10-20",
     }
-    client = TestClient(app)
+    client = TestClient(app, headers=_seeded_user_headers("usr-teacher"))
     resp = client.post(
         "/api/v1/courses/course-2/students/batch-import",
         json=payload,
-        headers=_seeded_user_headers(caller_id),
     )
     assert resp.status_code == 201
     data = resp.json()
@@ -316,3 +312,16 @@ def test_batch_import_by_non_admin_enrolls_without_ticket_pack(caller_id: Option
         ).first()
         assert enr is not None
         assert enr.status == "active"
+
+
+def test_batch_import_without_a_token_is_401_and_creates_nothing():
+    """An anonymous batch-import is rejected before any student is created."""
+    new_phone = f"0977-{uuid.uuid4().hex[:6]}"
+    resp = TestClient(app).post(
+        "/api/v1/courses/course-2/students/batch-import",
+        json={"students": [{"name": "未登入匯入新生", "phone": new_phone}]},
+    )
+    assert resp.status_code == 401
+
+    with SessionLocal() as db:
+        assert db.query(Student).filter(Student.phone == new_phone).count() == 0

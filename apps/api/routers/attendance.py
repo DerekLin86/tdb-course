@@ -19,9 +19,14 @@ from schemas.attendance import (
     AttendanceUpdateRequest,
 )
 from services.attendance_service import AttendanceService
+from services.auth_service import require_teacher_or_admin
 from services.ticket_service import TicketService
 
-router = APIRouter(prefix="/sessions", tags=["Attendance & Check-in"])
+router = APIRouter(
+    prefix="/sessions",
+    tags=["Attendance & Check-in"],
+    dependencies=[Depends(require_teacher_or_admin)],
+)
 
 
 def _enrich_attendance_response(db: Session, record: AttendanceRecord) -> AttendanceRecordResponse:

@@ -32,6 +32,16 @@ describe('KioskCheckinComponent', () => {
     expect(component.session().id).toBe('session-upcoming');
   });
 
+  it('名冊載入失敗時以 role="alert" 顯示錯誤', () => {
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('app-dismissible-alert')).toBeNull();
+
+    stateService.rosterLoadError.set('名冊與課堂資料載入失敗，請稍後再試');
+    fixture.detectChanges();
+
+    expect(host.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('名冊與課堂資料載入失敗');
+  });
+
   it('學員卡片只顯示剩餘堂數，不顯示票卡到期日', () => {
     const el = fixture.nativeElement as HTMLElement;
     const [first, second] = component.attendanceList().map(item => item.student.id);

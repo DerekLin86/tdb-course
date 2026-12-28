@@ -25,6 +25,8 @@ from models.student import Student, TicketPack
 from models.session import ClassSession
 from models.attendance import AttendanceRecord
 from models.course import Course
+from models.user import User
+from services.auth_service import AuthService
 
 TEST_DATABASE_URL = "sqlite:///:memory:"
 
@@ -70,6 +72,18 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def staff_client(client: TestClient, db_session: Session) -> TestClient:
+    """A second TestClient on the same app that sends a teacher's token with every request.
+    Headers passed to a single request replace it; `client` stays anonymous.
+    """
+    teacher = User(id="usr-staff-client", display_name="測試教師", role="teacher", is_linked=1)
+    db_session.add(teacher)
+    db_session.commit()
+    token = AuthService.create_access_token(teacher)
+    return TestClient(client.app, headers={"Authorization": f"Bearer {token}"})
 
 
 @pytest.fixture

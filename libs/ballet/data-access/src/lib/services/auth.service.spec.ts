@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { AuthService, AUTH_TOKEN_STORAGE_KEY, AUTH_USER_STORAGE_KEY } from './auth.service';
+import { AuthService, AUTH_TOKEN_STORAGE_KEY, AUTH_USER_STORAGE_KEY, BALLET_STATE_STORAGE_KEY } from './auth.service';
 import { BALLET_API_BASE_URL } from './ballet-api.service';
 import { User, AuthTokenResponse, LineAuthUrlResponse } from '../types/user.type';
 
@@ -353,6 +353,61 @@ describe('AuthService', () => {
       expect(service.isAuthenticated()).toBeFalse();
       expect(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull();
       expect(localStorage.getItem(AUTH_USER_STORAGE_KEY)).toBeNull();
+    });
+  });
+
+  describe('登入過期', () => {
+    const user: User = { id: 'usr-spec', displayName: '測試老師', role: 'teacher', isLinked: true };
+
+    it('儲存之使用者沒有 token 時視為過期：清除 session 並標記 sessionExpired', () => {
+      localStorage.setItem(AUTH_USER_STORAGE_KEY, JSON.stringify(user));
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+
+      const restored = TestBed.inject(AuthService);
+
+      expect(restored.currentUser()).toBeNull();
+      expect(restored.isAuthenticated()).toBeFalse();
+      expect(restored.sessionExpired()).toBeTrue();
+      expect(localStorage.getItem(AUTH_USER_STORAGE_KEY)).toBeNull();
+    });
+
+    it('expireSession() 僅於遭拒之 token 為目前 token 時生效，且只生效一次', () => {
+      service.token.set('jwt-current');
+      service.currentUser.set(user);
+
+      expect(service.expireSession('jwt-older')).toBeFalse();
+      expect(service.currentUser()).toEqual(user);
+      expect(service.sessionExpired()).toBeFalse();
+
+      expect(service.expireSession('jwt-current')).toBeTrue();
+      expect(service.currentUser()).toBeNull();
+      expect(service.sessionExpired()).toBeTrue();
+      expect(service.expireSession('jwt-current')).toBeFalse();
+    });
+
+    it('未登入時 expireSession(null) 不標記過期', () => {
+      expect(service.expireSession(null)).toBeFalse();
+      expect(service.sessionExpired()).toBeFalse();
+    });
+
+    it('重新登入後清除 sessionExpired', () => {
+      service.sessionExpired.set(true);
+      service.loginWithPassword({ username: 'test-admin', password: 'not-a-real-password' }).subscribe();
+      httpMock.expectOne(`${baseUrl}/auth/login`).flush({ accessToken: 'jwt-new', tokenType: 'bearer', user });
+
+      expect(service.sessionExpired()).toBeFalse();
+    });
+
+    it('logout 移除名冊快取，且不標記為過期', () => {
+      service.token.set('jwt-current');
+      service.currentUser.set(user);
+      localStorage.setItem(BALLET_STATE_STORAGE_KEY, '{"students":[]}');
+
+      service.logout();
+
+      expect(localStorage.getItem(BALLET_STATE_STORAGE_KEY)).toBeNull();
+      expect(service.sessionExpired()).toBeFalse();
     });
   });
 

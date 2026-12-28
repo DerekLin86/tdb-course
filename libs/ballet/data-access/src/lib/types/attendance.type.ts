@@ -97,6 +97,20 @@ export interface StudentAttendanceHistoryItem {
   session?: ClassSession;
 }
 
+/** 學員本人出勤歷程項目（GET /students/{id}/attendance），依課堂日期由新到舊 */
+export interface StudentOwnAttendanceItem {
+  id: string;
+  sessionId: string;
+  status: AttendanceStatus;
+  signedAt: string | null;
+  deductedCount: number;
+  leaveRequestedAt: string | null;
+  sessionDate: string;       // YYYY-MM-DD
+  sessionStartTime: string;  // HH:mm
+  sessionTitle: string | null;
+  courseId: string | null;
+}
+
 // 單堂課財務與損益防護指標
 export interface SessionFinancialStats {
   totalCapacity: number;

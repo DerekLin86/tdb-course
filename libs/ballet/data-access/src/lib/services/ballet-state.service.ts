@@ -1,6 +1,6 @@
-import { Injectable, signal, computed, effect, inject } from '@angular/core';
+import { Injectable, signal, computed, effect, inject, untracked } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Observable, forkJoin, of, catchError, switchMap, tap, throwError } from 'rxjs';
+import { Observable, Subscription, forkJoin, of, catchError, defaultIfEmpty, switchMap, tap, throwError } from 'rxjs';
 import { Student, TicketPack, StudentWithActivePack, TicketPackType, CreateStudentParams, UpdateStudentParams } from '../types/student.type';
 import { TicketPackAdjustDelta } from '../types/api.type';
 import { CreateTeacherProfilePayload, TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
@@ -23,6 +23,7 @@ import {
   BatchCreateClassSessionsParams,
   SessionFinancialStats,
   StudentAttendanceHistoryItem,
+  StudentOwnAttendanceItem,
   Course,
   CourseFinancialStats,
   CreateCourseParams,
@@ -38,13 +39,15 @@ import {
   DeleteCourseEnrollmentResponse
 } from '../types/attendance.type';
 import { BalletApiService } from './ballet-api.service';
-import { AuthService } from './auth.service';
-
-const STORAGE_KEY = 'triple_d_ballet_state_v1';
+import { User } from '../types/user.type';
+import { AuthService, BALLET_STATE_STORAGE_KEY as STORAGE_KEY } from './auth.service';
 
 /** 後端回 409（調查已截止）時統一顯示之訊息 */
 export const SCHEDULE_POLL_CLOSED_MESSAGE = '此調查已截止，無法再修改';
 const SCHEDULE_POLL_OFFLINE_MESSAGE = '目前無法連線至伺服器，請稍後再試';
+const ROSTER_OFFLINE_MESSAGE = '目前無法連線至伺服器，畫面資料可能不是最新';
+const ROSTER_LOAD_FAILED_MESSAGE = '名冊與課堂資料載入失敗，請稍後再試';
+const MY_RECORD_LOAD_FAILED_MESSAGE = '票卡與出勤資料載入失敗，請稍後再試；若持續發生，請聯絡授課老師';
 
 /** 後端回傳空清單時之安全讀取回退（不顯示硬編碼 teacher-1） */
 const EMPTY_TEACHER_PROFILE: TeacherProfile = {
@@ -174,6 +177,21 @@ export class BalletStateService {
   readonly pendingStudentCreateIds = signal<ReadonlySet<string>>(new Set());
   /** 新增學員同步失敗時之提示訊息（伺服器拒絕並已還原，或無法連線而尚未同步） */
   readonly studentCreateError = signal<string | null>(null);
+  /** 名冊、課堂或期班註冊載入失敗時之提示訊息（顯示於教務頁面） */
+  readonly rosterLoadError = signal<string | null>(null);
+
+  /** 學員本人檔案（含票卡）與出勤歷程；僅已綁定學員登入時載入，不寫入 localStorage */
+  readonly myStudentRecord = signal<StudentWithActivePack | null>(null);
+  readonly myAttendanceHistory = signal<StudentOwnAttendanceItem[]>([]);
+  readonly myRecordError = signal<string | null>(null);
+
+  /** 登入身分：僅於使用者、角色、綁定學員或綁定狀態改變時變動 */
+  private readonly signedInIdentity = computed<User | null>(() => this.auth?.currentUser() ?? null, {
+    equal: (a, b) =>
+      a?.id === b?.id && a?.role === b?.role && a?.studentId === b?.studentId && a?.isLinked === b?.isLinked
+  });
+  /** 目前登入身分進行中之載入；身分改變或重新載入時取消 */
+  private identityLoad = new Subscription();
 
   // 當前選取狀態
   readonly selectedCourseId = signal<string>('course-1');
@@ -537,11 +555,23 @@ export class BalletStateService {
   });
 
   constructor() {
-    this.loadInitialData();
+    if (!this.api?.isAvailable) {
+      this.loadInitialData();
+    } else {
+      if (this.isStaff()) this.restoreSavedState();
 
-    // 當狀態改變時自動同步至 LocalStorage
+      effect(onCleanup => {
+        const user = this.signedInIdentity();
+        untracked(() => this.loadForIdentity(user));
+        onCleanup(() => this.identityLoad.unsubscribe());
+      });
+    }
+
+    // 當狀態改變時自動同步至 LocalStorage；API 可用時僅教務身分寫入
     effect(() => {
+      if (this.api?.isAvailable && !this.isStaff()) return;
       const stateToSave = {
+        savedBy: this.signedInIdentity()?.id ?? null,
         courses: this.courses(),
         courseEnrollments: this.courseEnrollments(),
         selectedCourseId: this.selectedCourseId(),
@@ -553,93 +583,192 @@ export class BalletStateService {
         selectedStudentId: this.selectedStudentId()
       };
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
+        // 手寫簽名屬個資且體積大，不留存於裝置
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify(stateToSave, (key, value) => (key === 'signatureDataUrl' ? undefined : value))
+        );
       } catch (e) {
         console.warn('Could not save to localStorage', e);
       }
     });
-
-    // 若 API 模組可用，啟動時向後端嘗試獲取最新資料進行比對重整
-    if (this.api?.isAvailable) {
-      this.refreshFromBackend();
-    }
   }
 
-  // 從後端 FastAPI 服務重整最新資料
-  refreshFromBackend(): void {
-    if (!this.api || !this.api.isAvailable) return;
-    this.isSyncing.set(true);
+  private isStaff(): boolean {
+    const role = this.signedInIdentity()?.role;
+    return role === 'admin' || role === 'teacher';
+  }
 
-    let syncError: string | null = null;
-    forkJoin({
-      courses: this.api.getCourses().pipe(catchError(err => {
-        syncError = err?.message || 'API sync failed';
-        return of(null);
-      })),
-      students: this.api.getStudents().pipe(catchError(err => {
-        if (!syncError) syncError = err?.message || 'API sync failed';
-        return of(null);
-      })),
-      sessions: this.api.getSessions().pipe(catchError(err => {
-        if (!syncError) syncError = err?.message || 'API sync failed';
-        return of(null);
-      }))
+  /** 回傳判斷函式：登入身分自呼叫當下起已改變時為 true，此時之回應一律丟棄 */
+  private identityGuard(): () => boolean {
+    const user = this.signedInIdentity();
+    return () => this.signedInIdentity() !== user;
+  }
+
+  /** 依登入身分載入資料：教務載入名冊，已綁定學員僅載入本人資料，其餘不發出請求 */
+  private loadForIdentity(user: User | null): void {
+    this.myStudentRecord.set(null);
+    this.myAttendanceHistory.set([]);
+    this.myRecordError.set(null);
+
+    if (user?.role === 'admin' || user?.role === 'teacher') {
+      this.refreshFromBackend();
+      return;
+    }
+    this.clearRoster();
+    this.loadMyStudentRecord();
+  }
+
+  /** 清空名冊資料與裝置快取；保留選取之課程與課堂 id，供下次教務登入沿用 */
+  private clearRoster(): void {
+    localStorage.removeItem(STORAGE_KEY);
+    this.courses.set([]);
+    this.courseEnrollments.set([]);
+    this.students.set([]);
+    this.ticketPacks.set([]);
+    this.sessions.set([]);
+    this.attendance.set([]);
+    this.selectedStudentId.set('');
+    this.isSyncing.set(false);
+    this.lastSyncError.set(null);
+    this.rosterLoadError.set(null);
+  }
+
+  /** 已綁定學員：載入本人檔案與出勤歷程；兩者皆成功才套用，使票卡與歷程為同一時點之資料 */
+  loadMyStudentRecord(): void {
+    const api = this.api;
+    const user = this.signedInIdentity();
+    if (!api?.isAvailable || user?.role !== 'student' || !user.isLinked || !user.studentId) return;
+
+    const isStale = this.identityGuard();
+    this.identityLoad.unsubscribe();
+    this.myRecordError.set(null);
+    this.identityLoad = forkJoin({
+      student: api.getStudentById(user.studentId),
+      history: api.getStudentAttendance(user.studentId)
     }).subscribe({
-      next: ({ courses, students, sessions }) => {
-        if (students && sessions) {
-          this.isOnline.set(true);
-          this.lastSyncError.set(null);
-          this.students.set(students);
-          this.sessions.set(sessions);
-
-          if (Array.isArray(courses) && courses.length > 0) {
-            this.courses.set(courses);
-            if (!courses.find(c => c.id === this.selectedCourseId())) {
-              this.selectedCourseId.set(courses[0].id);
-            }
-          }
-
-          if (sessions.length > 0) {
-            if (!sessions.find(s => s.id === this.selectedSessionId())) {
-              this.selectedSessionId.set(sessions[0].id);
-            }
-          } else {
-            this.selectedSessionId.set('');
-          }
-
-          // 從學員中提取票卡
-          const packs: TicketPack[] = [];
-          for (const s of students) {
-            if (Array.isArray(s.ticketPacks) && s.ticketPacks.length > 0) {
-              packs.push(...s.ticketPacks);
-            } else if (s.activePack) {
-              packs.push(s.activePack);
-            }
-          }
-          this.ticketPacks.set(packs);
-
-          // 抓取當前選取課堂的出勤資料
-          const curr = this.currentSession();
-          if (curr) {
-            this.api!.getSessionAttendance(curr.id).pipe(catchError(() => of([]))).subscribe(records => {
-              if (records && records.length > 0) {
-                this.attendance.set(records);
-              }
-            });
-          }
-        } else {
-          this.isOnline.set(false);
-          this.lastSyncError.set(syncError || 'API sync failed');
-        }
-        this.isSyncing.set(false);
+      next: ({ student, history }) => {
+        if (isStale()) return;
+        this.myStudentRecord.set(student);
+        this.myAttendanceHistory.set(history);
       },
-      error: (err) => {
-        this.isOnline.set(false);
-        this.isSyncing.set(false);
-        this.lastSyncError.set(err?.message || 'API sync failed');
-        console.warn('Ballet API sync failed, continuing in offline/demo mode', err);
+      error: (err: unknown) => {
+        if (isStale()) return;
+        this.myRecordError.set(
+          this.isServerUnreachable(err) ? SCHEDULE_POLL_OFFLINE_MESSAGE : MY_RECORD_LOAD_FAILED_MESSAGE
+        );
       }
     });
+  }
+
+  // 從後端 FastAPI 服務重整最新資料（僅教務身分發出請求）；失敗時保留現有資料並回報錯誤
+  refreshFromBackend(): void {
+    const api = this.api;
+    if (!api?.isAvailable || !this.isStaff()) return;
+
+    const isStale = this.identityGuard();
+    this.identityLoad.unsubscribe();
+    const load = new Subscription();
+    this.identityLoad = load;
+    this.isSyncing.set(true);
+
+    let loadError: unknown = null;
+    const orNull = <T>(source: Observable<T>): Observable<T | null> =>
+      source.pipe(catchError((err: unknown) => {
+        loadError ??= err ?? new Error('API sync failed');
+        return of(null);
+      }));
+    const reportError = (err: unknown): void => {
+      if (!isStale()) this.rosterLoadError.set(this.rosterErrorMessage(err));
+    };
+
+    load.add(forkJoin({
+      courses: orNull(api.getCourses()),
+      students: orNull(api.getStudents()),
+      sessions: orNull(api.getSessions())
+    }).subscribe(({ courses, students, sessions }) => {
+      if (isStale()) return;
+      this.isSyncing.set(false);
+      this.rosterLoadError.set(loadError ? this.rosterErrorMessage(loadError) : null);
+
+      if (!students || !sessions) {
+        this.isOnline.set(false);
+        this.lastSyncError.set((loadError as Error | null)?.message || 'API sync failed');
+        return;
+      }
+
+      this.isOnline.set(true);
+      this.lastSyncError.set(null);
+      this.students.set(students);
+      this.sessions.set(sessions);
+
+      if (courses) {
+        this.courses.set(courses);
+        if (!courses.find(c => c.id === this.selectedCourseId())) {
+          this.selectedCourseId.set(courses[0]?.id ?? '');
+        }
+        load.add(this.loadCourseEnrollments(api, courses, isStale, reportError));
+      }
+
+      if (!sessions.find(s => s.id === this.selectedSessionId())) {
+        this.selectedSessionId.set(sessions[0]?.id ?? '');
+      }
+
+      // 從學員中提取票卡
+      const packs: TicketPack[] = [];
+      for (const s of students) {
+        if (Array.isArray(s.ticketPacks) && s.ticketPacks.length > 0) {
+          packs.push(...s.ticketPacks);
+        } else if (s.activePack) {
+          packs.push(s.activePack);
+        }
+      }
+      this.ticketPacks.set(packs);
+
+      // 抓取當前選取課堂的出勤資料
+      const curr = this.currentSession();
+      if (curr) {
+        load.add(api.getSessionAttendance(curr.id).pipe(catchError((err: unknown) => {
+          reportError(err);
+          return of([]);
+        })).subscribe(records => {
+          if (!isStale() && records && records.length > 0) {
+            this.attendance.set(records);
+          }
+        }));
+      }
+    }));
+  }
+
+  /** 以伺服器名冊取代各期班之註冊紀錄；載入失敗之期班保留現有紀錄並回報錯誤 */
+  private loadCourseEnrollments(
+    api: BalletApiService,
+    courses: Course[],
+    isStale: () => boolean,
+    reportError: (err: unknown) => void
+  ): Subscription {
+    const requests = courses.map(course =>
+      api.getCourseStudents(course.id).pipe(catchError((err: unknown) => {
+        reportError(err);
+        return of(null);
+      }))
+    );
+    return forkJoin(requests)
+      .pipe(defaultIfEmpty([] as (CourseEnrollment[] | null)[]))
+      .subscribe(lists => {
+        if (isStale()) return;
+        const failedIds = new Set(courses.filter((_, i) => !lists[i]).map(c => c.id));
+        this.courseEnrollments.set([
+          ...this.courseEnrollments().filter(e => failedIds.has(e.courseId)),
+          ...lists.flatMap(list => list ?? [])
+        ]);
+      });
+  }
+
+  private rosterErrorMessage(err: unknown): string {
+    if (this.isServerUnreachable(err)) return ROSTER_OFFLINE_MESSAGE;
+    const detail = this.extractErrorDetail(err);
+    return detail ? `名冊與課堂資料載入失敗：${detail}` : ROSTER_LOAD_FAILED_MESSAGE;
   }
 
   // 手寫簽名簽到核心 (iPad 模式 A)
@@ -2149,9 +2278,10 @@ export class BalletStateService {
       this.selectedCourseId.set(session.courseId);
     }
 
-    if (this.api?.isAvailable) {
+    if (this.api?.isAvailable && this.isStaff()) {
+      const isStale = this.identityGuard();
       this.api.getSessionAttendance(sessionId).pipe(catchError(() => of([]))).subscribe(records => {
-        if (records && records.length > 0) {
+        if (!isStale() && records && records.length > 0) {
           const others = this.attendance().filter(a => a.sessionId !== sessionId);
           this.attendance.set([...others, ...records]);
         }
@@ -2187,24 +2317,59 @@ export class BalletStateService {
     }
   }
 
-  // 重置回預設範例資料
+  // 重置回預設範例資料：API 可用時由後端重置後重新載入，否則載入內建範例
   resetMockData() {
     localStorage.removeItem(STORAGE_KEY);
-    this.loadInitialData();
+    if (!this.api?.isAvailable) {
+      this.loadInitialData();
+      return;
+    }
+    this.api.resetSystem().subscribe({
+      next: () => {
+        this.refreshFromBackend();
+      },
+      error: (err) => {
+        console.warn('Background reset system sync failed', err);
+      }
+    });
+  }
 
-    // 背景非同步重置後端 API 資料庫
-    if (this.api?.isAvailable) {
-      this.api.resetSystem().subscribe({
-        next: () => {
-          this.refreshFromBackend();
-        },
-        error: (err) => {
-          console.warn('Background reset system sync failed', err);
-        }
-      });
+  /**
+   * 自 localStorage 還原上次狀態；無有效資料時不變更任何 signal 並回傳 false。
+   * API 可用時僅接受目前使用者本人儲存之資料，排除內建範例與其他使用者之快取。
+   */
+  private restoreSavedState(fallbackCourses: Course[] = []): boolean {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (!saved) return false;
+    try {
+      const parsed = JSON.parse(saved);
+      if (!parsed.students || !parsed.sessions) return false;
+      if (this.api?.isAvailable && parsed.savedBy !== this.signedInIdentity()?.id) return false;
+
+      this.courses.set(parsed.courses && parsed.courses.length > 0 ? parsed.courses : fallbackCourses);
+      if (parsed.courseEnrollments && Array.isArray(parsed.courseEnrollments)) {
+        this.courseEnrollments.set(parsed.courseEnrollments);
+      }
+      this.selectedCourseId.set(parsed.selectedCourseId || 'course-1');
+      this.students.set(parsed.students);
+      // 還原時依剩餘堂數重算每張票卡的狀態
+      this.ticketPacks.set(
+        Array.isArray(parsed.ticketPacks)
+          ? parsed.ticketPacks.map((p: TicketPack) => ({ ...p, status: this.computePackStatus(p.remainingCount) }))
+          : parsed.ticketPacks
+      );
+      this.sessions.set(parsed.sessions);
+      this.attendance.set(parsed.attendance);
+      this.selectedSessionId.set(parsed.selectedSessionId || 'session-upcoming');
+      this.selectedStudentId.set(parsed.selectedStudentId || 'stu-1');
+      return true;
+    } catch (e) {
+      console.warn('Failed parsing saved state', e);
+      return false;
     }
   }
 
+  /** 無 API 之單機模式：還原本地資料，無資料時載入內建範例 */
   private loadInitialData() {
     // 預設期班課程
     const initialCourses: Course[] = [
@@ -2236,37 +2401,7 @@ export class BalletStateService {
       }
     ];
 
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (parsed.students && parsed.sessions) {
-          if (parsed.courses && parsed.courses.length > 0) {
-            this.courses.set(parsed.courses);
-          } else {
-            this.courses.set(initialCourses);
-          }
-          if (parsed.courseEnrollments && Array.isArray(parsed.courseEnrollments)) {
-            this.courseEnrollments.set(parsed.courseEnrollments);
-          }
-          this.selectedCourseId.set(parsed.selectedCourseId || 'course-1');
-          this.students.set(parsed.students);
-          // 還原時依剩餘堂數重算每張票卡的狀態
-          this.ticketPacks.set(
-            Array.isArray(parsed.ticketPacks)
-              ? parsed.ticketPacks.map((p: TicketPack) => ({ ...p, status: this.computePackStatus(p.remainingCount) }))
-              : parsed.ticketPacks
-          );
-          this.sessions.set(parsed.sessions);
-          this.attendance.set(parsed.attendance);
-          this.selectedSessionId.set(parsed.selectedSessionId || 'session-upcoming');
-          this.selectedStudentId.set(parsed.selectedStudentId || 'stu-1');
-          return;
-        }
-      } catch (e) {
-        console.warn('Failed parsing saved state, resetting to mock', e);
-      }
-    }
+    if (this.restoreSavedState(initialCourses)) return;
 
     // 10 位學員（40~70 歲真實姓名情境）
     const initialStudents: Student[] = [

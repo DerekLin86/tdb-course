@@ -64,7 +64,7 @@ def _count(db: Session, table: str) -> int:
     return cur.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
 
-def test_delete_session_refunds_every_deducted_student(client: TestClient, db_session: Session) -> None:
+def test_delete_session_refunds_every_deducted_student(staff_client: TestClient, db_session: Session) -> None:
     """Attended, absent and late-leave students get a ticket back; others keep their balance."""
     first, second = _add_course(db_session, 2)
     cases = {
@@ -78,7 +78,7 @@ def test_delete_session_refunds_every_deducted_student(client: TestClient, db_se
         _add_student(db_session, f"stu-{name}", {f"pack-{name}": (2, 5, "2099-01-01")})
         _add_attendance(db_session, first, f"stu-{name}", status, deducted)
 
-    resp = client.delete(f"/api/v1/sessions/{first}")
+    resp = staff_client.delete(f"/api/v1/sessions/{first}")
 
     assert resp.status_code == 200
     assert resp.json()["success"] is True
@@ -87,12 +87,12 @@ def test_delete_session_refunds_every_deducted_student(client: TestClient, db_se
     }
     assert resp.json()["refundedCount"] == 3
     assert _count(db_session, "attendance_records") == 0
-    remaining_session = client.get(f"/api/v1/sessions/{second}").json()
+    remaining_session = staff_client.get(f"/api/v1/sessions/{second}").json()
     assert remaining_session["sessionIndex"] == 1
 
 
 def test_delete_course_refunds_three_classes_across_two_packs(
-    client: TestClient, db_session: Session
+    staff_client: TestClient, db_session: Session
 ) -> None:
     """Three used classes fill the usable pack first, then revive the depleted one."""
     session_ids = _add_course(db_session, 3)
@@ -103,7 +103,7 @@ def test_delete_course_refunds_three_classes_across_two_packs(
     for session_id in session_ids:
         _add_attendance(db_session, session_id, "stu-a")
 
-    resp = client.delete(f"/api/v1/courses/{COURSE_ID}")
+    resp = staff_client.delete(f"/api/v1/courses/{COURSE_ID}")
 
     assert resp.status_code == 200
     assert resp.json()["success"] is True
@@ -113,41 +113,41 @@ def test_delete_course_refunds_three_classes_across_two_packs(
         assert _count(db_session, table) == 0
 
 
-def test_delete_course_refunds_into_a_depleted_pack(client: TestClient, db_session: Session) -> None:
+def test_delete_course_refunds_into_a_depleted_pack(staff_client: TestClient, db_session: Session) -> None:
     """A student whose only pack is used up gets it back as an active pack."""
     session_ids = _add_course(db_session, 3)
     _add_student(db_session, "stu-a", {"pack-empty": (0, 5, "2099-01-01")})
     for session_id in session_ids:
         _add_attendance(db_session, session_id, "stu-a")
 
-    resp = client.delete(f"/api/v1/courses/{COURSE_ID}")
+    resp = staff_client.delete(f"/api/v1/courses/{COURSE_ID}")
 
     assert _balances(db_session) == {"pack-empty": (3, "active")}
     assert resp.json()["refundedCount"] == 3
 
 
 def test_delete_course_does_not_refund_a_cancelled_class_twice(
-    client: TestClient, db_session: Session
+    staff_client: TestClient, db_session: Session
 ) -> None:
     """Cancelling refunds one ticket; deleting the course then refunds only the other class."""
     first, second = _add_course(db_session, 2)
     _add_student(db_session, "stu-a", {"pack-a": (1, 5, "2099-01-01")})
     _add_attendance(db_session, first, "stu-a")
     _add_attendance(db_session, second, "stu-a")
-    cancelled = client.post(f"/api/v1/sessions/{first}/cancel-threshold", json={})
+    cancelled = staff_client.post(f"/api/v1/sessions/{first}/cancel-threshold", json={})
     assert cancelled.json()["refundedCount"] == 1
     assert _balances(db_session)["pack-a"] == (2, "active")
 
-    resp = client.delete(f"/api/v1/courses/{COURSE_ID}")
+    resp = staff_client.delete(f"/api/v1/courses/{COURSE_ID}")
 
     assert _balances(db_session)["pack-a"] == (3, "active")
     assert resp.json()["refundedCount"] == 1
 
 
-def test_cancelled_class_with_a_leftover_deduction_is_not_refunded(
-    client: TestClient, db_session: Session
+def test_cancelled_class_with_a_leftover_deduction_is_refunded_once(
+    staff_client: TestClient, db_session: Session
 ) -> None:
-    """The cancelled status alone rules out a refund, whatever the attendance row still says."""
+    """A deduction still on the attendance row was never given back, so deleting the class does."""
     (session_id,) = _add_course(db_session, 1)
     _add_student(db_session, "stu-a", {"pack-a": (1, 5, "2099-01-01")})
     _add_attendance(db_session, session_id, "stu-a")
@@ -155,8 +155,10 @@ def test_cancelled_class_with_a_leftover_deduction_is_not_refunded(
     session.status = "cancelled"
     db_session.commit()
 
-    assert client.delete(f"/api/v1/sessions/{session_id}").json()["refundedCount"] == 0
-    assert _balances(db_session)["pack-a"] == (1, "active")
+    resp = staff_client.delete(f"/api/v1/sessions/{session_id}")
+
+    assert _balances(db_session)["pack-a"] == (2, "active")
+    assert resp.json()["refundedCount"] == 1
 
 
 def test_bulk_refund_order_and_cap(db_session: Session) -> None:
@@ -179,9 +181,25 @@ def test_bulk_refund_order_and_cap(db_session: Session) -> None:
     assert TicketService.refund_tickets_bulk(db_session, "stu-without-packs", 2) == 0
 
 
+def test_deleting_a_cancelled_class_refunds_nothing_more(
+    staff_client: TestClient, db_session: Session
+) -> None:
+    """Cancel, then delete: one ticket back in total."""
+    (session_id,) = _add_course(db_session, 1)
+    _add_student(db_session, "stu-a", {"pack-a": (1, 5, "2099-01-01")})
+    _add_attendance(db_session, session_id, "stu-a")
+    cancelled = staff_client.post(f"/api/v1/sessions/{session_id}/cancel-threshold", json={})
+    assert cancelled.json()["refundedCount"] == 1
+
+    resp = staff_client.delete(f"/api/v1/sessions/{session_id}")
+
+    assert _balances(db_session)["pack-a"] == (2, "active")
+    assert resp.json()["refundedCount"] == 0
+
+
 @pytest.mark.parametrize("path", ["sessions/session-refund-1", f"courses/{COURSE_ID}"])
 def test_failed_delete_changes_nothing(
-    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch, path: str
+    staff_client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     """A failure on the second student's refund leaves rows and balances as they were, and the
     failed request's changes do not ride along with the session's next commit."""
@@ -200,7 +218,7 @@ def test_failed_delete_changes_nothing(
     with monkeypatch.context() as patched:
         patched.setattr(TicketService, "refund_tickets_bulk", staticmethod(_fail_on_second))
         with pytest.raises(RuntimeError):
-            client.delete(f"/api/v1/{path}")
+            staff_client.delete(f"/api/v1/{path}")
     db_session.commit()
 
     assert _balances(db_session) == before
@@ -208,7 +226,7 @@ def test_failed_delete_changes_nothing(
     assert _count(db_session, "class_sessions") == 1
     assert _count(db_session, "attendance_records") == 2
 
-    assert client.delete(f"/api/v1/{path}").json()["refundedCount"] == 2
+    assert staff_client.delete(f"/api/v1/{path}").json()["refundedCount"] == 2
 
 
 def test_failed_cancellation_rolls_back_and_succeeds_once_on_retry(

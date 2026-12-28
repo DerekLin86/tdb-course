@@ -14,10 +14,12 @@ from database import Session, reconcile_student_ticket_packs
 from models.student import Student, TicketPack
 from models.session import ClassSession
 from models.attendance import AttendanceRecord
+from models.user import User
+from services.auth_service import AuthService
 
 
 def test_override_registered_to_attended_deducts_ticket(
-    client: TestClient, db_session: Session, seed_student: Student, seed_pack: TicketPack, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_student: Student, seed_pack: TicketPack, seed_session: ClassSession
 ):
     """Override registered -> attended deducts 1 ticket and records signed_at timestamp."""
     initial_remaining = seed_pack.remaining_count  # 7
@@ -35,7 +37,7 @@ def test_override_registered_to_attended_deducts_ticket(
     db_session.commit()
 
     # Override to attended
-    resp = client.put(
+    resp = staff_client.put(
         f"/api/v1/sessions/{seed_session.id}/attendance/{seed_student.id}",
         json={"status": "attended", "remark": "老師後台手動簽到"},
     )
@@ -52,7 +54,7 @@ def test_override_registered_to_attended_deducts_ticket(
 
 
 def test_override_attended_to_leave_advance_refunds_ticket(
-    client: TestClient, db_session: Session, seed_student: Student, seed_pack: TicketPack, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_student: Student, seed_pack: TicketPack, seed_session: ClassSession
 ):
     """Override attended -> leave_advance refunds 1 ticket and resets deducted_count to 0."""
     initial_remaining = seed_pack.remaining_count  # 7
@@ -70,7 +72,7 @@ def test_override_attended_to_leave_advance_refunds_ticket(
     db_session.commit()
 
     # Override to leave_advance
-    resp = client.put(
+    resp = staff_client.put(
         f"/api/v1/sessions/{seed_session.id}/attendance/{seed_student.id}",
         json={"status": "leave_advance", "remark": "學員提前電話請假"},
     )
@@ -85,7 +87,7 @@ def test_override_attended_to_leave_advance_refunds_ticket(
 
 
 def test_override_attended_to_absent_is_noop_for_ticket_count(
-    client: TestClient, db_session: Session, seed_student: Student, seed_pack: TicketPack, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_student: Student, seed_pack: TicketPack, seed_session: ClassSession
 ):
     """Override attended -> absent maintains deducted_count=1 with zero ticket balance change."""
     initial_remaining = seed_pack.remaining_count  # 7
@@ -103,7 +105,7 @@ def test_override_attended_to_absent_is_noop_for_ticket_count(
     db_session.commit()
 
     # Override to absent
-    resp = client.put(
+    resp = staff_client.put(
         f"/api/v1/sessions/{seed_session.id}/attendance/{seed_student.id}",
         json={"status": "absent", "remark": "學員未到且未請假"},
     )
@@ -118,7 +120,7 @@ def test_override_attended_to_absent_is_noop_for_ticket_count(
 
 
 def test_override_insufficient_tickets_raises_400(
-    client: TestClient, db_session: Session, seed_student: Student, seed_pack: TicketPack, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_student: Student, seed_pack: TicketPack, seed_session: ClassSession
 ):
     """When student has 0 remaining tickets, overriding to attended raises 400 Bad Request."""
     seed_pack.remaining_count = 0
@@ -136,7 +138,7 @@ def test_override_insufficient_tickets_raises_400(
     db_session.add(record)
     db_session.commit()
 
-    resp = client.put(
+    resp = staff_client.put(
         f"/api/v1/sessions/{seed_session.id}/attendance/{seed_student.id}",
         json={"status": "attended"},
     )
@@ -237,7 +239,13 @@ def test_idempotent_reconciliation_routine(
     db_session.add_all([att1, att2, att3])
     db_session.commit()
 
-    resp = client.post("/api/v1/system/reconcile-tickets")
+    admin = User(id="usr-reconcile-admin", display_name="測試管理員", role="admin", is_linked=1)
+    db_session.add(admin)
+    db_session.commit()
+    resp = client.post(
+        "/api/v1/system/reconcile-tickets",
+        headers={"Authorization": f"Bearer {AuthService.create_access_token(admin)}"},
+    )
     assert resp.status_code == 200
     res_data = resp.json()
     assert res_data["success"] is True
@@ -275,11 +283,11 @@ def _pack_rows(db_session: Session, student_id: str) -> Dict[str, Tuple[int, str
     return {row["id"]: (row["remaining_count"], row["status"]) for row in cur.fetchall()}
 
 
-def test_init_db_production_preserves_ticket_packs(
-    db_session: Session, seed_student: Student, monkeypatch: pytest.MonkeyPatch
-):
-    """In production init_db never seeds and leaves every pack's balance and status as stored, even
-    when they differ from what the attendance history adds up to."""
+def _add_charged_classes_and_packs(
+    db_session: Session, student: Student, active_remaining: int
+) -> None:
+    """Three charged classes, and a used-up pack, an 'expired' pack with 3 of 5 left and an active
+    10-class pack with active_remaining left."""
     today = date.today()
 
     def _day(offset: int) -> str:
@@ -301,10 +309,10 @@ def test_init_db_production_preserves_ticket_packs(
         )
         db_session.add(
             AttendanceRecord(
-                id=f"att-{session_id}-{seed_student.id}",
+                id=f"att-{session_id}-{student.id}",
                 session_id=session_id,
-                student_id=seed_student.id,
-                student_name=seed_student.name,
+                student_id=student.id,
+                student_name=student.name,
                 status=att_status,
                 deducted_count=1,
             )
@@ -312,13 +320,13 @@ def test_init_db_production_preserves_ticket_packs(
     packs = [
         ("pack-kept-d", "single", 1, 0, -90, -60, "depleted"),
         ("pack-kept-e", "5_class", 5, 3, -70, -10, "expired"),
-        ("pack-kept-a", "10_class", 10, 8, -5, 60, "active"),
+        ("pack-kept-a", "10_class", 10, active_remaining, -5, 60, "active"),
     ]
     for pack_id, pack_type, total, remaining, purchase_offset, expiry_offset, pack_status in packs:
         db_session.add(
             TicketPack(
                 id=pack_id,
-                student_id=seed_student.id,
+                student_id=student.id,
                 type=pack_type,
                 total_count=total,
                 remaining_count=remaining,
@@ -328,6 +336,14 @@ def test_init_db_production_preserves_ticket_packs(
             )
         )
     db_session.commit()
+
+
+def test_init_db_production_preserves_ticket_packs(
+    db_session: Session, seed_student: Student, monkeypatch: pytest.MonkeyPatch
+):
+    """In production init_db never seeds and leaves every pack's balance and status as stored, even
+    when they differ from what the attendance history adds up to."""
+    _add_charged_classes_and_packs(db_session, seed_student, active_remaining=8)
     before = _pack_rows(db_session, seed_student.id)
     assert before == {
         "pack-kept-d": (0, "depleted"),
@@ -345,6 +361,25 @@ def test_init_db_production_preserves_ticket_packs(
         database.init_db()
         mock_seed.assert_not_called()
         assert _pack_rows(db_session, seed_student.id) == before
+
+
+def test_reconciliation_reactivates_an_expired_pack_with_tickets_left(
+    db_session: Session, seed_student: Student
+):
+    """Reconciling makes an 'expired' pack with classes left active, keeps every balance that matches
+    the attendance history and the empty pack depleted, and changes nothing on a second run."""
+    _add_charged_classes_and_packs(db_session, seed_student, active_remaining=10)
+    expected = {
+        "pack-kept-d": (0, "depleted"),
+        "pack-kept-e": (3, "active"),
+        "pack-kept-a": (10, "active"),
+    }
+
+    assert reconcile_student_ticket_packs(db_session.engine)["reconciled_packs"] == 1
+    assert _pack_rows(db_session, seed_student.id) == expected
+
+    assert reconcile_student_ticket_packs(db_session.engine)["reconciled_packs"] == 0
+    assert _pack_rows(db_session, seed_student.id) == expected
 
 
 def test_reconciliation_rolls_back_attendance_updates_when_pack_update_fails(

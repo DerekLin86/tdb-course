@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { AttendanceRecord, BalletStateService, Student, TicketPack } from '@libs/ballet/data-access';
-import { SignaturePadComponent } from '@libs/shared/ui';
+import { DismissibleAlertComponent, SignaturePadComponent } from '@libs/shared/ui';
 
 export interface KioskAttendanceItem extends AttendanceRecord {
   student: Student;
@@ -11,7 +11,7 @@ export interface KioskAttendanceItem extends AttendanceRecord {
 @Component({
   selector: 'app-kiosk-checkin',
   standalone: true,
-  imports: [CommonModule, SignaturePadComponent],
+  imports: [CommonModule, SignaturePadComponent, DismissibleAlertComponent],
   templateUrl: './kiosk-checkin.component.html',
   styleUrls: ['./kiosk-checkin.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush

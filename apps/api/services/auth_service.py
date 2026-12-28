@@ -116,7 +116,8 @@ class AuthService:
         expected_sig = hmac.new(JWT_SECRET.encode("utf-8"), signing_input, hashlib.sha256).digest()
         expected_sig_b64 = _base64url_encode(expected_sig)
 
-        if not hmac.compare_digest(sig_b64, expected_sig_b64):
+        # Compared as bytes: compare_digest raises TypeError on a str with non-ASCII characters.
+        if not hmac.compare_digest(sig_b64.encode("utf-8"), expected_sig_b64.encode("utf-8")):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="憑證簽名驗證失敗 (Invalid token signature)",
@@ -126,6 +127,13 @@ class AuthService:
         try:
             payload_bytes = _base64url_decode(payload_b64)
             payload = json.loads(payload_bytes.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("payload is not an object")
+            exp = payload.get("exp")
+            if exp is not None and (isinstance(exp, bool) or not isinstance(exp, (int, float))):
+                raise ValueError("exp is not a number")
+            if not isinstance(payload.get("sub", ""), str):
+                raise ValueError("sub is not a string")
         except Exception:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -133,8 +141,7 @@ class AuthService:
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        exp = payload.get("exp")
-        if exp is not None and exp < time.time():
+        if exp is not None and not exp >= time.time():  # NaN counts as expired
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="憑證已過期，請重新登入 (Token has expired)",
@@ -296,7 +303,10 @@ def get_current_user_optional(
     db: Session = Depends(get_db),
     auth: Optional[HTTPAuthorizationCredentials] = Depends(oauth2_scheme),
 ) -> Optional[User]:
-    """Extract and return authenticated user if Bearer token is provided."""
+    """Extract and return authenticated user if Bearer token is provided.
+    The user is detached from the session, so a later commit in the same request cannot overwrite
+    a role, link or password changed meanwhile. Endpoints that modify a user query it again.
+    """
     if not auth or not auth.credentials:
         return None
 
@@ -305,7 +315,10 @@ def get_current_user_optional(
     if not user_id:
         return None
 
-    return db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is not None:
+        db.expunge(user)
+    return user
 
 
 def get_current_user(
@@ -335,6 +348,22 @@ def require_roles(*allowed_roles: str) -> Callable[[User], User]:
 
 require_admin = require_roles("admin")
 require_teacher_or_admin = require_roles("admin", "teacher")
+
+
+def require_staff_or_own_student(
+    student_id: str, user: User = Depends(get_current_user)
+) -> User:
+    """Allow staff, or the student account linked to the student_id in the path.
+    Everyone else gets the same 403 whether or not that student exists.
+    """
+    if user.role in ("admin", "teacher"):
+        return user
+    if user.role == "student" and user.is_linked and user.student_id == student_id:
+        return user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="權限不足：學員僅能查詢本人的資料",
+    )
 
 
 def require_linked_user(user: User = Depends(get_current_user)) -> User:

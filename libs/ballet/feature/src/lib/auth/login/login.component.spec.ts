@@ -123,6 +123,46 @@ describe('LoginComponent', () => {
     expect(navigateSpy).toHaveBeenCalledWith(['/admin/sessions']);
   });
 
+  describe('登入過期提示', () => {
+    const expiredMessage = '登入已過期，請重新登入。';
+    const alertText = (): string | undefined =>
+      (fixture.nativeElement as HTMLElement).querySelector('[role="alert"]')?.textContent?.trim();
+
+    beforeEach(() => {
+      authService.sessionExpired.set(true);
+      fixture.detectChanges();
+    });
+
+    it('sessionExpired 為 true 時以 role="alert" 顯示重新登入提示', () => {
+      expect(alertText()).toBe(expiredMessage);
+    });
+
+    it('送出帳密登入後提示消失，改顯示本次錯誤', () => {
+      component.handlePasswordLogin();
+      fixture.detectChanges();
+
+      expect(authService.sessionExpired()).toBeFalse();
+      expect(alertText()).toBe('請輸入帳號與密碼。');
+    });
+
+    it('使用 LINE 登入時提示消失', () => {
+      spyOn(authService, 'loginWithLine').and.returnValue(of({ authUrl: 'https://access.line.me/mock-url', state: 's' }));
+      spyOn(component, 'navigateToExternalUrl');
+      component.handleLineLogin();
+      fixture.detectChanges();
+
+      expect(alertText()).toBeUndefined();
+    });
+
+    it('使用開發快速登入時提示消失', () => {
+      spyOn(authService, 'devLogin').and.returnValue(throwError(() => ({ error: { detail: '開發登入停用' } })));
+      component.handleDevLogin('teacher');
+      fixture.detectChanges();
+
+      expect(alertText()).toBe('開發登入停用');
+    });
+  });
+
   describe('帳號密碼登入', () => {
     const loginUrl = 'http://localhost:8010/api/v1/auth/login';
     const genericMessage = '登入失敗，請稍後再試。';

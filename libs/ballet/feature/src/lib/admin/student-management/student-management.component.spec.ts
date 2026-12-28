@@ -1,4 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { StudentManagementComponent } from './student-management.component';
 import { AuthService, BalletStateService, TicketPack, User } from '@libs/ballet/data-access';
 
@@ -742,5 +744,39 @@ describe('StudentManagementComponent (手機版學員選擇器)', () => {
     expect(el().querySelector('.empty-student-selection')).toBeTruthy();
     expect(emptyStateText()).toBe(NO_STUDENTS_TEXT);
     expect(emptyStateText()).not.toContain('左側清單');
+  });
+});
+
+describe('StudentManagementComponent (後端名冊載入失敗)', () => {
+  const apiUrl = 'http://localhost:8010/api/v1';
+  let httpMock: HttpTestingController;
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await TestBed.configureTestingModule({
+      imports: [StudentManagementComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    }).compileComponents();
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+    localStorage.clear();
+  });
+
+  it('教務登入後名冊回應 500 時頁面顯示錯誤，且不顯示示範學員', () => {
+    TestBed.inject(AuthService).currentUser.set(ADMIN_USER);
+    const fixture = TestBed.createComponent(StudentManagementComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(`${apiUrl}/courses`).flush([]);
+    httpMock.expectOne(`${apiUrl}/students`).flush(null, { status: 500, statusText: 'Internal Server Error' });
+    httpMock.expectOne(`${apiUrl}/sessions`).flush([]);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('名冊與課堂資料載入失敗');
+    expect(host.querySelectorAll('.student-list-item').length).toBe(0);
+    expect(TestBed.inject(BalletStateService).students()).toEqual([]);
   });
 });

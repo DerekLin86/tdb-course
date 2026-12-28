@@ -8,8 +8,31 @@ import {
   BalletStateService,
   StudentCoursePollOverview,
   StudentSchedulePoll,
-  StudentPollTimeSlot
+  StudentPollTimeSlot,
+  StudentOwnAttendanceItem,
+  StudentWithActivePack,
+  TicketPack
 } from '@libs/ballet/data-access';
+
+const API_URL = 'http://localhost:8010/api/v1';
+
+const ownRecord = (packs: TicketPack[]): StudentWithActivePack => ({
+  id: 'stu-1', name: '測試學員甲', registeredAt: '2026-01-05', ticketPacks: packs,
+  totalRemainingCount: packs.reduce((sum, p) => sum + p.remainingCount, 0)
+});
+const historyItem = (id: string, extra: Partial<StudentOwnAttendanceItem>): StudentOwnAttendanceItem => ({
+  id, sessionId: `session-${id}`, status: 'attended', signedAt: null, deductedCount: 0, leaveRequestedAt: null,
+  sessionDate: '2026-10-03', sessionStartTime: '14:00', sessionTitle: null, courseId: null, ...extra
+});
+const OWN_PACK: TicketPack = {
+  id: 'pack-own', studentId: 'stu-1', type: '10_class', totalCount: 10, remainingCount: 7,
+  purchaseDate: '2026-08-01', expiryDate: '2099-12-31', status: 'active'
+};
+const OWN_HISTORY: StudentOwnAttendanceItem[] = [
+  historyItem('att-3', { status: 'registered', sessionDate: '2026-10-17', sessionTitle: '測試課堂三' }),
+  historyItem('att-2', { status: 'leave_advance', leaveRequestedAt: '2026-10-08T10:30:00', sessionDate: '2026-10-10' }),
+  historyItem('att-1', { signedAt: '14:02:00', deductedCount: 1, sessionTitle: '測試課堂一' })
+];
 
 describe('StudentPortalComponent', () => {
   let component: StudentPortalComponent;
@@ -17,6 +40,7 @@ describe('StudentPortalComponent', () => {
   let authService: AuthService;
   let stateService: BalletStateService;
   let router: Router;
+  let httpMock: HttpTestingController;
 
   beforeEach(async () => {
     localStorage.clear();
@@ -34,7 +58,7 @@ describe('StudentPortalComponent', () => {
     authService = TestBed.inject(AuthService);
     stateService = TestBed.inject(BalletStateService);
     router = TestBed.inject(Router);
-    stateService.resetMockData();
+    httpMock = TestBed.inject(HttpTestingController);
 
     authService.currentUser.set({
       id: 'usr-student-linked',
@@ -49,9 +73,15 @@ describe('StudentPortalComponent', () => {
     fixture = TestBed.createComponent(StudentPortalComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+    httpMock.expectOne(`${API_URL}/students/stu-1`).flush(ownRecord([OWN_PACK]));
+    httpMock.expectOne(`${API_URL}/students/stu-1/attendance`).flush(OWN_HISTORY);
+    fixture.detectChanges();
   });
 
   afterEach(() => {
+    // 調查清單與教務名冊之請求非本 spec 驗證範圍；其餘請求不得遺留
+    ['schedule-polls/me/latest', 'courses', 'students', 'sessions'].forEach(path => httpMock.match(`${API_URL}/${path}`));
+    httpMock.verify();
     localStorage.clear();
   });
 
@@ -97,11 +127,45 @@ describe('StudentPortalComponent', () => {
 
   it('已綁定學員應正確解析並呈現可用課堂剩餘堂數與出勤歷程', () => {
     expect(component.student()).toBeTruthy();
-    expect(component.remainingClasses()).toBeGreaterThan(0);
+    expect(component.remainingClasses()).toBe(7);
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('.kpi-grid')).toBeTruthy();
     expect(el.querySelector('.history-card')).toBeTruthy();
+    expect(el.querySelector('.welcome-title')?.textContent).toContain('測試學員甲');
+
+    const rows = Array.from(el.querySelectorAll('.history-card tbody tr')).map(r => r.textContent ?? '');
+    expect(rows.length).toBe(3);
+    expect(rows[0]).toContain('2026-10-17');
+    expect(rows[1]).toContain('常態課堂');
+    expect(rows[1]).toContain('提前請假 (免扣)');
+    expect(rows[2]).toContain('測試課堂一');
+    expect(rows[2]).toContain('14:02:00');
+  });
+
+  it('歷史累積出勤不計入尚未上課之預約', () => {
+    const values = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.kpi-box .kpi-val strong'));
+    expect(values.map(v => v.textContent?.trim())).toEqual(['7', '2']);
+  });
+
+  it('出勤狀態以中文標示，已預約與缺席不顯示原始英文代碼', () => {
+    stateService.myAttendanceHistory.set([
+      historyItem('att-r', { status: 'registered', sessionTitle: '測試課堂甲' }),
+      historyItem('att-a', { status: 'absent', sessionTitle: '測試課堂乙' })
+    ]);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const statuses = Array.from(el.querySelectorAll('.history-card .col-status'));
+    expect(statuses[0].querySelector('.badge-muted')?.textContent).toContain('已預約');
+    expect(statuses[1].querySelector('.badge-danger')?.textContent).toContain('缺席');
+    expect(el.querySelector('.history-card')?.textContent).not.toContain('registered');
+    expect(el.querySelector('.history-card')?.textContent).not.toContain('absent');
+  });
+
+  it('學員登入時不請求教務名冊端點', () => {
+    ['courses', 'students', 'sessions'].forEach(path => httpMock.expectNone(`${API_URL}/${path}`));
+    expect(stateService.students()).toEqual([]);
   });
 
   describe('不顯示票卡期效資訊', () => {
@@ -117,9 +181,9 @@ describe('StudentPortalComponent', () => {
 
     it('已綁定學員：票卡到期日在 14 天內時不顯示到期警示，KPI 僅有剩餘可用課堂與歷史累積出勤', () => {
       const nearExpiry = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-      stateService.ticketPacks.set([
+      stateService.myStudentRecord.set(ownRecord([
         { id: 'pack-portal-near', studentId: 'stu-1', type: '5_class', totalCount: 5, remainingCount: 2, purchaseDate: '2026-10-01', expiryDate: nearExpiry, status: 'active' }
-      ]);
+      ]));
       fixture.detectChanges();
 
       expectNoValidityText();
@@ -130,9 +194,9 @@ describe('StudentPortalComponent', () => {
     });
 
     it('已綁定學員：到期日早於今日的票卡仍計入剩餘可用課堂，且不顯示到期日', () => {
-      stateService.ticketPacks.set([
+      stateService.myStudentRecord.set(ownRecord([
         { id: 'pack-portal-past', studentId: 'stu-1', type: '5_class', totalCount: 5, remainingCount: 3, purchaseDate: '2020-01-01', expiryDate: '2020-03-01', status: 'expired' }
-      ]);
+      ]));
       fixture.detectChanges();
 
       expect(component.remainingClasses()).toBe(3);
@@ -143,7 +207,7 @@ describe('StudentPortalComponent', () => {
     });
 
     it('已綁定學員沒有任何票卡時 KPI 仍為 2 張且每張皆有標題與數值', () => {
-      stateService.ticketPacks.set([]);
+      stateService.myStudentRecord.set(ownRecord([]));
       fixture.detectChanges();
 
       const boxes = Array.from(host().querySelectorAll('.kpi-grid .kpi-box'));
@@ -271,7 +335,7 @@ describe('StudentPortalComponent', () => {
     expect(el.querySelector('.welcome-sub')?.textContent).toContain('待授課老師完成綁定後即可查看票卡與出勤紀錄');
   });
 
-  it('已綁定但 studentId 不在名冊資料中時，應顯示票卡同步中提示而非 KPI', () => {
+  it('已綁定但 studentId 不在名冊資料中時，回應前顯示票卡同步中提示，404 後改顯示錯誤，皆不顯示 KPI', () => {
     authService.currentUser.set({
       id: 'usr-student-orphan',
       displayName: 'Orphan Dana',
@@ -286,6 +350,28 @@ describe('StudentPortalComponent', () => {
     expect(el.querySelector('.kpi-grid')).toBeNull();
     expect(el.querySelector('.pack-sync-notice')?.textContent).toContain('票卡資料同步中；若持續未顯示，請聯絡授課老師');
     expect(el.textContent).not.toContain('票卡狀態良好');
+
+    httpMock.expectOne(`${API_URL}/students/stu-not-in-roster/attendance`);
+    httpMock.expectOne(`${API_URL}/students/stu-not-in-roster`).flush(null, { status: 404, statusText: 'Not Found' });
+    fixture.detectChanges();
+
+    expect(el.querySelector('.record-error-notice[role="alert"]')?.textContent).toContain('請聯絡授課老師');
+    expect(el.querySelector('.pack-sync-notice')).toBeNull();
+    expect(el.querySelector('.kpi-grid')).toBeNull();
+  });
+
+  it('本人資料載入 500 時顯示錯誤，不顯示 KPI，歷程亦不宣稱尚無紀錄', () => {
+    stateService.myStudentRecord.set(null);
+    stateService.myAttendanceHistory.set([]);
+    stateService.loadMyStudentRecord();
+    httpMock.expectOne(`${API_URL}/students/stu-1/attendance`);
+    httpMock.expectOne(`${API_URL}/students/stu-1`).flush(null, { status: 500, statusText: 'Internal Server Error' });
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.record-error-notice[role="alert"]')?.textContent).toContain('票卡與出勤資料載入失敗');
+    expect(el.querySelector('.kpi-grid')).toBeNull();
+    expect(el.querySelector('.history-card .empty-cell')?.textContent).toContain('出勤紀錄載入失敗');
   });
 
   describe('課程時段調查結果', () => {

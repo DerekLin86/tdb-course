@@ -110,6 +110,20 @@ describe('BalletApiService', () => {
       req.flush(mockStudent);
     });
 
+    it('getStudentAttendance() 應發送 GET 請求至 /students/{id}/attendance', () => {
+      const history = [{
+        id: 'att-own-1', sessionId: 'session-own-1', status: 'attended' as const, signedAt: '14:02:00', deductedCount: 1,
+        leaveRequestedAt: null, sessionDate: '2026-10-03', sessionStartTime: '14:00', sessionTitle: '測試課堂', courseId: null
+      }];
+      let result: unknown;
+      service.getStudentAttendance('stu-own').subscribe(res => (result = res));
+
+      const req = httpMock.expectOne(`${baseUrl}/students/stu-own/attendance`);
+      expect(req.request.method).toBe('GET');
+      req.flush(history);
+      expect(result).toEqual(history);
+    });
+
     it('purchaseTicketPack() 應發送 POST 請求至 /ticket-packs', () => {
       const payload = {
         studentId: 'stu-1',

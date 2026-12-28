@@ -103,6 +103,40 @@ class AttendanceService:
             }
 
     @staticmethod
+    def get_student_history(db: Session, student_id: str) -> List[Dict[str, Any]]:
+        """A student's attendance joined with its classes, newest class first.
+        Records whose class no longer exists are omitted.
+        """
+        stmt = select(AttendanceRecord).where(AttendanceRecord.student_id == student_id)
+        records = db.scalars(stmt).all()
+        session_ids = [record.session_id for record in records]
+        sessions = {
+            session.id: session
+            for session in db.query(ClassSession).filter(ClassSession.id.in_(session_ids)).all()
+        }
+        history = [
+            {
+                "id": record.id,
+                "session_id": record.session_id,
+                "status": record.status,
+                "signed_at": record.signed_at,
+                "deducted_count": record.deducted_count,
+                "leave_requested_at": record.leave_requested_at,
+                "session_date": sessions[record.session_id].date,
+                "session_start_time": sessions[record.session_id].start_time,
+                "session_title": sessions[record.session_id].title,
+                "course_id": sessions[record.session_id].course_id,
+            }
+            for record in records
+            if record.session_id in sessions
+        ]
+        history.sort(
+            key=lambda item: (item["session_date"], item["session_start_time"], item["id"]),
+            reverse=True,
+        )
+        return history
+
+    @staticmethod
     def request_leave(
         db: Session,
         session_id: str,
@@ -273,8 +307,9 @@ class AttendanceService:
     @staticmethod
     def delete_sessions_with_refund(db: Session, sessions: List[ClassSession]) -> int:
         """Marks sessions and their attendance for deletion and refunds the tickets they used.
-        Cancelled sessions are not refunded: cancelling already did. The caller holds
-        db.write_lock() and commits. Returns the number of tickets refunded.
+        deducted_count alone decides the refund. Cancelling a session refunds its tickets and sets
+        the count to 0, so those are not refunded again. The caller holds db.write_lock() and
+        commits. Returns the number of tickets refunded.
         """
         records: List[AttendanceRecord] = []
         deducted_by_student: Dict[str, int] = {}
@@ -282,7 +317,7 @@ class AttendanceService:
             stmt = select(AttendanceRecord).where(AttendanceRecord.session_id == session.id)
             for record in db.scalars(stmt).all():
                 records.append(record)
-                if session.status != "cancelled" and record.deducted_count > 0:
+                if record.deducted_count > 0:
                     deducted_by_student[record.student_id] = (
                         deducted_by_student.get(record.student_id, 0) + record.deducted_count
                     )

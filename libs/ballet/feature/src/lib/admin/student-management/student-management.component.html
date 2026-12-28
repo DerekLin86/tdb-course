@@ -28,6 +28,14 @@
     />
   }
 
+  @if (state.rosterLoadError(); as msg) {
+    <app-dismissible-alert
+      [message]="msg"
+      dismissLabel="關閉資料載入錯誤訊息"
+      (dismissed)="state.rosterLoadError.set(null)"
+    />
+  }
+
   <!-- 學員檔案與歷程 Master-Detail 視圖 -->
   <div class="students-master-detail" [class.has-students]="studentsWithPacks().length > 0">
     @if (studentsWithPacks().length > 0) {

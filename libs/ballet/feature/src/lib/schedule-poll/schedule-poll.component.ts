@@ -30,13 +30,14 @@ import {
   isConfirmedSlot,
   slotsOverlap
 } from '@libs/ballet/data-access';
+import { DismissibleAlertComponent } from '@libs/shared/ui';
 import { StudentLinksCardComponent } from './student-links-card/student-links-card.component';
 import { ImportSessionsDialogComponent } from './import-sessions-dialog/import-sessions-dialog.component';
 
 @Component({
   selector: 'lib-schedule-poll',
   standalone: true,
-  imports: [CommonModule, FormsModule, StudentLinksCardComponent, ImportSessionsDialogComponent],
+  imports: [CommonModule, FormsModule, StudentLinksCardComponent, ImportSessionsDialogComponent, DismissibleAlertComponent],
   templateUrl: './schedule-poll.component.html',
   styleUrl: './schedule-poll.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush

@@ -11,6 +11,7 @@ from services.auth_service import (
     require_roles,
     require_admin,
     require_teacher_or_admin,
+    require_staff_or_own_student,
     require_linked_user,
 )
 
@@ -26,5 +27,6 @@ __all__ = [
     "require_roles",
     "require_admin",
     "require_teacher_or_admin",
+    "require_staff_or_own_student",
     "require_linked_user",
 ]

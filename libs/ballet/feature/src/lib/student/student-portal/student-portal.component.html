@@ -167,7 +167,11 @@
     } @else {
       <!-- 已綁定學員完整功能 -->
       <!-- 票卡餘額與出勤統計卡片 -->
-      @if (student()) {
+      @if (recordError(); as msg) {
+        <section class="role-info-card record-error-notice" role="alert">
+          <p class="role-info-desc">{{ msg }}</p>
+        </section>
+      } @else if (student()) {
         <section class="kpi-grid" aria-label="票卡剩餘堂數與出勤統計">
           <div class="kpi-box">
             <span class="kpi-label">剩餘可用課堂</span>
@@ -181,7 +185,7 @@
           <div class="kpi-box">
             <span class="kpi-label">歷史累積出勤</span>
             <div class="kpi-val">
-              <strong>{{ attendanceHistory().length }}</strong>
+              <strong>{{ pastAttendanceCount() }}</strong>
               <span class="unit">場</span>
             </div>
             <span class="kpi-note">包含簽到與請假紀錄</span>
@@ -261,15 +265,15 @@
             <tbody>
               @if (attendanceHistory().length === 0) {
                 <tr>
-                  <td colspan="4" class="empty-cell">目前尚無課堂出勤紀錄</td>
+                  <td colspan="4" class="empty-cell">{{ recordError() ? '出勤紀錄載入失敗' : '目前尚無課堂出勤紀錄' }}</td>
                 </tr>
               } @else {
-                @for (item of attendanceHistory(); track item.record.id) {
+                @for (item of attendanceHistory(); track item.id) {
                   <tr>
-                    <td class="col-date">{{ item.session?.date || '-' }}</td>
-                    <td class="col-title">{{ item.session?.courseId || '常態課堂' }}</td>
+                    <td class="col-date">{{ item.sessionDate || '-' }}</td>
+                    <td class="col-title">{{ item.sessionTitle || '常態課堂' }}</td>
                     <td class="col-status">
-                      @switch (item.record.status) {
+                      @switch (item.status) {
                         @case ('attended') {
                           <span class="badge badge-success">已簽名出席</span>
                         }
@@ -279,12 +283,18 @@
                         @case ('leave_late') {
                           <span class="badge badge-danger">逾期請假 (扣堂)</span>
                         }
+                        @case ('registered') {
+                          <span class="badge badge-muted">已預約</span>
+                        }
+                        @case ('absent') {
+                          <span class="badge badge-danger">缺席</span>
+                        }
                         @default {
-                          <span class="badge badge-muted">{{ item.record.status }}</span>
+                          <span class="badge badge-muted">{{ item.status }}</span>
                         }
                       }
                     </td>
-                    <td class="col-time">{{ item.record.signedAt || item.record.leaveRequestedAt || '-' }}</td>
+                    <td class="col-time">{{ item.signedAt || item.leaveRequestedAt || '-' }}</td>
                   </tr>
                 }
               }

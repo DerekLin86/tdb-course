@@ -65,3 +65,17 @@ class CancelLeaveResponse(CamelModel):
 class AttendanceUpdateRequest(CamelModel):
     status: AttendanceStatus
     remark: Optional[str] = None
+
+
+class StudentAttendanceHistoryResponse(CamelModel):
+    """One class in a student's own history: no signature, remark, cost or other student."""
+    id: str
+    session_id: str
+    status: AttendanceStatus
+    signed_at: Optional[str] = None
+    deducted_count: int
+    leave_requested_at: Optional[str] = None
+    session_date: str
+    session_start_time: str
+    session_title: Optional[str] = None
+    course_id: Optional[str] = None

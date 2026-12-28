@@ -27,10 +27,14 @@ from schemas.course_enrollment import (
 )
 from schemas.student import StudentResponse, TicketPackResponse
 from services.attendance_service import AttendanceService
-from services.auth_service import get_current_user_optional
+from services.auth_service import require_teacher_or_admin
 from services.ticket_service import TicketService
 
-router = APIRouter(prefix="/courses", tags=["Courses"])
+router = APIRouter(
+    prefix="/courses",
+    tags=["Courses"],
+    dependencies=[Depends(require_teacher_or_admin)],
+)
 
 
 @router.get("", response_model=List[CourseResponse])
@@ -339,11 +343,11 @@ def batch_import_students_into_course(
     course_id: str,
     payload: CourseEnrollmentBatchImportCreate,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(require_teacher_or_admin),
 ):
     """Batch import students (create or match by phone), provision initial ticket pack if new
-    and the caller is an authenticated admin, and enroll into the course with session
-    attendance synchronization. Teachers and anonymous callers enroll students without packs.
+    and the caller is an admin, and enroll into the course with session attendance
+    synchronization. Teachers enroll students without packs.
     """
     with db.write_lock():
         course = db.get_fresh(Course, course_id)
@@ -355,7 +359,7 @@ def batch_import_students_into_course(
 
         enrolled_date = payload.enrolled_at or datetime.now().strftime("%Y-%m-%d")
         now_iso = datetime.now().isoformat()
-        can_provision_packs = current_user is not None and current_user.role == "admin"
+        can_provision_packs = current_user.role == "admin"
 
         total_processed = 0
         created_students_count = 0

@@ -22,10 +22,10 @@ from database import (
 import seed
 
 
-def test_system_reset_blocked_in_production(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_system_reset_blocked_in_production(staff_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify that POST /api/v1/system/reset returns 403 Forbidden in production environment."""
     monkeypatch.setenv("ENVIRONMENT", "production")
-    resp = client.post("/api/v1/system/reset")
+    resp = staff_client.post("/api/v1/system/reset")
     assert resp.status_code == 403
     detail = resp.json().get("detail", "")
     assert "production" in detail or "生產模式" in detail
@@ -50,10 +50,10 @@ def test_init_db_in_production_does_not_seed_mock_data(monkeypatch: pytest.Monke
     mock_seed.assert_not_called()
 
 
-def test_system_reset_allowed_in_development(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_system_reset_allowed_in_development(staff_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify that POST /api/v1/system/reset succeeds in development environment."""
     monkeypatch.setenv("ENVIRONMENT", "development")
-    resp = client.post("/api/v1/system/reset")
+    resp = staff_client.post("/api/v1/system/reset")
     assert resp.status_code == 200
     data = resp.json()
     assert "message" in data

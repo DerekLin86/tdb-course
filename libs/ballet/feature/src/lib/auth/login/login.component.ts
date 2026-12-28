@@ -17,6 +17,7 @@ import { AuthService, UserRole } from '@libs/ballet/data-access';
 const PASSWORD_LOGIN_GENERIC_ERROR = '登入失敗，請稍後再試。';
 const PASSWORD_LOGIN_CONNECTION_ERROR = '無法連線至伺服器，請確認網路連線後再試一次。';
 const PASSWORD_LOGIN_REQUIRED_ERROR = '請輸入帳號與密碼。';
+const SESSION_EXPIRED_MESSAGE = '登入已過期，請重新登入。';
 
 @Component({
   selector: 'app-login',
@@ -33,6 +34,10 @@ export class LoginComponent {
 
   readonly isLoggingIn = signal<boolean>(false);
   readonly errorMessage = signal<string | null>(null);
+  /** 本次登入錯誤優先；否則於登入過期時顯示重新登入提示 */
+  readonly alertMessage = computed<string | null>(
+    () => this.errorMessage() ?? (this.auth.sessionExpired() ? SESSION_EXPIRED_MESSAGE : null)
+  );
 
   readonly username = signal<string>('');
   readonly password = signal<string>('');
@@ -52,6 +57,7 @@ export class LoginComponent {
   }
 
   handleLineLogin(): void {
+    this.auth.sessionExpired.set(false);
     this.errorMessage.set(null);
     this.isLoggingIn.set(true);
 
@@ -68,6 +74,7 @@ export class LoginComponent {
   }
 
   handleDevLogin(role: UserRole, isLinked = true): void {
+    this.auth.sessionExpired.set(false);
     this.errorMessage.set(null);
     this.auth.devLogin({ role, isLinked }).subscribe({
       next: () => {
@@ -99,6 +106,7 @@ export class LoginComponent {
     if (this.isPasswordLoggingIn()) {
       return;
     }
+    this.auth.sessionExpired.set(false);
 
     // 瀏覽器自動填入或密碼管理員可能不觸發 input 事件：送出前以輸入框目前的值同步 signals
     const usernameEl = this.usernameInput()?.nativeElement;

@@ -4,7 +4,7 @@ import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { BalletStateService, SCHEDULE_POLL_CLOSED_MESSAGE } from './ballet-state.service';
 import { BalletApiService } from './ballet-api.service';
-import { AuthService } from './auth.service';
+import { AuthService, AUTH_TOKEN_STORAGE_KEY, AUTH_USER_STORAGE_KEY } from './auth.service';
 import {
   SchedulePoll,
   StudentSchedulePoll,
@@ -15,7 +15,14 @@ import {
 } from '../types/schedule-poll.type';
 import { User } from '../types/user.type';
 import { StudentWithActivePack, TicketPack } from '../types/student.type';
-import { ClassSession, AttendanceRecord, StudentBatchImportItem } from '../types/attendance.type';
+import {
+  ClassSession,
+  AttendanceRecord,
+  Course,
+  CourseEnrollment,
+  StudentBatchImportItem,
+  StudentOwnAttendanceItem
+} from '../types/attendance.type';
 import { CreateTeacherProfilePayload, TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
 
 describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機無網路相容性)', () => {
@@ -689,6 +696,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
 
     mockApi = jasmine.createSpyObj<BalletApiService>('BalletApiService', [
       'getCourses',
+      'getCourseStudents',
       'createCourse',
       'getStudents',
       'getSessions',
@@ -727,6 +735,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
         status: 'active'
       }
     ]));
+    mockApi.getCourseStudents.and.returnValue(of([]));
     mockApi.createCourse.and.returnValue(of({
       id: 'course-new',
       title: '成人芭蕾進階班',
@@ -788,7 +797,11 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
       ]
     });
 
+    TestBed.inject(AuthService).currentUser.set({
+      id: 'usr-staff-spec', displayName: '測試老師', role: 'teacher', isLinked: true
+    });
     service = TestBed.inject(BalletStateService);
+    TestBed.flushEffects();
   });
 
   afterEach(() => {
@@ -2443,11 +2456,7 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
   describe('deleteSchedulePoll()', () => {
     const deleteUrl = (id: string): string => `${pollsUrl}/${id}`;
 
-    // 先清空建構子 refreshFromBackend() 之 forkJoin 請求，afterEach 方可驗證無遺留請求
     beforeEach(() => {
-      httpMock.expectOne(`${baseUrl}/courses`).flush([]);
-      httpMock.expectOne(`${baseUrl}/students`).flush([]);
-      httpMock.expectOne(`${baseUrl}/sessions`).flush([]);
       auth.currentUser.set(teacher);
       service.loadSchedulePolls();
       httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a'), staffPoll('poll-b')]);
@@ -2527,12 +2536,6 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
         studentId: 'stu-1', studentName, phone: null, token: `tok-${pollId}`, hasResponded: false,
         selectedSlotIds: [], comment: '', votedAt: null
       }]
-    });
-
-    beforeEach(() => {
-      httpMock.expectOne(`${baseUrl}/courses`).flush([]);
-      httpMock.expectOne(`${baseUrl}/students`).flush([]);
-      httpMock.expectOne(`${baseUrl}/sessions`).flush([]);
     });
 
     afterEach(() => {
@@ -2621,9 +2624,6 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
     const pollUrl = (id: string): string => `${pollsUrl}/${id}`;
 
     beforeEach(() => {
-      httpMock.expectOne(`${baseUrl}/courses`).flush([]);
-      httpMock.expectOne(`${baseUrl}/students`).flush([]);
-      httpMock.expectOne(`${baseUrl}/sessions`).flush([]);
       auth.currentUser.set(teacher);
       service.loadSchedulePolls();
       httpMock.expectOne(pollsUrl).flush([staffPoll('poll-a'), staffPoll('poll-b')]);
@@ -2691,9 +2691,6 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
     });
 
     beforeEach(() => {
-      httpMock.expectOne(`${baseUrl}/courses`).flush([]);
-      httpMock.expectOne(`${baseUrl}/students`).flush([]);
-      httpMock.expectOne(sessionsUrl).flush([]);
       service.sessions.set([session('session-old', 1)]);
       auth.currentUser.set(teacher);
       service.loadSchedulePolls();
@@ -2821,7 +2818,7 @@ describe('BalletStateService (師資檔案 API 整合)', () => {
     philosophyPoints: [], timeline: [], showcaseClasses: [], studioLocation: '', contactNote: ''
   });
 
-  // 建構子 refreshFromBackend() 之 forkJoin 請求（courses / students / sessions）；空 sessions 不觸發 attendance 請求
+  // 教務登入後 refreshFromBackend() 之請求；空 courses / sessions 不觸發名冊與出勤請求
   function flushBackendSync(): void {
     httpMock.expectOne(`${apiUrl}/courses`).flush([]);
     httpMock.expectOne(`${apiUrl}/students`).flush([]);
@@ -2833,8 +2830,13 @@ describe('BalletStateService (師資檔案 API 整合)', () => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     httpMock = TestBed.inject(HttpTestingController);
     service = TestBed.inject(BalletStateService);
-    flushBackendSync();
   });
+
+  function signInAsTeacher(): void {
+    TestBed.inject(AuthService).currentUser.set({
+      id: 'usr-teacher-2', displayName: '陳雅筑', role: 'teacher', isLinked: true
+    });
+  }
 
   afterEach(() => {
     httpMock.verify();
@@ -2843,14 +2845,18 @@ describe('BalletStateService (師資檔案 API 整合)', () => {
 
   it('載入完成前 teacherProfilesReady 為 false，且 refreshFromBackend 不載入師資檔案', () => {
     expect(service.teacherProfilesReady()).toBeFalse();
+    signInAsTeacher();
     service.refreshFromBackend();
     httpMock.expectNone(profilesUrl);
     flushBackendSync();
   });
 
   it('localStorage 狀態不再包含 teacherProfile，且已移除 updateTeacherProfile', () => {
+    signInAsTeacher();
     TestBed.flushEffects();
+    flushBackendSync();
     const saved = JSON.parse(localStorage.getItem('triple_d_ballet_state_v1') || '{}');
+    expect(saved.students).toBeDefined();
     expect('teacherProfile' in saved).toBeFalse();
     expect('teacherProfiles' in saved).toBeFalse();
     expect('updateTeacherProfile' in service).toBeFalse();
@@ -2977,6 +2983,277 @@ describe('BalletStateService (師資檔案 API 整合)', () => {
     expect(status).toBe(500);
     expect(service.teacherProfiles().map(p => p.id)).toEqual(['teacher-1']);
     expect(service.selectedTeacherProfileId()).toBe('teacher-1');
+  });
+});
+
+describe('BalletStateService (登入身分與名冊載入)', () => {
+  const apiUrl = 'http://localhost:8010/api/v1';
+  const STATE_KEY = 'triple_d_ballet_state_v1';
+  const serverError = { status: 500, statusText: 'Internal Server Error' };
+  const teacher: User = { id: 'usr-teacher-spec', displayName: '測試老師', role: 'teacher', isLinked: true };
+  const student: User = { id: 'usr-student-spec', displayName: '測試學員甲', role: 'student', isLinked: true, studentId: 'stu-own' };
+  let service: BalletStateService;
+  let auth: AuthService;
+  let httpMock: HttpTestingController;
+
+  const course = (id: string): Course => ({
+    id, title: `測試期班 ${id}`, description: '', totalSessions: 8, defaultVenueCost: 1000, defaultTeacherFee: 2500,
+    defaultFeePerStudent: 600, minThreshold: 4, status: 'active'
+  });
+  const enrollment = (courseId: string, studentId: string): CourseEnrollment => ({
+    id: `enr-${courseId}-${studentId}`, courseId, studentId, enrolledAt: '2026-10-01', status: 'active'
+  });
+  const rosterStudent: StudentWithActivePack = { id: 'stu-roster', name: '測試學員乙', registeredAt: '2026-10-01', ticketPacks: [] };
+  const session: ClassSession = {
+    id: 'session-a', courseId: 'course-a', date: '2026-10-03', dayOfWeek: '週六', startTime: '14:00', endTime: '15:30',
+    venueName: '測試教室', venueCost: 1000, feePerStudent: 600, maxCapacity: 10, minThreshold: 4, status: 'scheduled'
+  };
+  const teacherCache = {
+    savedBy: teacher.id, courses: [course('course-a')], courseEnrollments: [enrollment('course-a', 'stu-roster')],
+    students: [rosterStudent], ticketPacks: [], sessions: [session], attendance: []
+  };
+
+  function setup(stored?: { user: User; cache: unknown }): void {
+    if (stored) {
+      localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'jwt-spec');
+      localStorage.setItem(AUTH_USER_STORAGE_KEY, JSON.stringify(stored.user));
+      localStorage.setItem(STATE_KEY, JSON.stringify(stored.cache));
+    }
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    httpMock = TestBed.inject(HttpTestingController);
+    auth = TestBed.inject(AuthService);
+    service = TestBed.inject(BalletStateService);
+  }
+
+  function signIn(user: User | null): void {
+    auth.currentUser.set(user);
+    TestBed.flushEffects();
+  }
+
+  function flushRoster(courses: Course[], students: StudentWithActivePack[], sessions: ClassSession[] = []): void {
+    httpMock.expectOne(`${apiUrl}/courses`).flush(courses);
+    httpMock.expectOne(`${apiUrl}/students`).flush(students);
+    httpMock.expectOne(`${apiUrl}/sessions`).flush(sessions);
+  }
+
+  function failStudents(status = serverError, body: { detail: string } | null = null): void {
+    httpMock.expectOne(`${apiUrl}/courses`).flush([]);
+    httpMock.expectOne(`${apiUrl}/students`).flush(body, status);
+    httpMock.expectOne(`${apiUrl}/sessions`).flush([]);
+  }
+
+  beforeEach(() => localStorage.clear());
+
+  afterEach(() => {
+    httpMock.verify();
+    localStorage.clear();
+  });
+
+  it('未登入時不發出任何請求，亦無示範資料', () => {
+    setup();
+    TestBed.flushEffects();
+
+    expect(service.students()).toEqual([]);
+    expect(service.courses()).toEqual([]);
+    expect(service.sessions()).toEqual([]);
+    expect(service.courseEnrollments()).toEqual([]);
+    expect(localStorage.getItem(STATE_KEY)).toBeNull();
+  });
+
+  it('教務登入後載入名冊一次；同一身分之使用者物件更新不重複載入', () => {
+    setup();
+    signIn(teacher);
+    flushRoster([course('course-a')], [rosterStudent]);
+    httpMock.expectOne(`${apiUrl}/courses/course-a/students`).flush([enrollment('course-a', 'stu-roster')]);
+
+    expect(service.students().map(s => s.id)).toEqual(['stu-roster']);
+    expect(service.isSyncing()).toBeFalse();
+
+    signIn({ ...teacher, displayName: '測試老師（更名）' });
+    httpMock.expectNone(`${apiUrl}/students`);
+  });
+
+  it('已綁定學員登入時僅請求本人檔案與出勤歷程，名冊維持為空', () => {
+    const own: StudentWithActivePack = { id: 'stu-own', name: '測試學員甲', registeredAt: '2026-10-01', totalRemainingCount: 3 };
+    const history: StudentOwnAttendanceItem[] = [{
+      id: 'att-own', sessionId: 'session-a', status: 'attended', signedAt: '14:02:00', deductedCount: 1, leaveRequestedAt: null,
+      sessionDate: '2026-10-03', sessionStartTime: '14:00', sessionTitle: '測試課堂', courseId: 'course-a'
+    }];
+    setup();
+    signIn(student);
+    httpMock.expectOne(`${apiUrl}/students/stu-own`).flush(own);
+    httpMock.expectOne(`${apiUrl}/students/stu-own/attendance`).flush(history);
+    TestBed.flushEffects();
+
+    expect(service.myStudentRecord()).toEqual(own);
+    expect(service.myAttendanceHistory()).toEqual(history);
+    expect(service.myRecordError()).toBeNull();
+    expect(service.students()).toEqual([]);
+    expect(localStorage.getItem(STATE_KEY)).toBeNull();
+  });
+
+  it('未綁定學員不發出任何請求', () => {
+    setup();
+    signIn({ ...student, isLinked: false, studentId: undefined });
+
+    expect(service.myStudentRecord()).toBeNull();
+    expect(service.myRecordError()).toBeNull();
+  });
+
+  it('學員本人資料載入失敗時設定錯誤且不套用部分資料；無法連線時顯示連線訊息', () => {
+    setup();
+    signIn(student);
+    httpMock.expectOne(`${apiUrl}/students/stu-own`).flush({ id: 'stu-own', name: '測試學員甲', registeredAt: '2026-10-01' });
+    httpMock.expectOne(`${apiUrl}/students/stu-own/attendance`).flush(null, serverError);
+
+    expect(service.myStudentRecord()).toBeNull();
+    expect(service.myRecordError()).toContain('載入失敗');
+
+    service.loadMyStudentRecord();
+    httpMock.expectOne(`${apiUrl}/students/stu-own/attendance`);
+    httpMock.expectOne(`${apiUrl}/students/stu-own`).error(new ProgressEvent('error'));
+    expect(service.myRecordError()).toBe('目前無法連線至伺服器，請稍後再試');
+  });
+
+  it('登出後才抵達之名冊回應不套用', () => {
+    setup();
+    signIn(teacher);
+    const pending = ['courses', 'students', 'sessions'].map(path => httpMock.expectOne(`${apiUrl}/${path}`));
+
+    auth.currentUser.set(null);
+    pending[0].flush([course('course-a')]);
+    pending[1].flush([rosterStudent]);
+    pending[2].flush([session]);
+
+    expect(service.students()).toEqual([]);
+    TestBed.flushEffects();
+    expect(service.students()).toEqual([]);
+    expect(service.isSyncing()).toBeFalse();
+  });
+
+  it('切換使用者時取消前一身分進行中之請求', () => {
+    setup();
+    signIn(teacher);
+    const rosterRequests = ['courses', 'students', 'sessions'].map(path => httpMock.expectOne(`${apiUrl}/${path}`));
+
+    signIn(student);
+    expect(rosterRequests.every(req => req.cancelled)).toBeTrue();
+    const ownRequests = ['', '/attendance'].map(path => httpMock.expectOne(`${apiUrl}/students/stu-own${path}`));
+
+    signIn(teacher);
+    expect(ownRequests.every(req => req.cancelled)).toBeTrue();
+    flushRoster([], [rosterStudent]);
+    expect(service.myStudentRecord()).toBeNull();
+    expect(service.students().map(s => s.id)).toEqual(['stu-roster']);
+  });
+
+  it('教務資料寫入快取但不含簽名；登出後移除快取並清空名冊', () => {
+    setup();
+    signIn(teacher);
+    flushRoster([], [rosterStudent], [session]);
+    httpMock.expectOne(`${apiUrl}/sessions/session-a/attendance`).flush([{
+      id: 'att-a', sessionId: 'session-a', studentId: 'stu-roster', studentName: '測試學員乙', status: 'attended',
+      signatureDataUrl: 'data:image/png;base64,c3BlYw==', deductedCount: 1
+    }]);
+    TestBed.flushEffects();
+
+    const raw = localStorage.getItem(STATE_KEY) ?? '';
+    expect(JSON.parse(raw).savedBy).toBe(teacher.id);
+    expect(JSON.parse(raw).attendance.length).toBe(1);
+    expect(raw).not.toContain('signatureDataUrl');
+    expect(service.attendance()[0].signatureDataUrl).toBe('data:image/png;base64,c3BlYw==');
+
+    auth.logout();
+    TestBed.flushEffects();
+
+    expect(localStorage.getItem(STATE_KEY)).toBeNull();
+    expect(service.students()).toEqual([]);
+    expect(service.sessions()).toEqual([]);
+    expect(service.attendance()).toEqual([]);
+  });
+
+  it('教務重新整理頁面後先顯示本人快取；載入 500 時保留快取並設定錯誤', () => {
+    setup({ user: teacher, cache: teacherCache });
+    expect(service.students().map(s => s.id)).toEqual(['stu-roster']);
+
+    TestBed.flushEffects();
+    failStudents(serverError, { detail: '資料庫忙碌中' });
+    TestBed.flushEffects();
+
+    expect(service.students().map(s => s.id)).toEqual(['stu-roster']);
+    expect(service.courseEnrollments().length).toBe(1);
+    expect(service.rosterLoadError()).toBe('名冊與課堂資料載入失敗：資料庫忙碌中');
+    expect(JSON.parse(localStorage.getItem(STATE_KEY)!).students.length).toBe(1);
+  });
+
+  it('非本人儲存之快取（含未標示儲存者之示範資料）不還原；載入 500 時顯示空名冊與錯誤', () => {
+    const { savedBy, ...unowned } = teacherCache;
+    expect(savedBy).toBe(teacher.id);
+    setup({ user: teacher, cache: unowned });
+    TestBed.flushEffects();
+    failStudents();
+
+    expect(service.students()).toEqual([]);
+    expect(service.rosterLoadError()).toBe('名冊與課堂資料載入失敗，請稍後再試');
+  });
+
+  it('伺服器無法連線時顯示連線訊息且不載入示範資料；重新載入成功後清除錯誤', () => {
+    setup();
+    signIn(teacher);
+    failStudents({ status: 503, statusText: 'Service Unavailable' });
+    expect(service.students()).toEqual([]);
+    expect(service.rosterLoadError()).toBe('目前無法連線至伺服器，畫面資料可能不是最新');
+
+    service.refreshFromBackend();
+    flushRoster([], [rosterStudent]);
+    expect(service.rosterLoadError()).toBeNull();
+  });
+
+  it('學員登入時不還原教務快取並將其移除', () => {
+    setup({ user: student, cache: teacherCache });
+    expect(service.students()).toEqual([]);
+
+    TestBed.flushEffects();
+    httpMock.expectOne(`${apiUrl}/students/stu-own`).flush({ id: 'stu-own', name: '測試學員甲', registeredAt: '2026-10-01' });
+    httpMock.expectOne(`${apiUrl}/students/stu-own/attendance`).flush([]);
+    TestBed.flushEffects();
+
+    expect(localStorage.getItem(STATE_KEY)).toBeNull();
+    expect(service.students()).toEqual([]);
+  });
+
+  it('登出再登入後，期班名冊由伺服器重新載入', () => {
+    const loadEnrollments = (): void => {
+      flushRoster([course('course-a')], [rosterStudent]);
+      httpMock.expectOne(`${apiUrl}/courses/course-a/students`).flush([enrollment('course-a', 'stu-roster')]);
+    };
+    setup();
+    signIn(teacher);
+    loadEnrollments();
+    expect(service.currentCourseEnrolledStudents().map(e => e.student?.name)).toEqual(['測試學員乙']);
+
+    signIn(null);
+    expect(service.courseEnrollments()).toEqual([]);
+
+    signIn(teacher);
+    loadEnrollments();
+    expect(service.currentCourseEnrolledStudents().map(e => e.student?.name)).toEqual(['測試學員乙']);
+  });
+
+  it('單一期班名冊載入失敗時保留該期班現有紀錄、更新其他期班並顯示錯誤', () => {
+    setup();
+    signIn(teacher);
+    flushRoster([course('course-a'), course('course-b')], [rosterStudent]);
+    httpMock.expectOne(`${apiUrl}/courses/course-a/students`).flush([enrollment('course-a', 'stu-roster')]);
+    httpMock.expectOne(`${apiUrl}/courses/course-b/students`).flush([enrollment('course-b', 'stu-roster')]);
+
+    service.refreshFromBackend();
+    flushRoster([course('course-a'), course('course-b')], [rosterStudent]);
+    httpMock.expectOne(`${apiUrl}/courses/course-a/students`).flush([]);
+    httpMock.expectOne(`${apiUrl}/courses/course-b/students`).flush(null, serverError);
+
+    expect(service.courseEnrollments().map(e => e.courseId)).toEqual(['course-b']);
+    expect(service.rosterLoadError()).toBe('名冊與課堂資料載入失敗，請稍後再試');
   });
 });
 

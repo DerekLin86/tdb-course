@@ -7,7 +7,7 @@ from database import Session
 from models.attendance import AttendanceRecord
 
 
-def test_batch_create_sessions_and_date_sorting(client: TestClient):
+def test_batch_create_sessions_and_date_sorting(staff_client: TestClient):
     """Test creating multiple sessions in unordered sequence and verifying
     both batch response and GET /sessions return items in asc(date), asc(start_time) order.
     """
@@ -52,7 +52,7 @@ def test_batch_create_sessions_and_date_sorting(client: TestClient):
         ]
     }
 
-    resp = client.post("/api/v1/sessions/batch", json=payload)
+    resp = staff_client.post("/api/v1/sessions/batch", json=payload)
     assert resp.status_code == 201
     created_sessions = resp.json()
     assert len(created_sessions) == 4
@@ -70,7 +70,7 @@ def test_batch_create_sessions_and_date_sorting(client: TestClient):
         assert s["startTime"] == exp_start
 
     # Verify GET /sessions also preserves ascending order
-    list_resp = client.get("/api/v1/sessions")
+    list_resp = staff_client.get("/api/v1/sessions")
     assert list_resp.status_code == 200
     all_sessions = list_resp.json()
     batch_ids = [item[0] for item in expected_order]
@@ -81,18 +81,18 @@ def test_batch_create_sessions_and_date_sorting(client: TestClient):
         assert s["startTime"] == exp_start
 
     # Verify empty batch returns empty list
-    empty_resp = client.post("/api/v1/sessions/batch", json={"sessions": []})
+    empty_resp = staff_client.post("/api/v1/sessions/batch", json={"sessions": []})
     assert empty_resp.status_code == 201
     assert empty_resp.json() == []
 
 
-def test_batch_create_sessions_auto_roster(client: TestClient):
+def test_batch_create_sessions_auto_roster(staff_client: TestClient):
     """Test that creating sessions for a course automatically creates attendance records
     (status='registered', deducted_count=0, remark='期班建立課堂自動帶入名冊')
     for all active enrolled students in both batch and single creation.
     """
     # 1. Create a course
-    c_resp = client.post("/api/v1/courses", json={
+    c_resp = staff_client.post("/api/v1/courses", json={
         "id": "course-auto-roster-1",
         "title": "秋季常態芭蕾專班",
         "totalSessions": 8,
@@ -100,14 +100,14 @@ def test_batch_create_sessions_auto_roster(client: TestClient):
     assert c_resp.status_code == 201
 
     # 2. Create 2 students
-    s1_resp = client.post("/api/v1/students", json={
+    s1_resp = staff_client.post("/api/v1/students", json={
         "id": "stu-auto-1",
         "name": "林小曼",
         "phone": "0911-000-111",
     })
     assert s1_resp.status_code == 201
 
-    s2_resp = client.post("/api/v1/students", json={
+    s2_resp = staff_client.post("/api/v1/students", json={
         "id": "stu-auto-2",
         "name": "張雅琳",
         "phone": "0922-000-222",
@@ -115,12 +115,12 @@ def test_batch_create_sessions_auto_roster(client: TestClient):
     assert s2_resp.status_code == 201
 
     # 3. Enroll students into the course
-    enr1_resp = client.post("/api/v1/courses/course-auto-roster-1/students", json={
+    enr1_resp = staff_client.post("/api/v1/courses/course-auto-roster-1/students", json={
         "studentId": "stu-auto-1",
     })
     assert enr1_resp.status_code == 201
 
-    enr2_resp = client.post("/api/v1/courses/course-auto-roster-1/students", json={
+    enr2_resp = staff_client.post("/api/v1/courses/course-auto-roster-1/students", json={
         "studentId": "stu-auto-2",
     })
     assert enr2_resp.status_code == 201
@@ -150,12 +150,12 @@ def test_batch_create_sessions_auto_roster(client: TestClient):
             },
         ]
     }
-    b_resp = client.post("/api/v1/sessions/batch", json=batch_payload)
+    b_resp = staff_client.post("/api/v1/sessions/batch", json=batch_payload)
     assert b_resp.status_code == 201
 
     # Verify both sessions have automatically populated rosters for stu-auto-1 and stu-auto-2
     for sess_id in ["session-auto-w1", "session-auto-w2"]:
-        att_resp = client.get(f"/api/v1/sessions/{sess_id}/attendance")
+        att_resp = staff_client.get(f"/api/v1/sessions/{sess_id}/attendance")
         assert att_resp.status_code == 200
         roster = att_resp.json()
         assert len(roster) == 2
@@ -169,7 +169,7 @@ def test_batch_create_sessions_auto_roster(client: TestClient):
             assert r["remark"] == "期班建立課堂自動帶入名冊"
 
     # 5. Also verify single session creation automatically populates attendance roster
-    single_resp = client.post("/api/v1/sessions", json={
+    single_resp = staff_client.post("/api/v1/sessions", json={
         "id": "session-auto-w3",
         "courseId": "course-auto-roster-1",
         "date": "2026-08-15",
@@ -181,7 +181,7 @@ def test_batch_create_sessions_auto_roster(client: TestClient):
     })
     assert single_resp.status_code == 201
 
-    att3_resp = client.get("/api/v1/sessions/session-auto-w3/attendance")
+    att3_resp = staff_client.get("/api/v1/sessions/session-auto-w3/attendance")
     assert att3_resp.status_code == 200
     roster3 = att3_resp.json()
     assert len(roster3) == 2
@@ -191,13 +191,13 @@ def test_batch_create_sessions_auto_roster(client: TestClient):
         assert r["remark"] == "期班建立課堂自動帶入名冊"
 
 
-def test_chronological_session_reindexing(client: TestClient):
+def test_chronological_session_reindexing(staff_client: TestClient):
     """Test adding sessions in out-of-order dates and verifying that session_index
     is reordered chronologically (1, 2, 3...) based on asc(date), asc(start_time),
     and auto-generated titles with '第 X 堂' are updated appropriately.
     """
     # 1. Create course
-    c_resp = client.post("/api/v1/courses", json={
+    c_resp = staff_client.post("/api/v1/courses", json={
         "id": "course-reindex-1",
         "title": "進階芭蕾美姿專班",
         "totalSessions": 4,
@@ -239,7 +239,7 @@ def test_chronological_session_reindexing(client: TestClient):
             },
         ]
     }
-    resp1 = client.post("/api/v1/sessions/batch", json=initial_batch)
+    resp1 = staff_client.post("/api/v1/sessions/batch", json=initial_batch)
     assert resp1.status_code == 201
     s1_list = resp1.json()
     assert [s["sessionIndex"] for s in s1_list] == [1, 2, 3]
@@ -255,26 +255,26 @@ def test_chronological_session_reindexing(client: TestClient):
         "title": "進階芭蕾美姿專班 (第 1 堂)",
         "venueName": "敦南排練室",
     }
-    resp2 = client.post("/api/v1/sessions", json=earlier_session)
+    resp2 = staff_client.post("/api/v1/sessions", json=earlier_session)
     assert resp2.status_code == 201
     created_w0 = resp2.json()
     assert created_w0["sessionIndex"] == 1
     assert created_w0["title"] == "進階芭蕾美姿專班 (第 1 堂)"
 
     # 4. Verify existing sessions are chronologically shifted to indices 2, 3, 4
-    w1_resp = client.get("/api/v1/sessions/session-reindex-w1")
+    w1_resp = staff_client.get("/api/v1/sessions/session-reindex-w1")
     assert w1_resp.status_code == 200
     w1_data = w1_resp.json()
     assert w1_data["sessionIndex"] == 2
     assert w1_data["title"] == "進階芭蕾美姿專班 (第 2 堂)"
 
-    w2_resp = client.get("/api/v1/sessions/session-reindex-w2")
+    w2_resp = staff_client.get("/api/v1/sessions/session-reindex-w2")
     assert w2_resp.status_code == 200
     w2_data = w2_resp.json()
     assert w2_data["sessionIndex"] == 3
     assert w2_data["title"] == "進階芭蕾美姿專班 (第 3 堂)"
 
-    w3_resp = client.get("/api/v1/sessions/session-reindex-w3")
+    w3_resp = staff_client.get("/api/v1/sessions/session-reindex-w3")
     assert w3_resp.status_code == 200
     w3_data = w3_resp.json()
     assert w3_data["sessionIndex"] == 4
@@ -291,14 +291,14 @@ def test_chronological_session_reindexing(client: TestClient):
         "title": "進階芭蕾美姿專班 (第 1 堂)",
         "venueName": "敦南排練室",
     }
-    resp3 = client.post("/api/v1/sessions", json=interstitial_session)
+    resp3 = staff_client.post("/api/v1/sessions", json=interstitial_session)
     assert resp3.status_code == 201
     created_inter = resp3.json()
     assert created_inter["sessionIndex"] == 3
     assert created_inter["title"] == "進階芭蕾美姿專班 (第 3 堂)"
 
     # Verify all 5 sessions are strictly sequenced from 1 to 5
-    sessions_overview = client.get("/api/v1/sessions").json()
+    sessions_overview = staff_client.get("/api/v1/sessions").json()
     course_sessions = [s for s in sessions_overview if s.get("courseId") == "course-reindex-1"]
     course_sessions.sort(key=lambda s: (s["date"], s["startTime"]))
     assert len(course_sessions) == 5
@@ -310,7 +310,7 @@ def test_chronological_session_reindexing(client: TestClient):
         assert f"第 {idx} 堂" in s["title"]
 
 
-def test_delete_session_and_cascade_reindex(client: TestClient, db_session: Session):
+def test_delete_session_and_cascade_reindex(staff_client: TestClient, db_session: Session):
     """Test deleting a session within a course:
     - Creates a course and 3 sessions in batch
     - Adds student enrollments (which automatically populates attendance records)
@@ -320,7 +320,7 @@ def test_delete_session_and_cascade_reindex(client: TestClient, db_session: Sess
     - Verifies deleting non-existent session returns 404
     """
     # 1. Create a course
-    c_resp = client.post("/api/v1/courses", json={
+    c_resp = staff_client.post("/api/v1/courses", json={
         "id": "course-del-reindex-1",
         "title": "週六古典芭蕾精修班",
         "totalSessions": 3,
@@ -328,14 +328,14 @@ def test_delete_session_and_cascade_reindex(client: TestClient, db_session: Sess
     assert c_resp.status_code == 201
 
     # 2. Create a student and enroll in course (which will auto-populate attendance for sessions)
-    s_resp = client.post("/api/v1/students", json={
+    s_resp = staff_client.post("/api/v1/students", json={
         "id": "stu-del-reindex-1",
         "name": "張芷晴",
         "phone": "0988-123-456",
     })
     assert s_resp.status_code == 201
 
-    enr_resp = client.post("/api/v1/courses/course-del-reindex-1/students", json={
+    enr_resp = staff_client.post("/api/v1/courses/course-del-reindex-1/students", json={
         "studentId": "stu-del-reindex-1",
     })
     assert enr_resp.status_code == 201
@@ -375,23 +375,23 @@ def test_delete_session_and_cascade_reindex(client: TestClient, db_session: Sess
             },
         ]
     }
-    b_resp = client.post("/api/v1/sessions/batch", json=batch_payload)
+    b_resp = staff_client.post("/api/v1/sessions/batch", json=batch_payload)
     assert b_resp.status_code == 201
 
     # Verify session 2 has attendance record
-    att2_resp = client.get("/api/v1/sessions/session-del-w2/attendance")
+    att2_resp = staff_client.get("/api/v1/sessions/session-del-w2/attendance")
     assert att2_resp.status_code == 200
     assert len(att2_resp.json()) == 1
 
     # 4. Delete the 2nd session
-    del_resp = client.delete("/api/v1/sessions/session-del-w2")
+    del_resp = staff_client.delete("/api/v1/sessions/session-del-w2")
     assert del_resp.status_code == 200
     del_data = del_resp.json()
     assert del_data["success"] is True
     assert "課堂【週六古典芭蕾精修班 (第 2 堂)】及所屬出勤紀錄已安全刪除" in del_data["message"]
 
     # 5. Verify the 2nd session is deleted
-    get2_resp = client.get("/api/v1/sessions/session-del-w2")
+    get2_resp = staff_client.get("/api/v1/sessions/session-del-w2")
     assert get2_resp.status_code == 404
 
     # 6. Verify associated attendance records for session 2 are deleted
@@ -401,20 +401,20 @@ def test_delete_session_and_cascade_reindex(client: TestClient, db_session: Sess
     assert len(remaining_att) == 0
 
     # 7. Verify remaining sessions in the course are re-indexed to 1 and 2
-    w1_resp = client.get("/api/v1/sessions/session-del-w1")
+    w1_resp = staff_client.get("/api/v1/sessions/session-del-w1")
     assert w1_resp.status_code == 200
     w1_data = w1_resp.json()
     assert w1_data["sessionIndex"] == 1
     assert w1_data["title"] == "週六古典芭蕾精修班 (第 1 堂)"
 
-    w3_resp = client.get("/api/v1/sessions/session-del-w3")
+    w3_resp = staff_client.get("/api/v1/sessions/session-del-w3")
     assert w3_resp.status_code == 200
     w3_data = w3_resp.json()
     assert w3_data["sessionIndex"] == 2
     assert w3_data["title"] == "週六古典芭蕾精修班 (第 2 堂)"
 
     # 8. Verify deleting non-existent session returns 404
-    non_existent_resp = client.delete("/api/v1/sessions/non-existent-session-id")
+    non_existent_resp = staff_client.delete("/api/v1/sessions/non-existent-session-id")
     assert non_existent_resp.status_code == 404
     assert "查無此課堂 (Session ID: non-existent-session-id)" in non_existent_resp.json()["detail"]
 

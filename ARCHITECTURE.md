@@ -204,6 +204,25 @@ npm run validate:pr
 | **後端業務邏輯服務** | [`apps/api/services/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/) |
 | **後端 Pytest 整合測試** | [`apps/api/tests/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/tests/) |
 
+### 5.1 API 存取權限 (API Access Rules)
+
+`/api/v1` 與 `/api` 兩個掛載點規則相同。未帶 token 或 token 無效回 `401`，角色不符回 `403`。相依函式位於 `apps/api/services/auth_service.py`。
+
+| 端點 | 可存取者 | 相依函式 |
+| :--- | :--- | :--- |
+| `/sessions/*`（含出勤、簽到、請假）、`/courses/*`、`/system/reset` | 教師、管理員 | `require_teacher_or_admin`（router 層級） |
+| `POST /system/reconcile-tickets` | 管理員 | `require_admin` |
+| `GET /students`、`POST /students`、`PUT` / `DELETE /students/{student_id}` | 教師、管理員 | `require_teacher_or_admin` |
+| `GET /students/{student_id}`、`GET /students/{student_id}/attendance` | 教師、管理員；已綁定的學員僅限本人 | `require_staff_or_own_student` |
+| `/ticket-packs/*` | 管理員 | `require_admin` |
+| `/public/schedule-polls/{token}`、`GET /teacher-profiles`、`GET /teacher-profiles/{profile_id}` | 公開 | 無 |
+
+- 學員查詢他人或不存在的 id 一律回相同的 `403`；學員讀取本人資料時，回應中的 `notes`（教師備註）為 `null`。
+- `GET /students/{student_id}/attendance` 回傳該學員的上課歷程，依課堂日期與開始時間由新到舊排序，略過課堂已不存在的紀錄，不含簽名、備註與費用，並帶 `Cache-Control: no-store`。
+- 期班批次匯入 (`POST /courses/{course_id}/students/batch-import`) 僅在呼叫者為管理員時建立初始票卡。
+- `get_current_user_optional` 回傳的 `User` 已自 session 分離；要修改使用者的端點須重新查詢。
+- `apps/api/tests/test_access_control.py` 逐一檢查上述受保護 router 的實際路由，新增端點須同時登錄其權限類別。
+
 ---
 
 ## 6. Responsive Breakpoint System
@@ -280,7 +299,7 @@ Triple Dream Ballet 專案針對教室 iPad 現場與學員/老師手機端實�
 1. **冪等回填保證 (`backfill_course_enrollments`)**：
    - 於 `apps/api/database.py` 中實現冪等回填函式，僅供遷移時手動呼叫；`init_db()` 不會執行，避免已移出名冊但保有歷史出勤的學員於重啟後被重新註冊。
    - 透過 `INSERT INTO course_enrollments ... SELECT ... FROM attendance_records a JOIN class_sessions s ... WHERE NOT EXISTS (...)` 語法，將既有出勤紀錄之學員自動補齊為期班註冊。
-   - 票卡對帳 `reconcile_student_ticket_packs` 同樣不在啟動時執行，僅由 `POST /api/v1/system/reconcile-tickets` 手動觸發；執行時會依出勤紀錄重算剩餘堂數，覆寫手動調整的結果。
+   - 票卡對帳 `reconcile_student_ticket_packs` 同樣不在啟動時執行，僅由管理員以 `POST /api/v1/system/reconcile-tickets` 手動觸發；執行時會依出勤紀錄重算剩餘堂數，覆寫手動調整的結果。
 2. **生產環境零停機、零資料遺失**：
    - 不修改亦不刪除任何既有 `attendance_records` 資料行。
    - 所有歷史手寫簽名 Base64 圖檔、請假申請理由、扣堂紀錄與時間戳記 100% 完整保留。

@@ -6,10 +6,11 @@ import logging
 import sqlite3
 from typing import List
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from database import Session, get_db
 from models.student import Student, TicketPack
 from models.user import User
+from schemas.attendance import StudentAttendanceHistoryResponse
 from schemas.student import (
     StudentCreate,
     StudentUpdate,
@@ -19,14 +20,23 @@ from schemas.student import (
     TicketPackExtendRequest,
     TicketPackAdjustRequest,
 )
-from services.auth_service import require_admin
+from services.attendance_service import AttendanceService
+from services.auth_service import (
+    require_admin,
+    require_staff_or_own_student,
+    require_teacher_or_admin,
+)
 from services.ticket_service import TicketService
 
 router = APIRouter(tags=["Students & Ticket Packs"])
 logger = logging.getLogger(__name__)
 
 
-@router.get("/students", response_model=List[StudentResponse])
+@router.get(
+    "/students",
+    response_model=List[StudentResponse],
+    dependencies=[Depends(require_teacher_or_admin)],
+)
 def get_students(db: Session = Depends(get_db)):
     """Fetch all students enriched with active ticket pack and expiration status."""
     students = db.query(Student).all()
@@ -57,7 +67,12 @@ def get_students(db: Session = Depends(get_db)):
     return result
 
 
-@router.post("/students", response_model=StudentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/students",
+    response_model=StudentResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_teacher_or_admin)],
+)
 def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
     """Register a new student.
 
@@ -128,8 +143,14 @@ def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/students/{student_id}", response_model=StudentResponse)
-def get_student_by_id(student_id: str, db: Session = Depends(get_db)):
-    """Get student profile by ID."""
+def get_student_by_id(
+    student_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff_or_own_student),
+):
+    """Get student profile by ID. Staff read any student; a linked student reads only their own
+    record, in which the staff notes are null.
+    """
     student = db.get(Student, student_id)
     if not student:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
@@ -148,7 +169,7 @@ def get_student_by_id(student_id: str, db: Session = Depends(get_db)):
         emergency_contact=student.emergency_contact,
         line_user_id=student.line_user_id,
         avatar_url=student.avatar_url,
-        notes=student.notes,
+        notes=None if current_user.role == "student" else student.notes,
         registered_at=student.registered_at,
         active_pack=pack_resp,
         days_until_expiry=enriched["days_until_expiry"],
@@ -158,7 +179,29 @@ def get_student_by_id(student_id: str, db: Session = Depends(get_db)):
     )
 
 
-@router.put("/students/{student_id}", response_model=StudentResponse)
+@router.get(
+    "/students/{student_id}/attendance",
+    response_model=List[StudentAttendanceHistoryResponse],
+    dependencies=[Depends(require_staff_or_own_student)],
+)
+def get_student_attendance_history(
+    student_id: str, response: Response, db: Session = Depends(get_db)
+):
+    """A student's class history, newest class first. Staff read any student; a linked student
+    reads only their own.
+    """
+    if not db.get(Student, student_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
+    response.headers["Cache-Control"] = "no-store"
+    history = AttendanceService.get_student_history(db, student_id)
+    return [StudentAttendanceHistoryResponse.model_validate(item) for item in history]
+
+
+@router.put(
+    "/students/{student_id}",
+    response_model=StudentResponse,
+    dependencies=[Depends(require_teacher_or_admin)],
+)
 def update_student(student_id: str, payload: StudentUpdate, db: Session = Depends(get_db)):
     """Update student details (name, phone, notes). Validates phone uniqueness."""
     with db.write_lock():
@@ -223,7 +266,11 @@ def update_student(student_id: str, payload: StudentUpdate, db: Session = Depend
     )
 
 
-@router.delete("/students/{student_id}", status_code=status.HTTP_200_OK)
+@router.delete(
+    "/students/{student_id}",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_teacher_or_admin)],
+)
 def delete_student(student_id: str, db: Session = Depends(get_db)):
     """Delete a student and cascade-remove associated tickets and attendance records."""
     with db.write_lock():

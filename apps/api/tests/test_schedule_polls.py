@@ -1725,7 +1725,9 @@ def test_links_follow_enrollment_changes_and_removed_student_link_is_404(
     assert _public_vote(client, tokens["stu-poll-2"], ["roster-poll-s1"]).status_code == 200
     assert _links(client, teacher_headers, "roster-poll")["respondedCount"] == 1
 
-    removed = client.delete(f"/api/v1/courses/{COURSE_1}/students/stu-poll-2")
+    removed = client.delete(
+        f"/api/v1/courses/{COURSE_1}/students/stu-poll-2", headers=teacher_headers
+    )
     assert removed.status_code == 200, removed.text
 
     third = _links(client, teacher_headers, "roster-poll")
@@ -2159,7 +2161,9 @@ def test_public_link_404_bodies_identical_and_carry_no_count(
 
     deleted = client.delete(f"{POLLS_URL}/nf-del-poll", headers=teacher_headers)
     assert deleted.status_code == 204
-    removed = client.delete(f"/api/v1/courses/{COURSE_1}/students/stu-poll-2")
+    removed = client.delete(
+        f"/api/v1/courses/{COURSE_1}/students/stu-poll-2", headers=teacher_headers
+    )
     assert removed.status_code == 200, removed.text
 
     responses = []

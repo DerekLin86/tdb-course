@@ -61,6 +61,14 @@
     </div>
   </header>
 
+  @if (state.rosterLoadError(); as msg) {
+    <app-dismissible-alert
+      [message]="msg"
+      dismissLabel="關閉資料載入錯誤訊息"
+      (dismissed)="state.rosterLoadError.set(null)"
+    />
+  }
+
   <!-- 教室學員簽到區域 -->
   <section class="roster-section">
     <div class="section-heading">

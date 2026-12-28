@@ -14,6 +14,8 @@ import { BALLET_API_BASE_URL } from './ballet-api.service';
 
 export const AUTH_TOKEN_STORAGE_KEY = 'tdb_auth_token_v1';
 export const AUTH_USER_STORAGE_KEY = 'tdb_auth_user_v1';
+/** BalletStateService 之名冊快取；含學員個資，登出時一併移除 */
+export const BALLET_STATE_STORAGE_KEY = 'triple_d_ballet_state_v1';
 
 @Injectable({
   providedIn: 'root'
@@ -25,6 +27,8 @@ export class AuthService {
   // Signals
   readonly currentUser = signal<User | null>(this.loadStoredUser());
   readonly token = signal<string | null>(this.loadStoredToken());
+  /** 登入因過期而被清除；登入頁據此顯示提示，重新登入或登出後重設 */
+  readonly sessionExpired = signal<boolean>(false);
 
   readonly isAuthenticated = computed<boolean>(() => !!this.currentUser());
   readonly currentRole = computed<UserRole | null>(() => this.currentUser()?.role ?? null);
@@ -50,6 +54,13 @@ export class AuthService {
     return '/login';
   });
 
+  constructor() {
+    // 有使用者但無 token 時無法通過任何 API 驗證，視同登入已過期
+    if (this.currentUser() && !this.token()) {
+      this.expireSession(null);
+    }
+  }
+
   private loadStoredToken(): string | null {
     if (typeof window === 'undefined' || !window.localStorage) return null;
     return localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
@@ -67,6 +78,7 @@ export class AuthService {
   }
 
   private saveSession(token: string, user: User): void {
+    this.sessionExpired.set(false);
     this.token.set(token);
     this.currentUser.set(user);
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -81,6 +93,8 @@ export class AuthService {
     if (typeof window !== 'undefined' && window.localStorage) {
       localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
       localStorage.removeItem(AUTH_USER_STORAGE_KEY);
+      // 登出時 BalletStateService 不一定已建立，故於此移除；無 API 之單機模式保留本地資料
+      if (this.http) localStorage.removeItem(BALLET_STATE_STORAGE_KEY);
     }
   }
 
@@ -203,6 +217,18 @@ export class AuthService {
 
   logout(): void {
     this.clearSession();
+    this.sessionExpired.set(false);
+  }
+
+  /**
+   * 伺服器拒絕 rejectedToken（未帶 token 時為 null）後清除 session 並標記過期。
+   * 該 token 已非目前 token，或本來就未登入時不做任何事並回傳 false。
+   */
+  expireSession(rejectedToken: string | null): boolean {
+    if (rejectedToken !== this.token() || (!rejectedToken && !this.currentUser())) return false;
+    this.clearSession();
+    this.sessionExpired.set(true);
+    return true;
   }
 
   fetchCurrentUser(): Observable<User> {

@@ -22,6 +22,14 @@
     />
   }
 
+  @if (state.rosterLoadError(); as msg) {
+    <app-dismissible-alert
+      [message]="msg"
+      dismissLabel="關閉資料載入錯誤訊息"
+      (dismissed)="state.rosterLoadError.set(null)"
+    />
+  }
+
   <!-- 期班層級：期班切換與全期營運統計 -->
   <div class="scope-block scope-course">
     <div class="scope-toolbar">

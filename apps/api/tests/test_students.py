@@ -63,13 +63,13 @@ def _add_pack(
     return pack
 
 
-def test_create_student(client: TestClient):
+def test_create_student(staff_client: TestClient):
     payload = {
         "name": "王美玲",
         "phone": "0923-456-789",
         "notes": "膝蓋舊傷，動作適度",
     }
-    resp = client.post("/api/v1/students", json=payload)
+    resp = staff_client.post("/api/v1/students", json=payload)
     assert resp.status_code in [200, 201]
     data = resp.json()
     assert data["name"] == "王美玲"
@@ -77,8 +77,8 @@ def test_create_student(client: TestClient):
     assert "id" in data
 
 
-def test_list_students_with_pack_enrichment(client: TestClient, seed_student: Student, seed_pack: TicketPack):
-    resp = client.get("/api/v1/students")
+def test_list_students_with_pack_enrichment(staff_client: TestClient, seed_student: Student, seed_pack: TicketPack):
+    resp = staff_client.get("/api/v1/students")
     assert resp.status_code == 200
     students = resp.json()
     assert len(students) >= 1
@@ -93,8 +93,8 @@ def test_list_students_with_pack_enrichment(client: TestClient, seed_student: St
     assert target["isNearExpiry"] is False
 
 
-def test_get_student_by_id(client: TestClient, seed_student: Student, seed_pack: TicketPack):
-    resp = client.get(f"/api/v1/students/{seed_student.id}")
+def test_get_student_by_id(staff_client: TestClient, seed_student: Student, seed_pack: TicketPack):
+    resp = staff_client.get(f"/api/v1/students/{seed_student.id}")
     assert resp.status_code == 200
     data = resp.json()
     assert data["id"] == seed_student.id
@@ -164,7 +164,7 @@ def test_extend_pack_expiry_reactivates_expired_pack(
     assert data["expiryDate"] > expired_date
 
 
-def test_near_expiry_flag_boundary(client: TestClient, db_session: Session, seed_student: Student):
+def test_near_expiry_flag_boundary(staff_client: TestClient, db_session: Session, seed_student: Student):
     # A pack expiring in 10 days is not flagged: isNearExpiry stays False, daysUntilExpiry None
     near_date = (date.today() + timedelta(days=10)).strftime("%Y-%m-%d")
     pack = TicketPack(
@@ -181,7 +181,7 @@ def test_near_expiry_flag_boundary(client: TestClient, db_session: Session, seed
     db_session.add(pack)
     db_session.commit()
 
-    resp = client.get("/api/v1/students")
+    resp = staff_client.get("/api/v1/students")
     assert resp.status_code == 200
     target = next((s for s in resp.json() if s["id"] == seed_student.id), None)
     assert target is not None
@@ -189,12 +189,12 @@ def test_near_expiry_flag_boundary(client: TestClient, db_session: Session, seed
     assert target["daysUntilExpiry"] is None
 
 
-def test_update_student(client: TestClient, seed_student: Student):
+def test_update_student(staff_client: TestClient, seed_student: Student):
     payload = {
         "name": "陳秀琴 (進階班)",
         "notes": "具備芭蕾足尖基礎",
     }
-    resp = client.put(f"/api/v1/students/{seed_student.id}", json=payload)
+    resp = staff_client.put(f"/api/v1/students/{seed_student.id}", json=payload)
     assert resp.status_code == 200
     data = resp.json()
     assert data["name"] == "陳秀琴 (進階班)"
@@ -202,7 +202,7 @@ def test_update_student(client: TestClient, seed_student: Student):
     assert data["phone"] == seed_student.phone
 
 
-def test_delete_student(client: TestClient, db_session: Session):
+def test_delete_student(staff_client: TestClient, db_session: Session):
     # 先建立一位獨立學員
     new_student = Student(
         id="stu-to-delete",
@@ -213,12 +213,12 @@ def test_delete_student(client: TestClient, db_session: Session):
     db_session.add(new_student)
     db_session.commit()
 
-    resp = client.delete(f"/api/v1/students/{new_student.id}")
+    resp = staff_client.delete(f"/api/v1/students/{new_student.id}")
     assert resp.status_code == 200
     assert resp.json()["success"] is True
 
     # 再次查詢確認已不存在
-    get_resp = client.get(f"/api/v1/students/{new_student.id}")
+    get_resp = staff_client.get(f"/api/v1/students/{new_student.id}")
     assert get_resp.status_code == 404
 
 
@@ -263,7 +263,7 @@ def test_purchase_ticket_pack_with_explicit_id(client: TestClient, seed_student:
     assert data["status"] == "active"
 
 
-def test_student_response_multi_pack_enrichment(client: TestClient, db_session: Session, seed_student: Student):
+def test_student_response_multi_pack_enrichment(staff_client: TestClient, db_session: Session, seed_student: Student):
     today = date.today()
     future_date_1 = (today + timedelta(days=20)).strftime("%Y-%m-%d")
     future_date_2 = (today + timedelta(days=50)).strftime("%Y-%m-%d")
@@ -319,7 +319,7 @@ def test_student_response_multi_pack_enrichment(client: TestClient, db_session: 
     db_session.add(pack4)
     db_session.commit()
 
-    resp = client.get(f"/api/v1/students/{seed_student.id}")
+    resp = staff_client.get(f"/api/v1/students/{seed_student.id}")
     assert resp.status_code == 200
     data = resp.json()
     assert data["totalRemainingCount"] == 14
@@ -331,7 +331,7 @@ def test_student_response_multi_pack_enrichment(client: TestClient, db_session: 
     assert "pack-multi-3" in pack_ids
     assert "pack-multi-4" in pack_ids
 
-    list_resp = client.get("/api/v1/students")
+    list_resp = staff_client.get("/api/v1/students")
     assert list_resp.status_code == 200
     target = next((s for s in list_resp.json() if s["id"] == seed_student.id), None)
     assert target is not None
@@ -339,13 +339,13 @@ def test_student_response_multi_pack_enrichment(client: TestClient, db_session: 
     assert len(target["ticketPacks"]) == 4
 
 
-def test_create_student_without_phone(client: TestClient):
+def test_create_student_without_phone(staff_client: TestClient):
     """Student can be registered without phone (phone=None, returns 201)."""
     payload = {
         "name": "無電話學員A",
         "notes": "未提供電話",
     }
-    resp = client.post("/api/v1/students", json=payload)
+    resp = staff_client.post("/api/v1/students", json=payload)
     assert resp.status_code in [200, 201]
     data = resp.json()
     assert data["name"] == "無電話學員A"
@@ -353,13 +353,13 @@ def test_create_student_without_phone(client: TestClient):
     assert "id" in data
 
 
-def test_multiple_students_without_phone_do_not_collide(client: TestClient):
+def test_multiple_students_without_phone_do_not_collide(staff_client: TestClient):
     """Multiple students registered with phone=None or empty string do not collide."""
     payload1 = {
         "name": "無電話學員1",
         "phone": "",
     }
-    resp1 = client.post("/api/v1/students", json=payload1)
+    resp1 = staff_client.post("/api/v1/students", json=payload1)
     assert resp1.status_code in [200, 201]
     data1 = resp1.json()
     assert data1["phone"] is None
@@ -368,32 +368,32 @@ def test_multiple_students_without_phone_do_not_collide(client: TestClient):
         "name": "無電話學員2",
         "phone": None,
     }
-    resp2 = client.post("/api/v1/students", json=payload2)
+    resp2 = staff_client.post("/api/v1/students", json=payload2)
     assert resp2.status_code in [200, 201]
     data2 = resp2.json()
     assert data2["phone"] is None
     assert data1["id"] != data2["id"]
 
 
-def test_student_emergency_contact_lifecycle(client: TestClient):
+def test_student_emergency_contact_lifecycle(staff_client: TestClient):
     """Emergency contact can be set on creation, updated, and cleared."""
     payload = {
         "name": "緊急聯絡人測試學員",
         "phone": "0933-999-888",
         "emergencyContact": "0911-222-333 (女兒)",
     }
-    resp = client.post("/api/v1/students", json=payload)
+    resp = staff_client.post("/api/v1/students", json=payload)
     assert resp.status_code in [200, 201]
     student_id = resp.json()["id"]
     assert resp.json()["emergencyContact"] == "0911-222-333 (女兒)"
 
     # Query by ID
-    get_resp = client.get(f"/api/v1/students/{student_id}")
+    get_resp = staff_client.get(f"/api/v1/students/{student_id}")
     assert get_resp.status_code == 200
     assert get_resp.json()["emergencyContact"] == "0911-222-333 (女兒)"
 
     # Update emergency contact
-    update_resp = client.put(
+    update_resp = staff_client.put(
         f"/api/v1/students/{student_id}",
         json={"emergencyContact": "0944-555-666 (配偶)"},
     )
@@ -401,7 +401,7 @@ def test_student_emergency_contact_lifecycle(client: TestClient):
     assert update_resp.json()["emergencyContact"] == "0944-555-666 (配偶)"
 
     # Clear emergency contact
-    clear_resp = client.put(
+    clear_resp = staff_client.put(
         f"/api/v1/students/{student_id}",
         json={"emergencyContact": ""},
     )
@@ -418,18 +418,18 @@ def _adjust(client: TestClient, pack_id: str, delta, headers: Dict[str, str]):
 
 
 def test_adjust_pack_plus_one_below_total(
-    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+    staff_client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
 ):
     pack = _add_pack(db_session, seed_student.id, "pack-adj-1", 5, 3, 30, "active")
 
-    resp = _adjust(client, pack.id, 1, _auth(users["admin"]))
+    resp = _adjust(staff_client, pack.id, 1, _auth(users["admin"]))
     assert resp.status_code == 200
     data = resp.json()
     assert data["remainingCount"] == 4
     assert data["totalCount"] == 5
     assert data["status"] == "active"
 
-    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    student_resp = staff_client.get(f"/api/v1/students/{seed_student.id}")
     assert student_resp.json()["totalRemainingCount"] == 4
 
 
@@ -489,14 +489,14 @@ def test_adjust_pack_minus_one_down_to_depleted(
 
 
 def test_adjust_pack_minus_one_at_zero_returns_400(
-    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+    staff_client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
 ):
     pack = _add_pack(db_session, seed_student.id, "pack-adj-zero", 5, 0, 30, "depleted")
 
-    resp = _adjust(client, pack.id, -1, _auth(users["admin"]))
+    resp = _adjust(staff_client, pack.id, -1, _auth(users["admin"]))
     assert resp.status_code == 400
 
-    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    student_resp = staff_client.get(f"/api/v1/students/{seed_student.id}")
     target = next(p for p in student_resp.json()["ticketPacks"] if p["id"] == pack.id)
     assert target["remainingCount"] == 0
     assert target["status"] == "depleted"
@@ -520,6 +520,7 @@ def test_adjust_unknown_pack_returns_404(client: TestClient, users: Dict[str, Us
 @pytest.mark.parametrize("role, expected_status", ROLE_DENIALS)
 def test_adjust_pack_requires_admin(
     client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_student: Student,
     users: Dict[str, User],
@@ -531,7 +532,7 @@ def test_adjust_pack_requires_admin(
     resp = _adjust(client, pack.id, 1, _role_headers(users, role))
     assert resp.status_code == expected_status
 
-    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    student_resp = staff_client.get(f"/api/v1/students/{seed_student.id}")
     target = next(p for p in student_resp.json()["ticketPacks"] if p["id"] == pack.id)
     assert target["remainingCount"] == 3
 
@@ -539,6 +540,7 @@ def test_adjust_pack_requires_admin(
 @pytest.mark.parametrize("role, expected_status", ROLE_DENIALS)
 def test_purchase_ticket_pack_requires_admin(
     client: TestClient,
+    staff_client: TestClient,
     seed_student: Student,
     users: Dict[str, User],
     role: Optional[str],
@@ -554,13 +556,14 @@ def test_purchase_ticket_pack_requires_admin(
     resp = client.post("/api/v1/ticket-packs", json=payload, headers=_role_headers(users, role))
     assert resp.status_code == expected_status
 
-    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    student_resp = staff_client.get(f"/api/v1/students/{seed_student.id}")
     assert student_resp.json()["ticketPacks"] == []
 
 
 @pytest.mark.parametrize("role, expected_status", ROLE_DENIALS)
 def test_extend_ticket_pack_requires_admin(
     client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_student: Student,
     users: Dict[str, User],
@@ -575,7 +578,7 @@ def test_extend_ticket_pack_requires_admin(
     )
     assert resp.status_code == expected_status
 
-    student_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    student_resp = staff_client.get(f"/api/v1/students/{seed_student.id}")
     target = next(p for p in student_resp.json()["ticketPacks"] if p["id"] == pack.id)
     assert target["expiryDate"] == original_expiry
 
@@ -641,18 +644,18 @@ def _student_named(db_session: Session, name: str) -> Optional[Student]:
 
 
 def test_create_student_without_phone_on_phone_required_schema_returns_400(
-    client: TestClient, db_session: Session
+    staff_client: TestClient, db_session: Session
 ):
     """A database whose students.phone is still NOT NULL reports a fixable 400."""
     _rebuild_students_table(db_session, phone_def="TEXT NOT NULL UNIQUE")
 
-    resp = client.post("/api/v1/students", json={"name": "舊結構無電話學員"})
+    resp = staff_client.post("/api/v1/students", json={"name": "舊結構無電話學員"})
 
     assert resp.status_code == 400
     assert resp.json()["detail"] == "目前系統需填寫電話才能新增學員，請填寫電話後再試"
     assert _student_named(db_session, "舊結構無電話學員") is None
 
-    retry = client.post(
+    retry = staff_client.post(
         "/api/v1/students", json={"name": "舊結構無電話學員", "phone": "0955-111-222"}
     )
     assert retry.status_code == 201
@@ -660,7 +663,7 @@ def test_create_student_without_phone_on_phone_required_schema_returns_400(
 
 
 def test_create_student_unique_violation_at_commit_returns_409(
-    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    staff_client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ):
     """A phone inserted concurrently after the pre-check surfaces as 409 without SQLite text."""
     def _raise_unique() -> None:
@@ -668,14 +671,14 @@ def test_create_student_unique_violation_at_commit_returns_409(
 
     with monkeypatch.context() as patch:
         patch.setattr(db_session, "commit", _raise_unique)
-        resp = client.post(
+        resp = staff_client.post(
             "/api/v1/students", json={"name": "並行重複電話學員", "phone": "0955-333-444"}
         )
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == "電話號碼已存在"
 
-    follow_up = client.post(
+    follow_up = staff_client.post(
         "/api/v1/students", json={"name": "並行後續學員", "phone": "0955-333-555"}
     )
     assert follow_up.status_code == 201
@@ -683,12 +686,12 @@ def test_create_student_unique_violation_at_commit_returns_409(
 
 
 def test_create_student_other_integrity_error_returns_500(
-    client: TestClient, db_session: Session
+    staff_client: TestClient, db_session: Session
 ):
     """Integrity errors unrelated to phone or uniqueness are not reported as conflicts."""
     _rebuild_students_table(db_session, emergency_contact_def="TEXT NOT NULL")
 
-    resp = client.post(
+    resp = staff_client.post(
         "/api/v1/students", json={"name": "其他限制學員", "phone": "0955-555-666"}
     )
 
@@ -702,7 +705,7 @@ def test_create_student_other_integrity_error_returns_500(
 
 
 def test_create_student_non_integrity_error_is_not_reported_as_conflict(
-    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    staff_client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ):
     """Unexpected commit failures propagate instead of being converted to 409."""
     def _raise_runtime() -> None:
@@ -711,11 +714,11 @@ def test_create_student_non_integrity_error_is_not_reported_as_conflict(
     with monkeypatch.context() as patch:
         patch.setattr(db_session, "commit", _raise_runtime)
         with pytest.raises(RuntimeError):
-            client.post(
+            staff_client.post(
                 "/api/v1/students", json={"name": "非完整性錯誤學員", "phone": "0955-777-888"}
             )
 
-    follow_up = client.post(
+    follow_up = staff_client.post(
         "/api/v1/students", json={"name": "錯誤後續學員", "phone": "0955-777-999"}
     )
     assert follow_up.status_code == 201
@@ -774,7 +777,7 @@ def test_dual_pack_deduction_consumes_past_expiry_pack_first(
 
 
 def test_purchase_pack_writes_valid_expiry_date_not_blocking_use(
-    client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
+    staff_client: TestClient, db_session: Session, seed_student: Student, users: Dict[str, User]
 ):
     """A purchased pack stores a YYYY-MM-DD expiry date, is active and can be deducted from."""
     payload = {
@@ -784,14 +787,14 @@ def test_purchase_pack_writes_valid_expiry_date_not_blocking_use(
         "validityDays": 60,
         "pricePaid": 3000,
     }
-    resp = client.post("/api/v1/ticket-packs", json=payload, headers=_auth(users["admin"]))
+    resp = staff_client.post("/api/v1/ticket-packs", json=payload, headers=_auth(users["admin"]))
     assert resp.status_code in [200, 201]
     data = resp.json()
     assert datetime.strptime(data["expiryDate"], "%Y-%m-%d").strftime("%Y-%m-%d") == data["expiryDate"]
     assert data["status"] == "active"
     assert data["remainingCount"] == 5
 
-    profile = client.get(f"/api/v1/students/{seed_student.id}")
+    profile = staff_client.get(f"/api/v1/students/{seed_student.id}")
     assert profile.status_code == 200
     assert profile.json()["activePack"]["id"] == data["id"]
     assert profile.json()["totalRemainingCount"] == 5

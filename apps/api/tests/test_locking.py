@@ -14,6 +14,7 @@ from models.course import Course
 from models.course_enrollment import CourseEnrollment
 from models.session import ClassSession
 from models.student import Student, TicketPack
+from models.user import User
 from routers import courses, sessions, students
 from schemas.course_enrollment import (
     CourseEnrollmentBatchCreate,
@@ -265,7 +266,7 @@ def test_student_enrolled_during_session_creation_is_on_its_roster(
             "course-1",
             CourseEnrollmentBatchImportCreate(students=[{"name": "學員丙", "phone": "0900-000-003"}]),
             db=db,
-            current_user=None,
+            current_user=User(id="usr-teacher", display_name="測試教師", role="teacher"),
         ),
     ],
     ids=["single", "batch", "import"],
@@ -312,7 +313,7 @@ MISSING_ROW_CASES = [
     ids=[f"{c[0]} {c[1]} without {c[5]}" for c in MISSING_ROW_CASES],
 )
 def test_row_deleted_after_load_is_not_written_back(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     method: str,
     path: str,
@@ -326,7 +327,7 @@ def test_row_deleted_after_load_is_not_written_back(
     assert db_session.get(model, row_id) is not None
     _delete_behind_session(db_session, model.__tablename__, row_id)
 
-    resp = client.request(method, f"/api/v1/{path}", json=body)
+    resp = staff_client.request(method, f"/api/v1/{path}", json=body)
     db_session.commit()
 
     assert resp.status_code == status

@@ -45,6 +45,16 @@ describe('UserManagementComponent', () => {
     expect(component.pendingCount()).toBe(1);
   });
 
+  it('名冊載入失敗時以 role="alert" 顯示錯誤', () => {
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('app-dismissible-alert')).toBeNull();
+
+    TestBed.inject(BalletStateService).rosterLoadError.set('名冊與課堂資料載入失敗，請稍後再試');
+    fixture.detectChanges();
+
+    expect(host.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('名冊與課堂資料載入失敗');
+  });
+
   it('activeFilter 切換為 pending 應僅列出未綁定帳號', () => {
     component.activeFilter.set('pending');
     expect(component.filteredUsers().length).toBe(1);

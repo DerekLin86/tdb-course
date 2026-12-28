@@ -9,7 +9,7 @@ from typing import Dict, List, Tuple
 from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
-from database import Session, select
+from database import Session, SessionLocal, init_db, select
 from models.session import ClassSession
 from models.student import Student, TicketPack
 from models.attendance import AttendanceRecord
@@ -60,9 +60,9 @@ def _create_students_with_attendance(
 # Section 1: 4-Person Break-Even Threshold Alert (isAtRisk) Combinations
 # ============================================================================
 
-def test_is_at_risk_0_students(client: TestClient, db_session: Session, seed_session: ClassSession):
+def test_is_at_risk_0_students(staff_client: TestClient, db_session: Session, seed_session: ClassSession):
     """0 students in DB/session: expectedAttendees=0 < 4 -> isAtRisk=True, profit=-2000."""
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     assert data["expectedAttendees"] == 0
@@ -81,12 +81,12 @@ def test_is_at_risk_0_students(client: TestClient, db_session: Session, seed_ses
     ("absent", 0, 1, True, -1500),
 ])
 def test_is_at_risk_1_student_all_statuses(
-    client: TestClient, db_session: Session, seed_session: ClassSession,
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession,
     status, expected_attendees, expected_billable, expected_at_risk, expected_profit
 ):
     """1 student across all 5 statuses: all must trigger isAtRisk=True."""
     _create_students_with_attendance(db_session, seed_session.id, [("stu-1p", status)])
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     assert data["expectedAttendees"] == expected_attendees
@@ -105,12 +105,12 @@ def test_is_at_risk_1_student_all_statuses(
     ([("s1", "absent"), ("s2", "leave_advance")], 0, 1, True, -1500),
 ])
 def test_is_at_risk_2_students_all_combinations(
-    client: TestClient, db_session: Session, seed_session: ClassSession,
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession,
     spec, expected_attendees, expected_billable, expected_at_risk, expected_profit
 ):
     """2 students across representative combinations: all must trigger isAtRisk=True."""
     _create_students_with_attendance(db_session, seed_session.id, spec)
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     assert data["expectedAttendees"] == expected_attendees
@@ -128,12 +128,12 @@ def test_is_at_risk_2_students_all_combinations(
     ([("s1", "leave_late"), ("s2", "leave_late"), ("s3", "leave_late")], 0, 3, True, -500),
 ])
 def test_is_at_risk_3_students_all_combinations(
-    client: TestClient, db_session: Session, seed_session: ClassSession,
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession,
     spec, expected_attendees, expected_billable, expected_at_risk, expected_profit
 ):
     """3 students across combinations: expectedAttendees <= 3 -> isAtRisk=True."""
     _create_students_with_attendance(db_session, seed_session.id, spec)
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     assert data["expectedAttendees"] == expected_attendees
@@ -157,12 +157,12 @@ def test_is_at_risk_3_students_all_combinations(
     ([("s1", "attended"), ("s2", "attended"), ("s3", "leave_late"), ("s4", "absent")], 2, 4, True, 0),
 ])
 def test_is_at_risk_4_students_boundary(
-    client: TestClient, db_session: Session, seed_session: ClassSession,
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession,
     spec, expected_attendees, expected_billable, expected_at_risk, expected_profit
 ):
     """4 students boundary test: confirms exact threshold behavior at 4 students."""
     _create_students_with_attendance(db_session, seed_session.id, spec)
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     assert data["expectedAttendees"] == expected_attendees
@@ -182,12 +182,12 @@ def test_is_at_risk_4_students_boundary(
     ([("s1", "attended"), ("s2", "attended"), ("s3", "attended"), ("s4", "leave_late"), ("s5", "leave_late")], 3, 5, True, 500),
 ])
 def test_is_at_risk_5_students_combinations(
-    client: TestClient, db_session: Session, seed_session: ClassSession,
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession,
     spec, expected_attendees, expected_billable, expected_at_risk, expected_profit
 ):
     """5 students combinations testing positive profit alongside at-risk alerts."""
     _create_students_with_attendance(db_session, seed_session.id, spec)
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     assert data["expectedAttendees"] == expected_attendees
@@ -197,7 +197,7 @@ def test_is_at_risk_5_students_combinations(
 
 
 def test_is_at_risk_10_students_full_combinations(
-    client: TestClient, db_session: Session, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession
 ):
     """10 students: 3 attended, 1 registered, 2 leave_late, 1 absent, 3 leave_advance."""
     spec = [
@@ -213,7 +213,7 @@ def test_is_at_risk_10_students_full_combinations(
         ("s10", "leave_advance"),
     ]
     _create_students_with_attendance(db_session, seed_session.id, spec)
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     # expectedAttendees = attended(3) + registered(1) = 4 -> NOT at risk
@@ -230,7 +230,7 @@ def test_is_at_risk_10_students_full_combinations(
 
 
 def test_adversarial_financial_leakage_across_sessions(
-    client: TestClient, db_session: Session, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession
 ):
     """ADVERSARIAL ATTACK:
     If a dance studio has 12 total registered students in the database,
@@ -257,7 +257,7 @@ def test_adversarial_financial_leakage_across_sessions(
         db_session.add(unrelated)
     db_session.commit()
 
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
 
@@ -275,7 +275,7 @@ def test_adversarial_financial_leakage_across_sessions(
 # ============================================================================
 
 def test_emergency_cancellation_atomic_refund_success(
-    client: TestClient, db_session: Session, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession
 ):
     """Normal atomic refund of multiple students with deducted tickets."""
     # Student 1: 5_class pack (remaining 3) -> attended (deducted 1)
@@ -314,7 +314,7 @@ def test_emergency_cancellation_atomic_refund_success(
     db_session.add_all([s1, p1, a1, s2, p2, a2, s3, p3, a3])
     db_session.commit()
 
-    resp = client.post(
+    resp = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/cancel-threshold",
         json={"reason": "未達4人開班門檻緊急順延停課"},
     )
@@ -343,7 +343,7 @@ def test_emergency_cancellation_atomic_refund_success(
 
 
 def test_emergency_cancellation_already_cancelled_session_status_code(
-    client: TestClient, db_session: Session, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession
 ):
     """ADVERSARIAL TEST:
     Cancelling an ALREADY CANCELLED session raises ValueError('該課堂已處於取消狀態').
@@ -352,7 +352,7 @@ def test_emergency_cancellation_already_cancelled_session_status_code(
     seed_session.status = "cancelled"
     db_session.commit()
 
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/cancel-threshold")
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/cancel-threshold")
     # Document HTTP status code defect:
     assert resp.status_code == 409
     assert resp.json()["detail"] == "該課堂已處於取消狀態"
@@ -429,7 +429,7 @@ def test_emergency_cancellation_non_atomic_commit_in_loop(
 
 
 def test_emergency_cancellation_student_without_ticket_pack(
-    client: TestClient, db_session: Session, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession
 ):
     """ADVERSARIAL TEST:
     Student has deducted_count=1 in attendance record, but NO TicketPack in DB.
@@ -444,7 +444,7 @@ def test_emergency_cancellation_student_without_ticket_pack(
     db_session.add_all([stu, att])
     db_session.commit()
 
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/cancel-threshold")
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/cancel-threshold")
     assert resp.status_code == 200
     data = resp.json()
     print(f"\n[NO-PACK REFUND COUNT]: {data['refundedCount']}")
@@ -630,8 +630,13 @@ def test_live_sqlite_database_lifecycle():
     """Stress-test against the live SQLite database file on disk without fixtures/mocks.
     Validates end-to-end integration across reset, leave threshold shift, emergency refund, and persistence.
     """
-    # Create a fresh TestClient without dependency_overrides, hitting live SQLite
-    live_client = TestClient(app)
+    # Create a fresh TestClient without dependency_overrides, hitting live SQLite as the seeded teacher
+    init_db(seed=True, force_seed=True)
+    with SessionLocal() as db:
+        teacher = db.get(User, "usr-teacher")
+        assert teacher is not None
+        token = AuthService.create_access_token(teacher)
+    live_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
 
     # 1. Reset database to seed data
     reset_resp = live_client.post("/api/v1/system/reset")

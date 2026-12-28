@@ -8,7 +8,7 @@ from models.student import Student, TicketPack
 from models.attendance import AttendanceRecord
 
 
-def test_breakeven_at_exact_4_students(client: TestClient, db_session: Session, seed_session: ClassSession):
+def test_breakeven_at_exact_4_students(staff_client: TestClient, db_session: Session, seed_session: ClassSession):
     """E-06: 4 expected attendees -> isAtRisk == False, net profit == 0."""
     for i in range(1, 11):
         stu = Student(id=f"stu-fin-{i}", name=f"學員{i}", phone=f"0900-000-00{i}", registered_at="2026-01-01")
@@ -26,7 +26,7 @@ def test_breakeven_at_exact_4_students(client: TestClient, db_session: Session, 
             db_session.add(att)
     db_session.commit()
 
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     assert data["expectedAttendees"] == 4
@@ -37,7 +37,7 @@ def test_breakeven_at_exact_4_students(client: TestClient, db_session: Session, 
     assert data["estimatedNetProfit"] == 0
 
 
-def test_under_threshold_triggers_risk_alert(client: TestClient, db_session: Session, seed_session: ClassSession):
+def test_under_threshold_triggers_risk_alert(staff_client: TestClient, db_session: Session, seed_session: ClassSession):
     """E-07: 3 expected attendees -> isAtRisk == True, net profit == -500."""
     for i in range(1, 11):
         stu = Student(id=f"stu-risk-{i}", name=f"學員{i}", phone=f"0900-000-10{i}", registered_at="2026-01-01")
@@ -55,7 +55,7 @@ def test_under_threshold_triggers_risk_alert(client: TestClient, db_session: Ses
             db_session.add(att)
     db_session.commit()
 
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     assert data["expectedAttendees"] == 3
@@ -66,7 +66,7 @@ def test_under_threshold_triggers_risk_alert(client: TestClient, db_session: Ses
 
 
 def test_financials_with_mixed_attendance_statuses(
-    client: TestClient, db_session: Session, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession
 ):
     """Mixed case: 2 attended, 2 registered, 1 late leave, 1 absent, 4 advance leaves."""
     statuses = [
@@ -97,7 +97,7 @@ def test_financials_with_mixed_attendance_statuses(
             db_session.add(att)
     db_session.commit()
 
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/financials")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
     assert resp.status_code == 200
     data = resp.json()
     # Expected attendees = registered (2) + attended (2) = 4
@@ -112,7 +112,7 @@ def test_financials_with_mixed_attendance_statuses(
 
 
 def test_cancel_session_refunds_all_deductions_atomically(
-    client: TestClient, db_session: Session, seed_session: ClassSession
+    staff_client: TestClient, db_session: Session, seed_session: ClassSession
 ):
     """E-08: Emergency cancellation atomically refunds all deducted tickets."""
     # Student A: Attended (deducted 1)
@@ -141,7 +141,7 @@ def test_cancel_session_refunds_all_deductions_atomically(
     db_session.commit()
 
     # Teacher triggers cancellation
-    resp = client.post(
+    resp = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/cancel-threshold",
         json={"reason": "人數不足4人開班門檻，順延停課避虧"},
     )

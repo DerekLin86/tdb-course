@@ -63,6 +63,7 @@ function staffPolls(): SchedulePoll[] {
 function createApiStub(): jasmine.SpyObj<BalletApiService> {
   const api = jasmine.createSpyObj<BalletApiService>('BalletApiService', [
     'getCourses', 'getStudents', 'getSessions', 'getSessionAttendance',
+    'getCourseStudents', 'getStudentById', 'getStudentAttendance',
     'getSchedulePolls', 'createSchedulePoll',
     'closeSchedulePoll', 'deleteSchedulePoll', 'getSchedulePollLinks', 'importPollSessions',
     'getSchedulePollById'
@@ -84,6 +85,9 @@ function createApiStub(): jasmine.SpyObj<BalletApiService> {
   api.getStudents.and.callFake(() => of(STUDENTS));
   api.getSessions.and.returnValue(of([]));
   api.getSessionAttendance.and.returnValue(of([]));
+  api.getCourseStudents.and.returnValue(of([]));
+  api.getStudentById.and.callFake(id => of(STUDENTS.find(s => s.id === id) as StudentWithActivePack));
+  api.getStudentAttendance.and.returnValue(of([]));
   api.getSchedulePolls.and.callFake(() => of(staffPolls()));
   return api;
 }
@@ -130,6 +134,19 @@ describe('SchedulePollComponent', () => {
     expect(options[0]).toContain('成人優雅芭蕾美姿體雕班｜冬季新班時段調查');
     expect(options[1]).toContain('已截止');
     expect(el.textContent).not.toContain('冬季成人優雅芭蕾新班開課時段意願調查');
+  });
+
+  it('名冊載入失敗時以 role="alert" 顯示錯誤，可關閉', () => {
+    const el = loginAs(TEACHER);
+    expect(el.querySelector('app-dismissible-alert')).toBeNull();
+
+    stateService.rosterLoadError.set('名冊與課堂資料載入失敗，請稍後再試');
+    fixture.detectChanges();
+    expect(el.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('名冊與課堂資料載入失敗');
+
+    el.querySelector<HTMLButtonElement>('app-dismissible-alert button')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector('app-dismissible-alert')).toBeNull();
   });
 
   it('should switch to teacher decision matrix view and display ranked slots with threshold status', () => {

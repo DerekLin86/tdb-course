@@ -9,7 +9,7 @@ from models.attendance import AttendanceRecord
 
 
 def test_successful_mode_a_kiosk_checkin(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -20,7 +20,7 @@ def test_successful_mode_a_kiosk_checkin(
         "studentId": seed_student.id,
         "signatureDataUrl": sample_signature,
     }
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
     assert resp.status_code == 200
     data = resp.json()
     assert data["success"] is True
@@ -30,13 +30,13 @@ def test_successful_mode_a_kiosk_checkin(
     assert data["record"]["signatureDataUrl"] == sample_signature
 
     # Verify student pack was decremented
-    resp_student = client.get("/api/v1/students")
+    resp_student = staff_client.get("/api/v1/students")
     stu_data = next((s for s in resp_student.json() if s["id"] == seed_student.id), None)
     assert stu_data["activePack"]["remainingCount"] == initial_remaining - 1
 
 
 def test_checkin_depletes_ticket_pack(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_session: ClassSession,
     seed_student: Student,
@@ -58,7 +58,7 @@ def test_checkin_depletes_ticket_pack(
     db_session.commit()
 
     payload = {"studentId": seed_student.id, "signatureDataUrl": sample_signature}
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
     assert resp.status_code == 200
 
     db_session.refresh(pack)
@@ -67,7 +67,7 @@ def test_checkin_depletes_ticket_pack(
 
 
 def test_checkin_with_zero_remaining_tickets_fails(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_session: ClassSession,
     seed_student: Student,
@@ -89,13 +89,13 @@ def test_checkin_with_zero_remaining_tickets_fails(
     db_session.commit()
 
     payload = {"studentId": seed_student.id, "signatureDataUrl": sample_signature}
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
     assert resp.status_code == 400
     assert "用罄" in resp.json()["detail"]
 
 
 def test_checkin_idempotency_prevents_double_deduction(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -104,22 +104,22 @@ def test_checkin_idempotency_prevents_double_deduction(
     """E-05: Duplicate check-ins do not deduct additional tickets."""
     payload = {"studentId": seed_student.id, "signatureDataUrl": sample_signature}
     # First check-in
-    resp1 = client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
+    resp1 = staff_client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
     assert resp1.status_code == 200
 
     # Second check-in
-    resp2 = client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
+    resp2 = staff_client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
     assert resp2.status_code == 200
     assert "已完成簽到" in resp2.json()["message"]
 
     # Balance was decremented only once (7 - 1 = 6)
-    resp_student = client.get("/api/v1/students")
+    resp_student = staff_client.get("/api/v1/students")
     stu_data = next((s for s in resp_student.json() if s["id"] == seed_student.id), None)
     assert stu_data["activePack"]["remainingCount"] == 6
 
 
 def test_store_and_retrieve_large_base64_signature(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -127,10 +127,10 @@ def test_store_and_retrieve_large_base64_signature(
     """E-10: 100KB+ Base64 PNG signature stored and retrieved without truncation."""
     large_signature = "data:image/png;base64," + ("A" * 100000)
     payload = {"studentId": seed_student.id, "signatureDataUrl": large_signature}
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
     assert resp.status_code == 200
 
-    resp_att = client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
+    resp_att = staff_client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
     assert resp_att.status_code == 200
     records = resp_att.json()
     record = next((r for r in records if r["studentId"] == seed_student.id), None)
@@ -139,18 +139,18 @@ def test_store_and_retrieve_large_base64_signature(
 
 
 def test_invalid_signature_rejected(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
 ):
     payload = {"studentId": seed_student.id, "signatureDataUrl": "invalid_format"}
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
     assert resp.status_code == 400
 
 
 def test_checkin_on_cancelled_session_fails(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_session: ClassSession,
     seed_student: Student,
@@ -161,6 +161,6 @@ def test_checkin_on_cancelled_session_fails(
     db_session.commit()
 
     payload = {"studentId": seed_student.id, "signatureDataUrl": sample_signature}
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/check-in", json=payload)
     assert resp.status_code == 400
     assert "已取消" in resp.json()["detail"] or "已停課" in resp.json()["detail"]

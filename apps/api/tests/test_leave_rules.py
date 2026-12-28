@@ -7,7 +7,7 @@ from models.student import Student, TicketPack
 
 
 def test_leave_exactly_24_hours_no_deduction(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -19,7 +19,7 @@ def test_leave_exactly_24_hours_no_deduction(
         "leaveReason": "家族聚餐提前請假",
         "simulationHours": 24.0,
     }
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
     assert resp.status_code == 200
     data = resp.json()
     assert data["success"] is True
@@ -28,13 +28,13 @@ def test_leave_exactly_24_hours_no_deduction(
     assert data["record"]["status"] == "leave_advance"
 
     # Ticket count must be untouched
-    resp_student = client.get("/api/v1/students")
+    resp_student = staff_client.get("/api/v1/students")
     stu_data = next((s for s in resp_student.json() if s["id"] == seed_student.id), None)
     assert stu_data["activePack"]["remainingCount"] == initial_remaining
 
 
 def test_leave_under_24_hours_deducts_one_class(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -46,7 +46,7 @@ def test_leave_under_24_hours_deducts_one_class(
         "leaveReason": "臨時加班請假",
         "simulationHours": 23.99,
     }
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
     assert resp.status_code == 200
     data = resp.json()
     assert data["success"] is True
@@ -55,13 +55,13 @@ def test_leave_under_24_hours_deducts_one_class(
     assert data["record"]["status"] == "leave_late"
 
     # Ticket count must be decremented by 1
-    resp_student = client.get("/api/v1/students")
+    resp_student = staff_client.get("/api/v1/students")
     stu_data = next((s for s in resp_student.json() if s["id"] == seed_student.id), None)
     assert stu_data["activePack"]["remainingCount"] == initial_remaining - 1
 
 
 def test_cancel_late_leave_refunds_ticket(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -70,13 +70,13 @@ def test_cancel_late_leave_refunds_ticket(
     initial_remaining = seed_pack.remaining_count
 
     # 1. Submit late leave (deducts 1)
-    client.post(
+    staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 12.0},
     )
 
     # 2. Cancel leave
-    resp_cancel = client.post(
+    resp_cancel = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/cancel-leave",
         json={"studentId": seed_student.id},
     )
@@ -86,13 +86,13 @@ def test_cancel_late_leave_refunds_ticket(
     assert data["refunded"] is True
 
     # 3. Verify ticket count is restored
-    resp_student = client.get("/api/v1/students")
+    resp_student = staff_client.get("/api/v1/students")
     stu_data = next((s for s in resp_student.json() if s["id"] == seed_student.id), None)
     assert stu_data["activePack"]["remainingCount"] == initial_remaining
 
 
 def test_cancel_advance_leave_no_double_refund(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -100,13 +100,13 @@ def test_cancel_advance_leave_no_double_refund(
     initial_remaining = seed_pack.remaining_count
 
     # 1. Submit advance leave (deducts 0)
-    client.post(
+    staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 36.0},
     )
 
     # 2. Cancel leave
-    resp_cancel = client.post(
+    resp_cancel = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/cancel-leave",
         json={"studentId": seed_student.id},
     )
@@ -114,14 +114,14 @@ def test_cancel_advance_leave_no_double_refund(
     assert resp_cancel.json()["refunded"] is False
 
     # 3. Ticket count must remain identical
-    resp_student = client.get("/api/v1/students")
+    resp_student = staff_client.get("/api/v1/students")
     stu_data = next((s for s in resp_student.json() if s["id"] == seed_student.id), None)
     assert stu_data["activePack"]["remainingCount"] == initial_remaining
 
 
-def test_manual_status_override(client: TestClient, seed_session: ClassSession, seed_student: Student, seed_pack: TicketPack):
+def test_manual_status_override(staff_client: TestClient, seed_session: ClassSession, seed_student: Student, seed_pack: TicketPack):
     payload = {"status": "absent", "remark": "無故缺席"}
-    resp = client.put(
+    resp = staff_client.put(
         f"/api/v1/sessions/{seed_session.id}/attendance/{seed_student.id}", json=payload
     )
     assert resp.status_code == 200
@@ -132,19 +132,19 @@ def test_manual_status_override(client: TestClient, seed_session: ClassSession, 
 
 
 def test_cannot_leave_after_checkin(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
     sample_signature: str,
 ):
     # Check in first
-    client.post(
+    staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/check-in",
         json={"studentId": seed_student.id, "signatureDataUrl": sample_signature},
     )
     # Attempt leave
-    resp = client.post(
+    resp = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 12.0},
     )

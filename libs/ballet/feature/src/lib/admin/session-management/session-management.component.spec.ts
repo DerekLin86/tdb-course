@@ -71,6 +71,16 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
       expect(el().querySelector('app-dismissible-alert')).toBeNull();
     });
 
+    it('名冊載入失敗時以 role="alert" 顯示錯誤', () => {
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('app-dismissible-alert')).toBeNull();
+
+      stateService.rosterLoadError.set('名冊與課堂資料載入失敗，請稍後再試');
+      fixture.detectChanges();
+
+      expect(host.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('名冊與課堂資料載入失敗');
+    });
+
     it('元件建立前殘留的 studentCreateError 應於初始化時清除', () => {
       stateService.studentCreateError.set('新增學員【舊學員】失敗：伺服器發生錯誤');
 

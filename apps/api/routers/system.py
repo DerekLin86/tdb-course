@@ -4,8 +4,13 @@ System reset and administrative utilities.
 from fastapi import APIRouter, Depends, HTTPException, status
 from database import Session, engine, get_db, is_production, reconcile_student_ticket_packs, reset_db
 from schemas.system import SystemResetResponse
+from services.auth_service import require_admin, require_teacher_or_admin
 
-router = APIRouter(prefix="/system", tags=["System Utilities"])
+router = APIRouter(
+    prefix="/system",
+    tags=["System Utilities"],
+    dependencies=[Depends(require_teacher_or_admin)],
+)
 
 
 @router.post("/reset", response_model=SystemResetResponse, status_code=status.HTTP_200_OK)
@@ -26,9 +31,13 @@ def reset_system_data(db: Session = Depends(get_db)):
     )
 
 
-@router.post("/reconcile-tickets", status_code=status.HTTP_200_OK)
+@router.post(
+    "/reconcile-tickets",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_admin)],
+)
 def trigger_ticket_reconciliation(db: Session = Depends(get_db)):
-    """Trigger idempotent ticket reconciliation routine for audit and administrative maintenance."""
+    """Admin only: recompute every pack's balance from attendance, overwriting manual adjustments."""
     try:
         result = reconcile_student_ticket_packs(db.engine)
         return {

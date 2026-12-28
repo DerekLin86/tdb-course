@@ -585,10 +585,6 @@ describe('TeacherProfileComponent (後端載入狀態與多師資)', () => {
     httpMock = TestBed.inject(HttpTestingController);
     authService = TestBed.inject(AuthService);
     seeded = TestBed.inject(BalletStateService).getDefaultTeacherProfile();
-    // BalletStateService 建構子 refreshFromBackend() 之 forkJoin 請求；空 sessions 不觸發 attendance 請求
-    httpMock.expectOne(`${API_URL}/courses`).flush([]);
-    httpMock.expectOne(`${API_URL}/students`).flush([]);
-    httpMock.expectOne(`${API_URL}/sessions`).flush([]);
   });
 
   afterEach(() => {
@@ -601,6 +597,12 @@ describe('TeacherProfileComponent (後端載入狀態與多師資)', () => {
     fixture = TestBed.createComponent(TeacherProfileComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+    // 僅教務身分載入名冊；訪客與學員若發出名冊請求，afterEach 之 verify() 會失敗
+    if (user?.role === 'admin' || user?.role === 'teacher') {
+      httpMock.expectOne(`${API_URL}/courses`).flush([]);
+      httpMock.expectOne(`${API_URL}/students`).flush([]);
+      httpMock.expectOne(`${API_URL}/sessions`).flush([]);
+    }
   }
 
   function el(selector: string): Element | null {

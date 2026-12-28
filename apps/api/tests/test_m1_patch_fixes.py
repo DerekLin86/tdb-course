@@ -34,7 +34,7 @@ from main import app
 # ============================================================================
 
 def test_duplicate_leave_idempotency_no_double_deduction(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -49,7 +49,7 @@ def test_duplicate_leave_idempotency_no_double_deduction(
     }
 
     # 1. First late leave request -> deducts 1 ticket
-    resp1 = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
+    resp1 = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
     assert resp1.status_code == 200
     db_session.refresh(seed_pack)
     assert seed_pack.remaining_count == initial_remaining - 1  # 6
@@ -57,7 +57,7 @@ def test_duplicate_leave_idempotency_no_double_deduction(
     # 2. Duplicate late leave request (e.g. updating note or double-click)
     payload["leaveReason"] = "第二回請假：改為腸胃炎"
     payload["simulationHours"] = 8.0
-    resp2 = client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
+    resp2 = staff_client.post(f"/api/v1/sessions/{seed_session.id}/leave", json=payload)
     assert resp2.status_code == 200
     assert "不重複扣堂" in resp2.json()["message"]
 
@@ -66,7 +66,7 @@ def test_duplicate_leave_idempotency_no_double_deduction(
     assert seed_pack.remaining_count == 6
 
     # 3. Cancel leave must refund exactly 1 ticket back to 7
-    resp_cancel = client.post(
+    resp_cancel = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/cancel-leave",
         json={"studentId": seed_student.id},
     )
@@ -81,7 +81,7 @@ def test_duplicate_leave_idempotency_no_double_deduction(
 # ============================================================================
 
 def test_advance_leave_protected_from_late_overwrite(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -91,7 +91,7 @@ def test_advance_leave_protected_from_late_overwrite(
     initial_remaining = seed_pack.remaining_count  # 7
 
     # 1. Advance leave at 30h
-    resp1 = client.post(
+    resp1 = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 30.0, "leaveReason": "事前出差"},
     )
@@ -102,7 +102,7 @@ def test_advance_leave_protected_from_late_overwrite(
     assert seed_pack.remaining_count == initial_remaining
 
     # 2. Resubmitted at 6h -> Must remain advance leave with 0 deduction
-    resp2 = client.post(
+    resp2 = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 6.0, "leaveReason": "出差地點變更補充"},
     )
@@ -113,7 +113,7 @@ def test_advance_leave_protected_from_late_overwrite(
 
 
 def test_leave_on_cancelled_session_rejected(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -127,7 +127,7 @@ def test_leave_on_cancelled_session_rejected(
     db_session.commit()
 
     # Attempt leave
-    resp = client.post(
+    resp = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/leave",
         json={"studentId": seed_student.id, "simulationHours": 12.0},
     )
@@ -266,7 +266,7 @@ def test_atomic_transaction_emergency_cancellation_rollback_on_failure(
 # ============================================================================
 
 def test_attendance_roster_relation_enrichment(
-    client: TestClient,
+    staff_client: TestClient,
     seed_session: ClassSession,
     seed_student: Student,
     seed_pack: TicketPack,
@@ -274,14 +274,14 @@ def test_attendance_roster_relation_enrichment(
 ):
     """GET /sessions/{id}/attendance must populate student and activePack relations."""
     # Check in student
-    resp_checkin = client.post(
+    resp_checkin = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/check-in",
         json={"studentId": seed_student.id, "signatureDataUrl": sample_signature},
     )
     assert resp_checkin.status_code == 200
 
     # Query attendance roster
-    resp = client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
+    resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
     assert resp.status_code == 200
     records = resp.json()
     assert len(records) >= 1
@@ -296,7 +296,7 @@ def test_attendance_roster_relation_enrichment(
 
 
 def test_attendance_and_enrollment_total_remaining_count_includes_past_expiry(
-    client: TestClient,
+    staff_client: TestClient,
     db_session: Session,
     seed_session: ClassSession,
     seed_student: Student,
@@ -352,18 +352,18 @@ def test_attendance_and_enrollment_total_remaining_count_includes_past_expiry(
     )
     db_session.commit()
 
-    list_resp = client.get("/api/v1/students")
+    list_resp = staff_client.get("/api/v1/students")
     assert list_resp.status_code == 200
     listed = next(s for s in list_resp.json() if s["id"] == seed_student.id)
 
-    profile_resp = client.get(f"/api/v1/students/{seed_student.id}")
+    profile_resp = staff_client.get(f"/api/v1/students/{seed_student.id}")
     assert profile_resp.status_code == 200
 
-    attendance_resp = client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
+    attendance_resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/attendance")
     assert attendance_resp.status_code == 200
     record = next(r for r in attendance_resp.json() if r["studentId"] == seed_student.id)
 
-    roster_resp = client.get("/api/v1/courses/course-total-1/students")
+    roster_resp = staff_client.get("/api/v1/courses/course-total-1/students")
     assert roster_resp.status_code == 200
     item = next(i for i in roster_resp.json() if i["studentId"] == seed_student.id)
 
@@ -384,13 +384,13 @@ def test_attendance_and_enrollment_total_remaining_count_includes_past_expiry(
 # ============================================================================
 
 def test_already_cancelled_session_returns_409_conflict(
-    client: TestClient, seed_session: ClassSession, db_session: Session
+    staff_client: TestClient, seed_session: ClassSession, db_session: Session
 ):
     """Cancelling an already cancelled session must return HTTP 409 Conflict, not 404."""
     seed_session.status = "cancelled"
     db_session.commit()
 
-    resp = client.post(f"/api/v1/sessions/{seed_session.id}/cancel-threshold")
+    resp = staff_client.post(f"/api/v1/sessions/{seed_session.id}/cancel-threshold")
     assert resp.status_code == 409
     assert resp.json()["detail"] == "該課堂已處於取消狀態"
 
@@ -399,14 +399,14 @@ def test_already_cancelled_session_returns_409_conflict(
 # Task 1g: Unique Constraint Handling on Student Phone (409 Conflict)
 # ============================================================================
 
-def test_duplicate_phone_registration_returns_409_conflict(client: TestClient):
+def test_duplicate_phone_registration_returns_409_conflict(staff_client: TestClient):
     """Registering a student with an already-used phone number returns HTTP 409 Conflict."""
     payload = {"name": "測試學員1", "phone": "0988-123-456"}
-    resp1 = client.post("/api/v1/students", json=payload)
+    resp1 = staff_client.post("/api/v1/students", json=payload)
     assert resp1.status_code == 201
 
     # Duplicate phone number
-    resp2 = client.post("/api/v1/students", json={"name": "測試學員2", "phone": "0988-123-456"})
+    resp2 = staff_client.post("/api/v1/students", json={"name": "測試學員2", "phone": "0988-123-456"})
     assert resp2.status_code == 409
     assert "已被註冊" in resp2.json()["detail"] or "衝突" in resp2.json()["detail"]
 
@@ -416,11 +416,11 @@ def test_duplicate_phone_registration_returns_409_conflict(client: TestClient):
 # ============================================================================
 
 def test_empty_canvas_signature_rejected(
-    client: TestClient, seed_session: ClassSession, seed_student: Student
+    staff_client: TestClient, seed_session: ClassSession, seed_student: Student
 ):
     """Signatures with empty or insufficient Base64 payload must be rejected with HTTP 400."""
     # 1. Empty base64 payload
-    resp1 = client.post(
+    resp1 = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/check-in",
         json={"studentId": seed_student.id, "signatureDataUrl": "data:image/png;base64,"},
     )
@@ -428,7 +428,7 @@ def test_empty_canvas_signature_rejected(
     assert "筆跡" in resp1.json()["detail"] or "無效" in resp1.json()["detail"]
 
     # 2. Too short base64 payload
-    resp2 = client.post(
+    resp2 = staff_client.post(
         f"/api/v1/sessions/{seed_session.id}/check-in",
         json={"studentId": seed_student.id, "signatureDataUrl": "data:image/png;base64,AAAA"},
     )
@@ -470,12 +470,12 @@ def test_database_thread_safety_concurrency():
     assert all(r.status_code == 201 for r in responses), f"Unexpected status codes: {[r.status_code for r in responses]}"
 
 
-def test_optional_phone_and_emergency_contact_invariance(client: TestClient):
+def test_optional_phone_and_emergency_contact_invariance(staff_client: TestClient):
     """Multiple students with phone=None coexist without unique constraint collision,
     while non-empty duplicate phone still triggers 409 Conflict, and emergencyContact works.
     """
     # 1. First student with None phone
-    resp_none1 = client.post(
+    resp_none1 = staff_client.post(
         "/api/v1/students",
         json={"name": "選填電話學員A", "phone": None, "emergencyContact": "0900-111-222 (大女兒)"},
     )
@@ -485,7 +485,7 @@ def test_optional_phone_and_emergency_contact_invariance(client: TestClient):
     assert data_none1["emergencyContact"] == "0900-111-222 (大女兒)"
 
     # 2. Second student with whitespace string phone -> normalized to None, must NOT collide
-    resp_none2 = client.post(
+    resp_none2 = staff_client.post(
         "/api/v1/students",
         json={"name": "選填電話學員B", "phone": "   ", "emergencyContact": "0900-333-444 (小兒子)"},
     )
@@ -495,14 +495,14 @@ def test_optional_phone_and_emergency_contact_invariance(client: TestClient):
     assert data_none2["emergencyContact"] == "0900-333-444 (小兒子)"
 
     # 3. Third student with actual phone number
-    resp_phone = client.post(
+    resp_phone = staff_client.post(
         "/api/v1/students",
         json={"name": "具電話學員", "phone": "0977-888-999"},
     )
     assert resp_phone.status_code == 201
 
     # 4. Attempt duplicate registration with same phone -> must 409 Conflict
-    resp_dup = client.post(
+    resp_dup = staff_client.post(
         "/api/v1/students",
         json={"name": "具電話學員冒名者", "phone": "0977-888-999"},
     )

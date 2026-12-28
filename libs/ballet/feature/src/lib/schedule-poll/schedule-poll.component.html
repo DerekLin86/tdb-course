@@ -13,6 +13,14 @@
     </div>
   </header>
 
+  @if (stateService.rosterLoadError(); as msg) {
+    <app-dismissible-alert
+      [message]="msg"
+      dismissLabel="關閉資料載入錯誤訊息"
+      (dismissed)="stateService.rosterLoadError.set(null)"
+    />
+  }
+
   @if (actionFeedback(); as feedback) {
     <div class="feedback-banner" [class.error]="feedback.type === 'error'" role="status" aria-live="polite">
       <svg class="feedback-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">

@@ -434,6 +434,10 @@ class Session:
             self._identity_map.pop((model_cls.__tablename__, ident), None)
         return inst
 
+    def expunge(self, instance: BaseModel) -> None:
+        """Detaches an instance: it stays readable, but commit() no longer writes it back."""
+        self._identity_map.pop((instance.__tablename__, getattr(instance, "id", None)), None)
+
     @contextmanager
     def write_lock(self) -> Generator[None, None, None]:
         """Holds the engine lock for a whole read-check-write-commit sequence.

@@ -18,7 +18,7 @@ def test_health_check(client: TestClient):
     assert data["docs"] == "/docs"
 
 
-def test_system_reset_endpoint(client: TestClient, db_session: Session):
+def test_system_reset_endpoint(staff_client: TestClient, db_session: Session):
     """Verify POST /api/v1/system/reset drops mutated data and restores seed state."""
     # Add an extraneous student and session
     extra_student = Student(
@@ -31,7 +31,7 @@ def test_system_reset_endpoint(client: TestClient, db_session: Session):
     db_session.commit()
 
     # Call reset
-    resp = client.post("/api/v1/system/reset")
+    resp = staff_client.post("/api/v1/system/reset")
     assert resp.status_code == 200
     data = resp.json()
     assert "重置" in data["message"]

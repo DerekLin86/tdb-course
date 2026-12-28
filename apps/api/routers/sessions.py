@@ -17,9 +17,14 @@ from schemas.session import (
 )
 from services.financial_service import FinancialService
 from services.attendance_service import AttendanceService
+from services.auth_service import require_teacher_or_admin
 from services import session_service
 
-router = APIRouter(prefix="/sessions", tags=["Class Sessions & Financials"])
+router = APIRouter(
+    prefix="/sessions",
+    tags=["Class Sessions & Financials"],
+    dependencies=[Depends(require_teacher_or_admin)],
+)
 
 
 def _generate_session_id(

@@ -21,6 +21,7 @@ import {
   BatchCreateClassSessionsParams,
   AttendanceRecord,
   AttendanceStatus,
+  StudentOwnAttendanceItem,
   SessionFinancialStats,
   Course,
   CreateCourseParams,
@@ -75,9 +76,15 @@ export class BalletApiService {
     return this.http.get<StudentWithActivePack[]>(`${this.baseUrl}/students`);
   }
 
-  getStudentById(studentId: string): Observable<Student> {
+  getStudentById(studentId: string): Observable<StudentWithActivePack> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
-    return this.http.get<Student>(`${this.baseUrl}/students/${studentId}`);
+    return this.http.get<StudentWithActivePack>(`${this.baseUrl}/students/${studentId}`);
+  }
+
+  /** 學員出勤歷程（學員僅能讀取本人），依課堂日期由新到舊 */
+  getStudentAttendance(studentId: string): Observable<StudentOwnAttendanceItem[]> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.get<StudentOwnAttendanceItem[]>(`${this.baseUrl}/students/${studentId}/attendance`);
   }
 
   createStudent(payload: CreateStudentParams): Observable<Student> {

@@ -4,7 +4,7 @@ Tests for course curriculum management, session linkage, and default financials.
 from fastapi.testclient import TestClient
 
 
-def test_create_course(client: TestClient):
+def test_create_course(staff_client: TestClient):
     payload = {
         "title": "週日精選初階芭蕾專班 (8週)",
         "description": "零基礎學員友善，著重體態雕塑與基礎把杆訓練",
@@ -17,7 +17,7 @@ def test_create_course(client: TestClient):
         "startDate": "2026-04-01",
         "endDate": "2026-05-20",
     }
-    resp = client.post("/api/v1/courses", json=payload)
+    resp = staff_client.post("/api/v1/courses", json=payload)
     assert resp.status_code == 201
     data = resp.json()
     assert data["title"] == "週日精選初階芭蕾專班 (8週)"
@@ -33,11 +33,11 @@ def test_create_course(client: TestClient):
     assert "id" in data
 
 
-def test_create_course_defaults(client: TestClient):
+def test_create_course_defaults(staff_client: TestClient):
     payload = {
         "title": "晨間成人體態雕塑",
     }
-    resp = client.post("/api/v1/courses", json=payload)
+    resp = staff_client.post("/api/v1/courses", json=payload)
     assert resp.status_code == 201
     data = resp.json()
     assert data["title"] == "晨間成人體態雕塑"
@@ -49,12 +49,12 @@ def test_create_course_defaults(client: TestClient):
     assert data["status"] == "active"
 
 
-def test_list_courses(client: TestClient):
+def test_list_courses(staff_client: TestClient):
     # Create two courses
-    client.post("/api/v1/courses", json={"title": "課程 A", "totalSessions": 6})
-    client.post("/api/v1/courses", json={"title": "課程 B", "totalSessions": 10})
+    staff_client.post("/api/v1/courses", json={"title": "課程 A", "totalSessions": 6})
+    staff_client.post("/api/v1/courses", json={"title": "課程 B", "totalSessions": 10})
 
-    resp = client.get("/api/v1/courses")
+    resp = staff_client.get("/api/v1/courses")
     assert resp.status_code == 200
     courses = resp.json()
     assert len(courses) >= 2
@@ -63,29 +63,29 @@ def test_list_courses(client: TestClient):
     assert "課程 B" in titles
 
 
-def test_get_course_by_id(client: TestClient):
-    create_resp = client.post(
+def test_get_course_by_id(staff_client: TestClient):
+    create_resp = staff_client.post(
         "/api/v1/courses",
         json={"id": "course-test-1", "title": "特定課程測試"}
     )
     assert create_resp.status_code == 201
 
-    resp = client.get("/api/v1/courses/course-test-1")
+    resp = staff_client.get("/api/v1/courses/course-test-1")
     assert resp.status_code == 200
     data = resp.json()
     assert data["id"] == "course-test-1"
     assert data["title"] == "特定課程測試"
 
 
-def test_get_course_not_found(client: TestClient):
-    resp = client.get("/api/v1/courses/non-existent-course-id")
+def test_get_course_not_found(staff_client: TestClient):
+    resp = staff_client.get("/api/v1/courses/non-existent-course-id")
     assert resp.status_code == 404
     assert "查無此課程" in resp.json()["detail"]
 
 
-def test_create_session_with_course_linkage(client: TestClient):
+def test_create_session_with_course_linkage(staff_client: TestClient):
     # 1. Create a parent course
-    c_resp = client.post(
+    c_resp = staff_client.post(
         "/api/v1/courses",
         json={"id": "course-linked-1", "title": "關聯課程專班"}
     )
@@ -110,7 +110,7 @@ def test_create_session_with_course_linkage(client: TestClient):
         "minThreshold": 4,
         "status": "scheduled",
     }
-    s_resp = client.post("/api/v1/sessions", json=session_payload)
+    s_resp = staff_client.post("/api/v1/sessions", json=session_payload)
     assert s_resp.status_code == 201
     s_data = s_resp.json()
     assert s_data["courseId"] == "course-linked-1"
@@ -119,7 +119,7 @@ def test_create_session_with_course_linkage(client: TestClient):
     assert s_data["otherCost"] == 200
 
     # 3. Fetch session by ID
-    get_s_resp = client.get("/api/v1/sessions/session-linked-1")
+    get_s_resp = staff_client.get("/api/v1/sessions/session-linked-1")
     assert get_s_resp.status_code == 200
     detail = get_s_resp.json()
     assert detail["courseId"] == "course-linked-1"
@@ -128,13 +128,13 @@ def test_create_session_with_course_linkage(client: TestClient):
     assert detail["otherCost"] == 200
 
 
-def test_delete_course_success(client: TestClient):
+def test_delete_course_success(staff_client: TestClient):
     # 1. Create course
-    c_resp = client.post("/api/v1/courses", json={"id": "course-del-1", "title": "待刪除期班"})
+    c_resp = staff_client.post("/api/v1/courses", json={"id": "course-del-1", "title": "待刪除期班"})
     assert c_resp.status_code == 201
 
     # 2. Create session linked to course
-    s_resp = client.post("/api/v1/sessions", json={
+    s_resp = staff_client.post("/api/v1/sessions", json={
         "id": "session-del-1",
         "courseId": "course-del-1",
         "date": "2026-06-01",
@@ -147,18 +147,18 @@ def test_delete_course_success(client: TestClient):
     assert s_resp.status_code == 201
 
     # 3. Delete course
-    del_resp = client.delete("/api/v1/courses/course-del-1")
+    del_resp = staff_client.delete("/api/v1/courses/course-del-1")
     assert del_resp.status_code == 200
     data = del_resp.json()
     assert data["success"] is True
     assert "待刪除期班" in data["message"]
 
     # 4. Verify course and session are deleted
-    assert client.get("/api/v1/courses/course-del-1").status_code == 404
-    assert client.get("/api/v1/sessions/session-del-1").status_code == 404
+    assert staff_client.get("/api/v1/courses/course-del-1").status_code == 404
+    assert staff_client.get("/api/v1/sessions/session-del-1").status_code == 404
 
 
-def test_delete_course_not_found(client: TestClient):
-    resp = client.delete("/api/v1/courses/non-existent-course-id")
+def test_delete_course_not_found(staff_client: TestClient):
+    resp = staff_client.delete("/api/v1/courses/non-existent-course-id")
     assert resp.status_code == 404
     assert "查無此課程" in resp.json()["detail"]
