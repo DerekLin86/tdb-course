@@ -168,6 +168,12 @@ export class BalletApiService {
     return this.http.get<AttendanceRecord[]>(`${this.baseUrl}/sessions/${sessionId}/attendance`);
   }
 
+  /** 期班所有課堂之出勤紀錄（不含巢狀之學員與票卡） */
+  getCourseAttendance(courseId: string): Observable<AttendanceRecord[]> {
+    if (!this.http) return of([]);
+    return this.http.get<AttendanceRecord[]>(`${this.baseUrl}/courses/${courseId}/attendance`);
+  }
+
   checkIn(sessionId: string, studentId: string, signatureDataUrl: string): Observable<CheckInResponse> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
     return this.http.post<CheckInResponse>(`${this.baseUrl}/sessions/${sessionId}/check-in`, {

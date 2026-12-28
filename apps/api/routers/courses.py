@@ -14,6 +14,7 @@ from models.student import Student
 from models.session import ClassSession
 from models.attendance import AttendanceRecord
 from models.user import User
+from schemas.attendance import CourseAttendanceRecordResponse
 from schemas.course import CourseCreate, CourseDeleteResponse, CourseResponse
 from schemas.course_enrollment import (
     CourseEnrollmentCreate,
@@ -225,6 +226,18 @@ def _enroll_single_student(
     _sync_course_sessions_attendance(db, course_id, student, now_iso)
     db.commit()
     return enr_record, is_new
+
+
+@router.get("/{course_id}/attendance", response_model=List[CourseAttendanceRecordResponse])
+def get_course_attendance(course_id: str, db: Session = Depends(get_db)):
+    """Get every attendance record of the course's sessions in one response."""
+    if not db.get(Course, course_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"查無此課程 (Course ID: {course_id})",
+        )
+    records = AttendanceService.get_course_attendance(db, course_id)
+    return [CourseAttendanceRecordResponse.model_validate(record) for record in records]
 
 
 @router.get("/{course_id}/students", response_model=List[CourseEnrollmentResponse])

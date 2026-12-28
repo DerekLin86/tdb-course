@@ -18,6 +18,7 @@ import { StudentWithActivePack, TicketPack } from '../types/student.type';
 import {
   ClassSession,
   AttendanceRecord,
+  AttendanceStatus,
   Course,
   CourseEnrollment,
   StudentBatchImportItem,
@@ -701,6 +702,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
       'getStudents',
       'getSessions',
       'getSessionAttendance',
+      'getCourseAttendance',
       'checkIn',
       'requestLeave',
       'cancelLeave',
@@ -752,6 +754,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
     mockApi.getStudents.and.returnValue(of(mockStudents));
     mockApi.getSessions.and.returnValue(of(mockSessions));
     mockApi.getSessionAttendance.and.returnValue(of(mockAttendance));
+    mockApi.getCourseAttendance.and.returnValue(of([]));
     mockApi.checkIn.and.returnValue(of({
       success: true,
       message: '簽到成功',
@@ -2719,6 +2722,8 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
       expect(service.pollActionResult()).toEqual(jasmine.objectContaining({ action: 'import', type: 'success', pollId: 'poll-a' }));
 
       httpMock.expectOne(sessionsUrl).flush([session('session-new', 1), session('session-old', 2)]);
+      httpMock.expectOne(`${baseUrl}/courses/course-1/attendance`).flush([]);
+      httpMock.expectOne(`${baseUrl}/courses/course-1/students`).flush([]);
       expect(service.sessions().map(s => [s.id, s.sessionIndex])).toEqual([['session-new', 1], ['session-old', 2]]);
     });
 
@@ -2729,6 +2734,8 @@ describe('BalletStateService (時段意願調查 API 整合)', () => {
         { status: 201, statusText: 'Created' }
       );
       httpMock.expectOne(sessionsUrl).flush(null, { status: 500, statusText: 'Internal Server Error' });
+      httpMock.expectOne(`${baseUrl}/courses/course-1/attendance`).flush([]);
+      httpMock.expectOne(`${baseUrl}/courses/course-1/students`).flush([]);
 
       expect(service.sessions().map(s => s.id)).toEqual(['session-old', 'session-new']);
       expect(service.pollActionResult()?.type).toBe('success');
@@ -3232,7 +3239,7 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
     setup();
     signIn(teacher);
     flushRoster([], [rosterStudent], [session]);
-    httpMock.expectOne(`${apiUrl}/sessions/session-a/attendance`).flush([{
+    httpMock.expectOne(`${apiUrl}/courses/course-a/attendance`).flush([{
       id: 'att-a', sessionId: 'session-a', studentId: 'stu-roster', studentName: '測試學員乙', status: 'attended',
       signatureDataUrl: 'data:image/png;base64,c3BlYw==', deductedCount: 1
     }]);
@@ -3335,6 +3342,129 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
 
     expect(service.courseEnrollments().map(e => e.courseId)).toEqual(['course-b']);
     expect(service.rosterLoadError()).toBe('名冊與課堂資料載入失敗，請稍後再試');
+  });
+
+  describe('期班出勤載入與全期統計', () => {
+    const STATUSES: AttendanceStatus[] = ['attended', 'absent', 'leave_late', 'leave_advance', 'registered'];
+    const record = (sessionId: string, studentId: string, status: AttendanceStatus = 'attended'): AttendanceRecord => ({
+      id: `att-${sessionId}-${studentId}`, sessionId, studentId, studentName: '測試學員乙', status,
+      deductedCount: ['attended', 'absent', 'leave_late'].includes(status) ? 1 : 0
+    });
+    const sessionB: ClassSession = { ...session, id: 'session-b', courseId: 'course-b' };
+    const tenSessions: ClassSession[] = Array.from({ length: 10 }, (_, i) => ({
+      ...session, id: `session-${i + 1}`, date: `2026-10-${String(i + 1).padStart(2, '0')}`
+    }));
+    const tenRecords = tenSessions.flatMap((s, i) => [
+      record(s.id, 'stu-roster', STATUSES[i % 5]),
+      record(s.id, 'stu-second', STATUSES[(i + 1) % 5])
+    ]);
+    const attendanceUrl = (courseId: string): string => `${apiUrl}/courses/${courseId}/attendance`;
+    const studentsUrl = (courseId: string): string => `${apiUrl}/courses/${courseId}/students`;
+    const flushCourse = (courseId: string, records: AttendanceRecord[], enrollments: CourseEnrollment[] = []): void => {
+      httpMock.expectOne(attendanceUrl(courseId)).flush(records);
+      httpMock.expectOne(studentsUrl(courseId)).flush(enrollments);
+    };
+    const start = (courses: Course[], sessions: ClassSession[]): void => {
+      setup();
+      signIn(teacher);
+      flushRoster(courses, [rosterStudent], sessions);
+    };
+
+    it('10 堂課之全期統計於載入後即與伺服器紀錄一致，切換課堂前後不變', () => {
+      // 20 筆紀錄：各狀態 4 筆；提前請假不計費，故計費 16 筆 × 600，出席率 4 / 20
+      const totals = jasmine.objectContaining({
+        totalVenueCost: 10000, totalRevenue: 9600, accumulatedNetProfit: -400, averageAttendanceRate: 20
+      });
+      start([course('course-a')], tenSessions);
+      flushCourse('course-a', tenRecords);
+      expect(service.attendance()).toEqual(tenRecords);
+      expect(service.currentCourseFinancials()).toEqual(totals);
+
+      for (const id of ['session-7', 'session-2']) {
+        service.setSelectedSession(id);
+        expect(service.currentCourseFinancials()).withContext(`${id} 載入中`).toEqual(totals);
+        flushCourse('course-a', tenRecords);
+        expect(service.currentCourseFinancials()).withContext(id).toEqual(totals);
+        expect(service.currentSessionAttendance().length).toBe(2);
+      }
+    });
+
+    it('切換期班時取消前一期班之載入，只套用所選期班之紀錄', () => {
+      start([course('course-a'), course('course-b')], [session, sessionB]);
+      const late = httpMock.expectOne(attendanceUrl('course-a'));
+      httpMock.expectOne(studentsUrl('course-a')).flush([]);
+      httpMock.expectOne(studentsUrl('course-b')).flush([]);
+
+      service.setSelectedCourse('course-b');
+      expect(late.cancelled).toBeTrue();
+      flushCourse('course-b', [record('session-b', 'stu-roster')]);
+      expect(service.attendance().map(a => a.sessionId)).toEqual(['session-b']);
+    });
+
+    it('登出時取消進行中之出勤載入', () => {
+      start([course('course-a')], [session]);
+      const pending = httpMock.expectOne(attendanceUrl('course-a'));
+      httpMock.expectOne(studentsUrl('course-a')).flush([]);
+
+      signIn(null);
+      expect(pending.cancelled).toBeTrue();
+      expect(service.attendance()).toEqual([]);
+    });
+
+    it('載入失敗時保留現有紀錄並顯示錯誤；空結果則取代舊紀錄', () => {
+      start([course('course-a')], [session]);
+      flushCourse('course-a', [record('session-a', 'stu-roster')]);
+
+      service.setSelectedSession('session-a');
+      httpMock.expectOne(attendanceUrl('course-a')).flush(null, serverError);
+      httpMock.expectOne(studentsUrl('course-a')).flush([]);
+      expect(service.attendance().length).toBe(1);
+      expect(service.rosterLoadError()).toBe('名冊與課堂資料載入失敗，請稍後再試');
+
+      service.setSelectedCourse('course-a');
+      flushCourse('course-a', []);
+      expect(service.attendance()).toEqual([]);
+    });
+
+    it('未歸屬期班之課堂載入該堂出勤；失敗時保留紀錄並顯示錯誤', () => {
+      start([], [{ ...session, courseId: undefined }]);
+      const url = `${apiUrl}/sessions/session-a/attendance`;
+      httpMock.expectOne(url).flush([record('session-a', 'stu-roster')]);
+      expect(service.currentSessionAttendance().length).toBe(1);
+
+      service.setSelectedSession('session-a');
+      httpMock.expectOne(url).flush({ detail: '資料庫忙碌中' }, serverError);
+      expect(service.currentSessionAttendance().length).toBe(1);
+      expect(service.rosterLoadError()).toBe('名冊與課堂資料載入失敗：資料庫忙碌中');
+    });
+
+    it('出勤與期班名冊一併重新載入，全期統計與名單人數一致', () => {
+      start([course('course-a')], [session]);
+      flushCourse('course-a', [record('session-a', 'stu-roster')], [enrollment('course-a', 'stu-roster')]);
+
+      service.setSelectedSession('session-a');
+      flushCourse(
+        'course-a',
+        [record('session-a', 'stu-roster'), record('session-a', 'stu-second', 'registered')],
+        [enrollment('course-a', 'stu-roster'), enrollment('course-a', 'stu-second')]
+      );
+      expect(service.currentCourseEnrollments().length).toBe(2);
+      expect(service.currentSessionAttendance().length).toBe(2);
+      expect(service.currentCourseFinancials().totalRevenue).toBe(1200);
+    });
+
+    it('建立課堂後待伺服器接受才重新載入該期班出勤', () => {
+      start([course('course-a')], [session]);
+      flushCourse('course-a', []);
+
+      const created = service.createSession({
+        courseId: 'course-a', title: '測試新課堂', date: '2026-10-10', startTime: '14:00', endTime: '15:30', venueName: '測試教室'
+      });
+      httpMock.expectNone(attendanceUrl('course-a'));
+      httpMock.expectOne(`${apiUrl}/sessions`).flush(created);
+      flushCourse('course-a', [record(created.id, 'stu-roster', 'registered')]);
+      expect(service.currentSessionAttendance().length).toBe(1);
+    });
   });
 });
 

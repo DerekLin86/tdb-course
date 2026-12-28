@@ -62,7 +62,7 @@ function staffPolls(): SchedulePoll[] {
 
 function createApiStub(): jasmine.SpyObj<BalletApiService> {
   const api = jasmine.createSpyObj<BalletApiService>('BalletApiService', [
-    'getCourses', 'getStudents', 'getSessions', 'getSessionAttendance',
+    'getCourses', 'getStudents', 'getSessions', 'getSessionAttendance', 'getCourseAttendance',
     'getCourseStudents', 'getStudentById', 'getStudentAttendance',
     'getSchedulePolls', 'createSchedulePoll',
     'closeSchedulePoll', 'deleteSchedulePoll', 'getSchedulePollLinks', 'importPollSessions',
@@ -85,6 +85,7 @@ function createApiStub(): jasmine.SpyObj<BalletApiService> {
   api.getStudents.and.callFake(() => of(STUDENTS));
   api.getSessions.and.returnValue(of([]));
   api.getSessionAttendance.and.returnValue(of([]));
+  api.getCourseAttendance.and.returnValue(of([]));
   api.getCourseStudents.and.returnValue(of([]));
   api.getStudentById.and.callFake(id => of(STUDENTS.find(s => s.id === id) as StudentWithActivePack));
   api.getStudentAttendance.and.returnValue(of([]));

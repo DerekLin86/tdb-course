@@ -528,6 +528,17 @@ describe('BalletApiService', () => {
       req.flush(mockAttendance);
     });
 
+    it('getCourseAttendance() 應發送 GET 請求至 /courses/{id}/attendance', () => {
+      const records: AttendanceRecord[] = [
+        { id: 'att-1', sessionId: 'session-1', studentId: 'stu-1', studentName: '測試學員甲', status: 'attended', deductedCount: 1 }
+      ];
+      service.getCourseAttendance('course-1').subscribe(res => expect(res).toEqual(records));
+
+      const req = httpMock.expectOne(`${baseUrl}/courses/course-1/attendance`);
+      expect(req.request.method).toBe('GET');
+      req.flush(records);
+    });
+
     it('checkIn() 應發送 POST 請求至 /sessions/{id}/check-in', () => {
       const signatureDataUrl = 'data:image/png;base64,mockSignature';
       const mockResponse: CheckInResponse = {

@@ -1,6 +1,6 @@
 import { Injectable, signal, computed, effect, inject, untracked } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Observable, Subscription, forkJoin, of, catchError, defaultIfEmpty, switchMap, tap, throwError } from 'rxjs';
+import { EMPTY, Observable, Subscription, catchError, forkJoin, merge, of, switchMap, tap, throwError } from 'rxjs';
 import { Student, TicketPack, StudentWithActivePack, TicketPackType, CreateStudentParams, UpdateStudentParams } from '../types/student.type';
 import { TicketPackAdjustDelta } from '../types/api.type';
 import { CreateTeacherProfilePayload, TeacherProfile, UpdateTeacherProfilePayload } from '../types/teacher.type';
@@ -195,6 +195,8 @@ export class BalletStateService {
   });
   /** 目前登入身分進行中之載入；身分改變或重新載入時取消 */
   private identityLoad = new Subscription();
+  /** 最近一次期班資料載入；開始新的載入或身分改變時取消，使較晚抵達之舊回應不會套用 */
+  private courseDataLoad = Subscription.EMPTY;
 
   // 當前選取狀態
   readonly selectedCourseId = signal<string>('course-1');
@@ -566,7 +568,10 @@ export class BalletStateService {
       effect(onCleanup => {
         const user = this.signedInIdentity();
         untracked(() => this.loadForIdentity(user));
-        onCleanup(() => this.identityLoad.unsubscribe());
+        onCleanup(() => {
+          this.identityLoad.unsubscribe();
+          this.courseDataLoad.unsubscribe();
+        });
       });
     }
 
@@ -690,10 +695,6 @@ export class BalletStateService {
         loadError ??= err ?? new Error('API sync failed');
         return of(null);
       }));
-    const reportError = (err: unknown): void => {
-      if (!isStale()) this.rosterLoadError.set(this.rosterErrorMessage(err));
-    };
-
     load.add(forkJoin({
       courses: orNull(api.getCourses()),
       students: orNull(api.getStudents()),
@@ -719,8 +720,13 @@ export class BalletStateService {
         if (!courses.find(c => c.id === this.selectedCourseId())) {
           this.selectedCourseId.set(courses[0]?.id ?? '');
         }
-        load.add(this.loadCourseEnrollments(api, courses, isStale, reportError));
+        const courseIds = courses.map(c => c.id);
+        this.courseEnrollments.update(list => list.filter(e => courseIds.includes(e.courseId)));
+        load.add(this.loadCourseEnrollments(api, courseIds).subscribe());
       }
+      // 其他期班之出勤保留至該期班被選取時更新，僅移除課堂已不存在之紀錄
+      const sessionIds = new Set(sessions.map(s => s.id));
+      this.attendance.update(list => list.filter(a => sessionIds.has(a.sessionId)));
 
       if (!sessions.find(s => s.id === this.selectedSessionId())) {
         this.selectedSessionId.set(sessions[0]?.id ?? '');
@@ -737,44 +743,75 @@ export class BalletStateService {
       }
       this.ticketPacks.set(packs);
 
-      // 抓取當前選取課堂的出勤資料
-      const curr = this.currentSession();
-      if (curr) {
-        load.add(api.getSessionAttendance(curr.id).pipe(catchError((err: unknown) => {
-          reportError(err);
-          return of([]);
-        })).subscribe(records => {
-          if (!isStale() && records && records.length > 0) {
-            this.attendance.set(records);
-          }
-        }));
-      }
+      this.loadCourseData(false);
     }));
   }
 
-  /** 以伺服器名冊取代各期班之註冊紀錄；載入失敗之期班保留現有紀錄並回報錯誤 */
-  private loadCourseEnrollments(
-    api: BalletApiService,
-    courses: Course[],
-    isStale: () => boolean,
-    reportError: (err: unknown) => void
-  ): Subscription {
-    const requests = courses.map(course =>
-      api.getCourseStudents(course.id).pipe(catchError((err: unknown) => {
-        reportError(err);
+  /**
+   * 載入目前畫面所需之出勤與期班名冊：所選期班及目前課堂所屬期班；目前課堂未歸屬期班時載入該堂出勤。
+   * 取代範圍於送出請求時決定，載入期間新增之課堂不受影響。
+   */
+  private loadCourseData(reloadEnrollments = true): void {
+    const api = this.api;
+    if (!api?.isAvailable || !this.isStaff()) return;
+
+    const sessions = this.sessions();
+    const current = this.currentSession();
+    const courseIds = [...new Set([this.currentCourse()?.id, current?.courseId])]
+      .filter((id): id is string => !!id && sessions.some(s => s.courseId === id));
+
+    const loads: Observable<unknown>[] = courseIds.map(id => this.loadAttendance(
+      api.getCourseAttendance(id),
+      sessions.filter(s => s.courseId === id).map(s => s.id)
+    ));
+    if (current && !current.courseId) {
+      loads.push(this.loadAttendance(api.getSessionAttendance(current.id), [current.id]));
+    }
+    if (reloadEnrollments && courseIds.length > 0) {
+      loads.push(this.loadCourseEnrollments(api, courseIds));
+    }
+
+    this.courseDataLoad.unsubscribe();
+    this.courseDataLoad = merge(...loads).subscribe();
+  }
+
+  /** 以伺服器紀錄取代指定課堂之出勤（含空結果）；失敗時保留現有紀錄並顯示錯誤 */
+  private loadAttendance(request: Observable<AttendanceRecord[]>, sessionIds: string[]): Observable<AttendanceRecord[]> {
+    const isStale = this.identityGuard();
+    return request.pipe(
+      catchError((err: unknown) => {
+        this.reportRosterError(err, isStale);
+        return EMPTY;
+      }),
+      tap(records => {
+        if (isStale()) return;
+        const replaced = new Set([...sessionIds, ...records.map(r => r.sessionId)]);
+        this.attendance.set([...this.attendance().filter(a => !replaced.has(a.sessionId)), ...records]);
+      })
+    );
+  }
+
+  /** 以伺服器名冊取代指定期班之註冊紀錄；其他期班與載入失敗之期班保留現有紀錄 */
+  private loadCourseEnrollments(api: BalletApiService, courseIds: string[]): Observable<(CourseEnrollment[] | null)[]> {
+    const isStale = this.identityGuard();
+    const requests = courseIds.map(courseId =>
+      api.getCourseStudents(courseId).pipe(catchError((err: unknown) => {
+        this.reportRosterError(err, isStale);
         return of(null);
       }))
     );
-    return forkJoin(requests)
-      .pipe(defaultIfEmpty([] as (CourseEnrollment[] | null)[]))
-      .subscribe(lists => {
-        if (isStale()) return;
-        const failedIds = new Set(courses.filter((_, i) => !lists[i]).map(c => c.id));
-        this.courseEnrollments.set([
-          ...this.courseEnrollments().filter(e => failedIds.has(e.courseId)),
-          ...lists.flatMap(list => list ?? [])
-        ]);
-      });
+    return forkJoin(requests).pipe(tap(lists => {
+      if (isStale()) return;
+      const loadedIds = new Set(courseIds.filter((_, i) => lists[i]));
+      this.courseEnrollments.set([
+        ...this.courseEnrollments().filter(e => !loadedIds.has(e.courseId)),
+        ...lists.flatMap(list => list ?? [])
+      ]);
+    }));
+  }
+
+  private reportRosterError(err: unknown, isStale: () => boolean): void {
+    if (!isStale()) this.rosterLoadError.set(this.rosterErrorMessage(err));
   }
 
   private rosterErrorMessage(err: unknown): string {
@@ -1898,6 +1935,8 @@ export class BalletStateService {
         // 優先切換至尚未結束（scheduled）的課堂，若皆已結束或取消則回退至第一堂課
         const nextTargetSession = courseSessions.find(s => s.status === 'scheduled') || courseSessions[0];
         this.setSelectedSession(nextTargetSession.id);
+      } else {
+        this.loadCourseData();
       }
     }
   }
@@ -2135,6 +2174,7 @@ export class BalletStateService {
     // 3. 背景非同步同步至後端 API
     if (this.api?.isAvailable) {
       this.api.createSession(finalSession).subscribe({
+        next: () => this.loadCourseData(),
         error: (err) => {
           console.warn('Background create session sync failed', err);
           this.lastSyncError.set(err.message || '建立課堂同步失敗');
@@ -2230,12 +2270,16 @@ export class BalletStateService {
     // 3. 設定 selectedSessionId 為最早建立的 scheduled 課堂
     const earliestScheduled = finalCreatedSessions.find(s => s.status === 'scheduled') || finalCreatedSessions[0];
     if (earliestScheduled) {
-      this.setSelectedSession(earliestScheduled.id);
+      this.selectedSessionId.set(earliestScheduled.id);
+      if (earliestScheduled.courseId) {
+        this.selectedCourseId.set(earliestScheduled.courseId);
+      }
     }
 
     // 4. 背景非同步呼叫 API 批次建立
     if (this.api?.isAvailable) {
       this.api.createSessionsBatch(finalCreatedSessions).subscribe({
+        next: () => this.loadCourseData(),
         error: (err) => {
           console.warn('Background create sessions batch sync failed', err);
           this.lastSyncError.set(err.message || '批次建立課堂同步失敗');
@@ -2290,15 +2334,7 @@ export class BalletStateService {
       this.selectedCourseId.set(session.courseId);
     }
 
-    if (this.api?.isAvailable && this.isStaff()) {
-      const isStale = this.identityGuard();
-      this.api.getSessionAttendance(sessionId).pipe(catchError(() => of([]))).subscribe(records => {
-        if (!isStale() && records && records.length > 0) {
-          const others = this.attendance().filter(a => a.sessionId !== sessionId);
-          this.attendance.set([...others, ...records]);
-        }
-      });
-    }
+    this.loadCourseData();
   }
 
   setSelectedStudent(studentId: string) {
@@ -2995,10 +3031,14 @@ export class BalletStateService {
         this.reportPollAction('import', 'success', `已將 ${created.length} 堂課加入課程`, pollId);
         // 伺服器會重編該課程既有課堂之堂次與標題，故重新取得完整清單
         api.getSessions().subscribe({
-          next: list => this.sessions.set(list),
+          next: list => {
+            this.sessions.set(list);
+            this.loadCourseData();
+          },
           error: () => {
             const createdIds = new Set(created.map(s => s.id));
             this.sessions.update(list => [...list.filter(s => !createdIds.has(s.id)), ...created]);
+            this.loadCourseData();
           }
         });
       },

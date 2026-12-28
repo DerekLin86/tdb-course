@@ -137,6 +137,26 @@ class AttendanceService:
         return history
 
     @staticmethod
+    def get_course_attendance(db: Session, course_id: str) -> List[AttendanceRecord]:
+        """Every attendance record of a course's sessions, cancelled ones included, ordered by
+        session date, start time and student id. Two queries, whatever the number of sessions.
+        """
+        sessions = {
+            session.id: session
+            for session in db.query(ClassSession).filter(ClassSession.course_id == course_id).all()
+        }
+        stmt = select(AttendanceRecord).where(AttendanceRecord.session_id.in_(list(sessions)))
+        return sorted(
+            db.scalars(stmt).all(),
+            key=lambda record: (
+                sessions[record.session_id].date,
+                sessions[record.session_id].start_time,
+                record.student_id,
+                record.id,
+            ),
+        )
+
+    @staticmethod
     def request_leave(
         db: Session,
         session_id: str,

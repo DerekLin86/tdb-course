@@ -54,6 +54,7 @@ STAFF_ROUTES = {
     ("POST", "/courses"),
     ("GET", "/courses/{course_id}"),
     ("DELETE", "/courses/{course_id}"),
+    ("GET", "/courses/{course_id}/attendance"),
     ("GET", "/courses/{course_id}/students"),
     ("POST", "/courses/{course_id}/students"),
     ("POST", "/courses/{course_id}/students/batch"),

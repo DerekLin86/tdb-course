@@ -27,6 +27,11 @@ class AttendanceRecordResponse(AttendanceRecordBase):
     active_pack: Optional[TicketPackResponse] = None
 
 
+class CourseAttendanceRecordResponse(AttendanceRecordBase):
+    """An attendance record on its own, without the nested student and pack."""
+    id: str
+
+
 class CheckInRequest(CamelModel):
     student_id: str
     signature_data_url: str
