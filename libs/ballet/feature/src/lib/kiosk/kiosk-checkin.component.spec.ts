@@ -285,4 +285,15 @@ describe('KioskCheckinComponent (簽到須經伺服器確認)', () => {
     expect(remainingText()).toBe('剩餘 4 堂');
     expect(host().querySelector('.badge-attended')).toBeTruthy();
   });
+  it('離開頁面後簽到才失敗時，於下次進入頁面顯示', () => {
+    const req = sign();
+    fixture.destroy();
+    req.flush({ detail: '測試錯誤' }, { status: 500, statusText: 'Error' });
+
+    fixture = TestBed.createComponent(KioskCheckinComponent);
+    fixture.detectChanges();
+    expect(host().querySelector('app-dismissible-alert [role="alert"]')!.textContent)
+      .toContain('【測試學員甲】簽到失敗：測試錯誤');
+  });
+
 });

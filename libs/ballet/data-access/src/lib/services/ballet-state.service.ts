@@ -49,7 +49,8 @@ const ROSTER_OFFLINE_MESSAGE = '目前無法連線至伺服器，畫面資料可
 const ROSTER_LOAD_FAILED_MESSAGE = '名冊與課堂資料載入失敗，請稍後再試';
 const MY_RECORD_LOAD_FAILED_MESSAGE = '票卡與出勤資料載入失敗，請稍後再試；若持續發生，請聯絡授課老師';
 const PURCHASE_UNKNOWN_MESSAGE = '無法連線至伺服器，無法確認票卡是否已儲值；請先確認學員票卡餘額，再決定是否重新儲值';
-const INITIAL_PACKS = {
+/** 各票卡方案之堂數與效期（天） */
+export const TICKET_PACK_PLANS = {
   trial: { count: 1, validityDays: 14 },
   '5_class': { count: 5, validityDays: 60 },
   '10_class': { count: 10, validityDays: 100 }
@@ -188,6 +189,8 @@ export class BalletStateService {
   readonly studentCreateError = signal<string | null>(null);
   /** 名冊、課堂或期班註冊載入失敗時之提示訊息（顯示於教務頁面） */
   readonly rosterLoadError = signal<string | null>(null);
+  /** 儲存失敗時已無畫面等候其結果（如已離開頁面）之提示訊息；顯示於教務頁面，由使用者關閉 */
+  readonly unseenSaveError = signal<string | null>(null);
 
   /** 學員本人檔案（含票卡）與出勤歷程；僅已綁定學員登入時載入，不寫入 localStorage */
   readonly myStudentRecord = signal<StudentWithActivePack | null>(null);
@@ -203,6 +206,10 @@ export class BalletStateService {
   private identityLoad = new Subscription();
   /** 最近一次期班資料載入；開始新的載入或身分改變時取消，使較晚抵達之舊回應不會套用 */
   private courseDataLoad = Subscription.EMPTY;
+  /** 最近一次學員與票卡之單獨重新載入 */
+  private studentsLoad = Subscription.EMPTY;
+  /** 最近一次全部期班名冊之載入 */
+  private enrollmentsLoad = Subscription.EMPTY;
 
   // 當前選取狀態
   readonly selectedCourseId = signal<string>('course-1');
@@ -577,6 +584,8 @@ export class BalletStateService {
         onCleanup(() => {
           this.identityLoad.unsubscribe();
           this.courseDataLoad.unsubscribe();
+          this.studentsLoad.unsubscribe();
+          this.enrollmentsLoad.unsubscribe();
         });
       });
     }
@@ -649,6 +658,7 @@ export class BalletStateService {
     this.lastSyncError.set(null);
     this.rosterLoadError.set(null);
     this.studentCreateError.set(null);
+    this.unseenSaveError.set(null);
     this.packAdjustError.set(null);
     this.pendingStudentCreateIds.set(new Set());
     this.pendingPackAdjustIds.set(new Set());
@@ -691,8 +701,8 @@ export class BalletStateService {
 
     const isStale = this.identityGuard();
     this.identityLoad.unsubscribe();
-    const load = new Subscription();
-    this.identityLoad = load;
+    this.studentsLoad.unsubscribe();
+    this.enrollmentsLoad.unsubscribe();
     this.isSyncing.set(true);
 
     let loadError: unknown = null;
@@ -701,7 +711,7 @@ export class BalletStateService {
         loadError ??= err ?? new Error('API sync failed');
         return of(null);
       }));
-    load.add(forkJoin({
+    this.identityLoad = forkJoin({
       courses: orNull(api.getCourses()),
       students: orNull(api.getStudents()),
       sessions: orNull(api.getSessions())
@@ -728,7 +738,7 @@ export class BalletStateService {
         }
         const courseIds = courses.map(c => c.id);
         this.courseEnrollments.update(list => list.filter(e => courseIds.includes(e.courseId)));
-        load.add(this.loadCourseEnrollments(api, courseIds).subscribe());
+        this.loadAllEnrollments();
       }
       // 其他期班之出勤保留至該期班被選取時更新，僅移除課堂已不存在之紀錄
       const sessionIds = new Set(sessions.map(s => s.id));
@@ -739,7 +749,15 @@ export class BalletStateService {
       }
 
       this.loadCourseData(false);
-    }));
+    });
+  }
+
+  /** 載入全部期班之註冊名冊 */
+  private loadAllEnrollments(): void {
+    const api = this.api;
+    if (!api?.isAvailable) return;
+    this.enrollmentsLoad.unsubscribe();
+    this.enrollmentsLoad = this.loadCourseEnrollments(api, this.courses().map(c => c.id)).subscribe();
   }
 
   /**
@@ -824,25 +842,57 @@ export class BalletStateService {
    */
   private confirmSave<T>(
     action: string,
+    subject: string,
     request: Observable<T>,
     apply: (response: T) => SaveResult,
     unreachableMessage = `無法連線至伺服器，無法確認${action}是否完成；請重新整理確認後再試`
   ): Observable<SaveResult> {
     const isStale = this.identityGuard();
-    return this.runToCompletion(request.pipe(
+    return this.runToCompletion(subject, request.pipe(
       map(response => ({ response })),
-      catchError((err: unknown) => of({ message: this.saveErrorMessage(err, action, unreachableMessage) })),
+      catchError((err: unknown) => of({
+        message: this.saveErrorMessage(err, action, unreachableMessage),
+        unconfirmed: this.isServerUnreachable(err)
+      })),
       filter(outcome => 'message' in outcome || !isStale()),
       map((outcome): SaveResult =>
-        'message' in outcome ? { success: false, message: outcome.message } : apply(outcome.response)
+        'message' in outcome
+          ? { success: false, message: outcome.message, unconfirmed: outcome.unconfirmed }
+          : this.applyWithFreshLoads(() => apply(outcome.response))
       )
     ));
   }
 
-  /** 立即執行一次並保留結果；呼叫端取消訂閱（如離開頁面）不會中斷儲存，重複訂閱不會重複送出 */
-  private runToCompletion(source: Observable<SaveResult>): Observable<SaveResult> {
+  /**
+   * 套用已接受之儲存，並重新送出套用前即在進行中之載入：其回應可能早於本次儲存，會蓋回舊資料。
+   * 套用時已重新送出之載入不再重複送出。
+   */
+  private applyWithFreshLoads(apply: () => SaveResult): SaveResult {
+    const { identityLoad, studentsLoad, enrollmentsLoad, courseDataLoad } = this;
+    const result = apply();
+
+    if (this.isSyncing() && this.identityLoad === identityLoad) this.refreshFromBackend();
+    if (this.studentsLoad === studentsLoad && !studentsLoad.closed) this.reloadStudents();
+    const reloadEnrollments = this.enrollmentsLoad === enrollmentsLoad && !enrollmentsLoad.closed;
+    if (reloadEnrollments) this.loadAllEnrollments();
+    if (this.courseDataLoad === courseDataLoad && !courseDataLoad.closed) this.loadCourseData(!reloadEnrollments);
+    return result;
+  }
+
+  /**
+   * 立即執行一次並保留結果；呼叫端取消訂閱（如離開頁面）不會中斷儲存，重複訂閱不會重複送出。
+   * 失敗抵達時若已無訂閱者，改以 unseenSaveError 顯示；同步完成者由呼叫端隨後訂閱取得，不在此列。
+   */
+  private runToCompletion(subject: string, source: Observable<SaveResult>): Observable<SaveResult> {
+    const isStale = this.identityGuard();
     const result = new ReplaySubject<SaveResult>(1);
-    source.subscribe(result);
+    let returned = false;
+    source.pipe(tap(value => {
+      if (!returned || value.success || result.observed || isStale()) return;
+      const message = `【${subject}】${value.message}`;
+      this.unseenSaveError.update(previous => (previous ? `${previous}；${message}` : message));
+    })).subscribe(result);
+    returned = true;
     return result.asObservable();
   }
 
@@ -852,16 +902,16 @@ export class BalletStateService {
     return `${action}失敗：${this.extractErrorDetail(err) ?? '伺服器發生錯誤，請稍後再試'}`;
   }
 
-  /** 儲存完成時若期班資料仍在載入，該回應可能早於本次儲存，故重新載入 */
-  private restartPendingCourseLoad(): void {
-    if (!this.courseDataLoad.closed) this.loadCourseData();
-  }
-
-  /** 重新載入學員與票卡餘額；失敗時保留現有資料並顯示錯誤 */
-  private reloadStudents(): void {
-    if (!this.api?.isAvailable) return;
+  /** 重新載入學員與票卡餘額；整體重新整理進行中時改為重新整理，失敗時保留現有資料並顯示錯誤 */
+  reloadStudents(): void {
+    if (!this.api?.isAvailable || !this.isStaff()) return;
+    if (this.isSyncing()) {
+      this.refreshFromBackend();
+      return;
+    }
     const isStale = this.identityGuard();
-    this.api.getStudents().subscribe({
+    this.studentsLoad.unsubscribe();
+    this.studentsLoad = this.api.getStudents().subscribe({
       next: students => {
         if (!isStale()) this.applyStudents(students);
       },
@@ -897,14 +947,13 @@ export class BalletStateService {
       ? this.api.checkIn(session.id, studentId, signatureDataUrl)
       : of({ record: this.localCheckInRecord(session, student, pack, signatureDataUrl) });
 
-    return this.confirmSave('簽到', request, ({ record }) => {
+    return this.confirmSave('簽到', student.name, request, ({ record }) => {
       const { student: owner, ...attendance } = record;
       this.upsertAttendance(attendance);
       const packs = owner?.ticketPacks;
       if (packs) {
         this.ticketPacks.set([...this.ticketPacks().filter(p => p.studentId !== studentId), ...packs]);
       }
-      this.restartPendingCourseLoad();
       const remaining = this.getActiveTicketPack(studentId)?.remainingCount ?? 0;
       return { success: true, message: `${student.name} 簽到成功！剩餘 ${remaining} 堂。` };
     });
@@ -1188,7 +1237,7 @@ export class BalletStateService {
     const request = this.api?.isAvailable
       ? this.api.enrollStudentInCourse(courseId, { studentId })
       : of(this.localEnrollment(courseId, studentId));
-    return this.confirmSave('加入期班名冊', request, enrollment => {
+    return this.confirmSave('加入期班名冊', student.name, request, enrollment => {
       this.applyEnrollments(courseId, [enrollment]);
       return { success: true, message: `已將【${student.name}】加入期班名冊` };
     });
@@ -1208,7 +1257,7 @@ export class BalletStateService {
             enrollments: uniqueIds.filter(id => nameOf(id)).map(id => this.localEnrollment(courseId, id)),
             skippedStudentIds: uniqueIds.filter(id => !nameOf(id))
           });
-    return this.confirmSave('加入期班名冊', request, ({ enrollments, skippedStudentIds }) => {
+    return this.confirmSave('加入期班名冊', `${uniqueIds.length} 位學員`, request, ({ enrollments, skippedStudentIds }) => {
       this.applyEnrollments(courseId, enrollments);
       const skipped = (skippedStudentIds ?? []).map(id => nameOf(id) ?? `編號 ${id}`);
       return skipped.length === 0
@@ -1229,7 +1278,7 @@ export class BalletStateService {
       this.api?.isAvailable
         ? this.api.batchImportStudentsToCourse(courseId, { students: items })
         : of({ enrollments: this.localBatchImport(courseId, items) });
-    return this.confirmSave('批次匯入學員', request, ({ enrollments, failedPacks }) => {
+    return this.confirmSave('批次匯入學員', `${items.length} 位學員`, request, ({ enrollments, failedPacks }) => {
       this.applyEnrollments(courseId, enrollments);
       this.reloadStudents();
       const failed = (failedPacks ?? []).map(p => `${p.studentName}（${p.reason}）`);
@@ -1267,7 +1316,6 @@ export class BalletStateService {
     if (added.length > 0) {
       this.attendance.set([...this.attendance(), ...added]);
     }
-    this.restartPendingCourseLoad();
   }
 
   /** 無 API 之單機模式：建立或重新啟用註冊紀錄 */
@@ -1350,9 +1398,8 @@ export class BalletStateService {
     const request = this.api?.isAvailable
       ? this.api.updateAttendanceStatus(sessionId, studentId, 'registered', remark)
       : of(local);
-    return this.confirmSave('加入課堂名冊', request, record => {
+    return this.confirmSave('加入課堂名冊', student.name, request, record => {
       this.upsertAttendance(record);
-      this.restartPendingCourseLoad();
       return { success: true, message: `已將【${student.name}】加入課堂名冊` };
     });
   }
@@ -1442,12 +1489,12 @@ export class BalletStateService {
     const isStale = this.identityGuard();
     const student = this.buildStudent(params);
     const request = this.api?.isAvailable ? this.api.createStudent(student) : of(student);
-    const created = this.confirmSave('新增學員', request, () => {
+    const created = this.confirmSave('新增學員', student.name, request, () => {
       this.students.set([...this.students(), student]);
       return { success: true, message: `已建立學員【${student.name}】並加入名冊` };
     });
 
-    return this.runToCompletion(created.pipe(switchMap(result => {
+    return this.runToCompletion(student.name, created.pipe(switchMap(result => {
       if (!result.success) return of(result);
       return this.purchaseInitialPack(student.id, params.initialPackType).pipe(
         switchMap(pack => {
@@ -1488,7 +1535,7 @@ export class BalletStateService {
     type: CreateStudentParams['initialPackType']
   ): Observable<SaveResult> {
     if (!type || type === 'none') return of({ success: true, message: '' });
-    const { count, validityDays } = INITIAL_PACKS[type];
+    const { count, validityDays } = TICKET_PACK_PLANS[type];
     return this.addTicketPack(studentId, type, count, validityDays);
   }
 
@@ -1652,10 +1699,16 @@ export class BalletStateService {
       pricePaid: customPrice ?? (type === 'trial' ? 400 : count * 600)
     };
     const request = this.api?.isAvailable
-      ? this.api.purchaseTicketPack(purchase)
+      ? this.api.purchaseTicketPack(purchase).pipe(tap({
+          // 票卡可能已儲值，重新載入餘額供核對
+          error: (err: unknown) => {
+            if (this.isServerUnreachable(err)) this.reloadStudents();
+          }
+        }))
       : of(this.localTicketPack(purchase));
     const planLabel = type === 'trial' ? '單堂體驗課（1 堂）' : `${count} 堂課`;
-    return this.confirmSave('票卡儲值', request, pack => {
+    const studentName = this.students().find(s => s.id === studentId)?.name ?? '學員';
+    return this.confirmSave('票卡儲值', studentName, request, pack => {
       this.upsertTicketPack(pack);
       return { success: true, message: `已成功為學員儲值 ${planLabel}！` };
     }, PURCHASE_UNKNOWN_MESSAGE);
@@ -1902,7 +1955,7 @@ export class BalletStateService {
     const course = this.courses().find(c => c.id === courseId);
     if (!course) return of({ success: false, message: '查無此期班，請重新整理後再試' });
     const request: Observable<unknown> = this.api?.isAvailable ? this.api.deleteCourse(courseId) : of(null);
-    return this.confirmSave('刪除期班', request, () => {
+    return this.confirmSave('刪除期班', course.title, request, () => {
       this.removeCourseLocally(courseId);
       this.reloadStudents();
       return { success: true, message: `已刪除期班【${course.title}】` };
@@ -2250,7 +2303,7 @@ export class BalletStateService {
     const session = this.sessions().find(s => s.id === sessionId);
     if (!session) return of({ success: false, message: '查無此課堂，請重新整理後再試' });
     const request: Observable<unknown> = this.api?.isAvailable ? this.api.deleteSession(sessionId) : of(null);
-    return this.confirmSave('刪除課堂', request, () => {
+    return this.confirmSave('刪除課堂', session.title ?? session.date, request, () => {
       this.removeSessionLocally(session);
       this.reloadStudents();
       return { success: true, message: `已刪除課堂【${session.title}】` };

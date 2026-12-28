@@ -81,16 +81,23 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
       fixture.detectChanges();
 
       expect(host.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('名冊與課堂資料載入失敗');
+
+      stateService.rosterLoadError.set(null);
+      stateService.unseenSaveError.set('【測試學員甲】簽到失敗：測試錯誤');
+      fixture.detectChanges();
+
+      expect(host.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('簽到失敗');
     });
 
-    it('元件建立前殘留的 studentCreateError 應於初始化時清除', () => {
-      stateService.studentCreateError.set('新增學員【舊學員】失敗：伺服器發生錯誤');
-
-      const freshFixture = TestBed.createComponent(SessionManagementComponent);
-      freshFixture.detectChanges();
-
+    it('離開頁面時清除已顯示之 studentCreateError；離開後才抵達者於下次進入時顯示', () => {
+      stateService.studentCreateError.set('新增學員【測試學員甲】失敗：伺服器發生錯誤');
+      fixture.destroy();
       expect(stateService.studentCreateError()).toBeNull();
-      expect((freshFixture.nativeElement as HTMLElement).querySelector('app-dismissible-alert')).toBeNull();
+
+      stateService.studentCreateError.set('新增學員【測試學員乙】失敗：伺服器發生錯誤');
+      fixture = TestBed.createComponent(SessionManagementComponent);
+      fixture.detectChanges();
+      expect(el().querySelector('app-dismissible-alert [role="alert"]')!.textContent).toContain('測試學員乙');
     });
   });
 

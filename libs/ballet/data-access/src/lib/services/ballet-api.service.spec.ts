@@ -279,7 +279,8 @@ describe('BalletApiService', () => {
     it('deleteCourse() 應發送 DELETE 請求至 /courses/{id}', () => {
       const mockResponse: DeleteCourseResponse = {
         success: true,
-        message: '課程已成功刪除'
+        message: '課程已成功刪除',
+        refundedCount: 2
       };
 
       service.deleteCourse('course-test-1').subscribe(res => {

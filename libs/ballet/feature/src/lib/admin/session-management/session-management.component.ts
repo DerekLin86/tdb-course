@@ -45,7 +45,8 @@ export class SessionManagementComponent {
   private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
-    this.state.studentCreateError.set(null);
+    // 離開頁面時清除已顯示之訊息；離開後才抵達者保留至下次進入頁面
+    this.destroyRef.onDestroy(() => this.state.studentCreateError.set(null));
   }
 
   readonly courses = this.state.courses;

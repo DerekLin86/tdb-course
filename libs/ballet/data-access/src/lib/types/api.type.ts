@@ -83,13 +83,17 @@ export interface SystemResetResponse {
   attendanceCount: number;
 }
 
+/** 刪除期班或課堂之回應；refundedCount 為退還之票卡堂數 */
 export interface DeleteCourseResponse {
   success: boolean;
   message: string;
+  refundedCount?: number;
 }
 
 /** 需經伺服器確認之儲存結果；success 為 false 時 message 說明未完成之項目 */
 export interface SaveResult {
   success: boolean;
   message: string;
+  /** 無法連線至伺服器，儲存可能已完成 */
+  unconfirmed?: boolean;
 }

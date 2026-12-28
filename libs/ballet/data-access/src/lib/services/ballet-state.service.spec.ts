@@ -3540,6 +3540,235 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
       expect(service.currentSessionAttendance().length).toBe(1);
     });
   });
+  describe('儲存與載入同時進行，以及儲存失敗', () => {
+    const packOf = (remainingCount: number, id = 'pack-a'): TicketPack => ({
+      id, studentId: 'stu-roster', type: '5_class', totalCount: 5, remainingCount,
+      purchaseDate: '2026-10-01', expiryDate: '2099-12-31', status: 'active'
+    });
+    const rosterWith = (...ticketPacks: TicketPack[]): StudentWithActivePack[] => [
+      { ...rosterStudent, ticketPacks },
+      { id: 'stu-second', name: '測試學員丙', registeredAt: '2026-10-01', ticketPacks: [] }
+    ];
+    const sessionB: ClassSession = { ...session, id: 'session-b', date: '2026-10-10' };
+    const sessionC: ClassSession = { ...session, id: 'session-c', date: '2026-10-17' };
+    const soloSession: ClassSession = { ...session, id: 'session-solo', date: '2026-10-24', courseId: undefined };
+    const allSessions = [session, sessionB, sessionC, soloSession];
+    const attended = (sessionId: string): AttendanceRecord => ({
+      id: `att-${sessionId}`, sessionId, studentId: 'stu-roster', studentName: '測試學員乙', status: 'attended', deductedCount: 1
+    });
+    const request = (method: string, path: string) => httpMock.expectOne({ method, url: `${apiUrl}${path}` });
+    const flushCourseData = (enrollments: CourseEnrollment[] = [], records: AttendanceRecord[] = []): void => {
+      request('GET', '/courses/course-a/students').flush(enrollments);
+      request('GET', '/courses/course-a/attendance').flush(records);
+    };
+    const packIds = (): string[] => service.ticketPacks().map(p => p.id);
+    const remaining = (): number => service.getTotalRemainingCount('stu-roster');
+    const fail = (req: ReturnType<typeof request>, status: number): void => {
+      if (status === 0) req.error(new ProgressEvent('error'));
+      else req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
+    };
+    const startRefresh = () => {
+      service.refreshFromBackend();
+      return ['/courses', '/students', '/sessions'].map(path => request('GET', path));
+    };
+
+    beforeEach(() => {
+      setup();
+      signIn(teacher);
+      flushRoster([course('course-a')], rosterWith(packOf(3)), allSessions);
+    });
+
+    describe('載入中之舊回應不覆蓋已接受之儲存', () => {
+      it('儲值：重新整理進行中時改以新的請求載入', () => {
+        flushCourseData();
+        const old = startRefresh();
+        service.addTicketPack('stu-roster', '5_class', 5, 60, undefined, 'pack-new');
+        request('POST', '/ticket-packs').flush(packOf(5, 'pack-new'));
+
+        expect(old.every(r => r.cancelled)).toBeTrue();
+        expect(packIds()).toEqual(['pack-a', 'pack-new']);
+        flushRoster([course('course-a')], rosterWith(packOf(3), packOf(5, 'pack-new')), allSessions);
+        flushCourseData();
+        expect(packIds()).toEqual(['pack-a', 'pack-new']);
+        expect(service.isSyncing()).toBeFalse();
+      });
+
+      it('儲值：刪除課堂後之學員重新載入進行中時，改以新的請求載入', () => {
+        flushCourseData();
+        service.deleteSession('session-b');
+        request('DELETE', '/sessions/session-b').flush({ success: true, message: '已刪除', refundedCount: 0 });
+        const old = request('GET', '/students');
+        service.addTicketPack('stu-roster', '5_class', 5, 60, undefined, 'pack-new');
+        request('POST', '/ticket-packs').flush(packOf(5, 'pack-new'));
+
+        expect(old.cancelled).toBeTrue();
+        request('GET', '/students').flush(rosterWith(packOf(3), packOf(5, 'pack-new')));
+        expect(packIds()).toEqual(['pack-a', 'pack-new']);
+      });
+
+      it('簽到：重新整理進行中時餘額不回到簽到前', () => {
+        flushCourseData();
+        const old = startRefresh();
+        service.checkInWithSignature('stu-roster', 'data:image/png;base64,c3BlYw==');
+        request('POST', '/sessions/session-a/check-in').flush({
+          success: true, message: '簽到成功',
+          record: { ...attended('session-a'), student: { ...rosterStudent, ticketPacks: [packOf(2)] } }
+        });
+
+        expect(old.every(r => r.cancelled)).toBeTrue();
+        expect(remaining()).toBe(2);
+        flushRoster([course('course-a')], rosterWith(packOf(2)), allSessions);
+        flushCourseData([], [attended('session-a')]);
+        expect(remaining()).toBe(2);
+      });
+
+      it('連續刪除兩堂課：只套用第二次刪除後之餘額', () => {
+        flushCourseData();
+        service.deleteSession('session-b');
+        service.deleteSession('session-c');
+        request('DELETE', '/sessions/session-b').flush({ success: true, message: '已刪除', refundedCount: 1 });
+        const first = request('GET', '/students');
+        request('DELETE', '/sessions/session-c').flush({ success: true, message: '已刪除', refundedCount: 1 });
+
+        expect(first.cancelled).toBeTrue();
+        request('GET', '/students').flush(rosterWith(packOf(5)));
+        expect(remaining()).toBe(5);
+      });
+
+      it('加入期班：重新整理後之名冊載入進行中時，新學員不被移除', () => {
+        const oldStudents = request('GET', '/courses/course-a/students');
+        const oldAttendance = request('GET', '/courses/course-a/attendance');
+        service.enrollStudentInCourse('course-a', 'stu-second');
+        request('POST', '/courses/course-a/students').flush(enrollment('course-a', 'stu-second'));
+
+        expect(oldStudents.cancelled).toBeTrue();
+        expect(oldAttendance.cancelled).toBeTrue();
+        flushCourseData([enrollment('course-a', 'stu-second')]);
+        expect(service.courseEnrollments().map(e => e.studentId)).toEqual(['stu-second']);
+      });
+
+      it('刪除課堂：出勤載入進行中時，不加回已刪除課堂之紀錄', () => {
+        flushCourseData([], [attended('session-a'), attended('session-b')]);
+        service.setSelectedSession('session-a');
+        const oldStudents = request('GET', '/courses/course-a/students');
+        const oldAttendance = request('GET', '/courses/course-a/attendance');
+        service.deleteSession('session-b');
+        request('DELETE', '/sessions/session-b').flush({ success: true, message: '已刪除', refundedCount: 1 });
+
+        expect(oldStudents.cancelled).toBeTrue();
+        expect(oldAttendance.cancelled).toBeTrue();
+        request('GET', '/students').flush(rosterWith(packOf(4)));
+        flushCourseData([], [attended('session-a')]);
+        expect(service.attendance().map(a => a.sessionId)).toEqual(['session-a']);
+      });
+    });
+
+    describe('無法確認之儲值', () => {
+      beforeEach(() => flushCourseData());
+
+      it('重新載入餘額，顯示伺服器已建立之票卡', () => {
+        const results: SaveResult[] = [];
+        service.addTicketPack('stu-roster', '5_class', 5, 60, undefined, 'pack-new').subscribe(r => results.push(r));
+        fail(request('POST', '/ticket-packs'), 0);
+        request('GET', '/students').flush(rosterWith(packOf(3), packOf(5, 'pack-new')));
+
+        expect(results.length).toBe(1);
+        expect(results[0].success).toBeFalse();
+        expect(results[0].unconfirmed).toBeTrue();
+        expect(packIds()).toEqual(['pack-a', 'pack-new']);
+      });
+
+      it('伺服器明確拒絕時不重新載入', () => {
+        const results: SaveResult[] = [];
+        service.addTicketPack('stu-roster', '5_class', 5, 60).subscribe(r => results.push(r));
+        fail(request('POST', '/ticket-packs'), 500);
+
+        httpMock.expectNone(`${apiUrl}/students`);
+        expect(results[0].unconfirmed).toBeFalse();
+      });
+
+      it('addStudentAndEnroll() 與 addStudent() 之初始票卡亦重新載入', () => {
+        const results: SaveResult[] = [];
+        service.addStudentAndEnroll({ name: '測試學員丁', initialPackType: '5_class' }, {}).subscribe(r => results.push(r));
+        const created = request('POST', '/students');
+        created.flush(created.request.body);
+        fail(request('POST', '/ticket-packs'), 0);
+        request('GET', '/students').flush(rosterWith(packOf(3), packOf(5, 'pack-first')));
+        expect(results[0].message).toContain('學員【測試學員丁】已建立');
+        expect(packIds()).toContain('pack-first');
+
+        service.addStudent({ name: '測試學員戊', initialPackType: '5_class' });
+        const added = request('POST', '/students');
+        added.flush(added.request.body);
+        fail(request('POST', '/ticket-packs'), 0);
+        request('GET', '/students').flush(rosterWith(packOf(3), packOf(5, 'pack-second')));
+        expect(service.studentCreateError()).toContain('初始票卡尚未確認');
+        expect(packIds()).toContain('pack-second');
+      });
+    });
+
+    describe('加入名冊失敗', () => {
+      beforeEach(() => flushCourseData([enrollment('course-a', 'stu-roster')], [attended('session-a')]));
+
+      const targets = [
+        { name: 'enrollStudentInCourse', action: '加入期班名冊', method: 'POST', path: '/courses/course-a/students',
+          save: () => service.enrollStudentInCourse('course-a', 'stu-second') },
+        { name: 'enrollStudentInSession', action: '加入課堂名冊', method: 'PUT', path: '/sessions/session-solo/attendance/stu-second',
+          save: () => service.enrollStudentInSession('session-solo', 'stu-second') }
+      ];
+      for (const target of targets) {
+        for (const status of [400, 401, 500, 0]) {
+          it(`${target.name}() 回應 ${status} 時名冊不變並回傳訊息`, () => {
+            const before = { enrollments: service.courseEnrollments(), attendance: service.attendance() };
+            const results: SaveResult[] = [];
+            target.save().subscribe(r => results.push(r));
+            fail(request(target.method, target.path), status);
+
+            const expected = status === 401 ? '登入已過期，請重新登入'
+              : status === 0 ? '無法連線至伺服器' : `${target.action}失敗：測試錯誤`;
+            expect(results.length).toBe(1);
+            expect(results[0].success).toBeFalse();
+            expect(results[0].message).toContain(expected);
+            expect(service.courseEnrollments()).toEqual(before.enrollments);
+            expect(service.attendance()).toEqual(before.attendance);
+          });
+        }
+      }
+    });
+
+    describe('已無畫面等候之儲存失敗', () => {
+      beforeEach(() => flushCourseData());
+
+      it('顯示學員與原因，後續名冊載入成功亦不清除', () => {
+        service.addTicketPack('stu-roster', '5_class', 5, 60).subscribe().unsubscribe();
+        fail(request('POST', '/ticket-packs'), 500);
+        expect(service.unseenSaveError()).toBe('【測試學員乙】票卡儲值失敗：測試錯誤');
+
+        service.refreshFromBackend();
+        flushRoster([course('course-a')], rosterWith(packOf(3)), allSessions);
+        flushCourseData();
+        expect(service.unseenSaveError()).toBe('【測試學員乙】票卡儲值失敗：測試錯誤');
+      });
+
+      it('仍有畫面等候時不重複顯示', () => {
+        service.addTicketPack('stu-roster', '5_class', 5, 60).subscribe();
+        fail(request('POST', '/ticket-packs'), 500);
+        expect(service.unseenSaveError()).toBeNull();
+      });
+
+      it('登出後抵達者不顯示；登出時清除既有訊息', () => {
+        service.addTicketPack('stu-roster', '5_class', 5, 60);
+        const late = request('POST', '/ticket-packs');
+        service.unseenSaveError.set('既有訊息');
+        auth.logout();
+        TestBed.flushEffects();
+        expect(service.unseenSaveError()).toBeNull();
+
+        fail(late, 500);
+        expect(service.unseenSaveError()).toBeNull();
+      });
+    });
+  });
   describe('登出後才抵達之儲存回應', () => {
     const pack: TicketPack = {
       id: 'pack-late', studentId: 'stu-roster', type: '5_class', totalCount: 5, remainingCount: 3,

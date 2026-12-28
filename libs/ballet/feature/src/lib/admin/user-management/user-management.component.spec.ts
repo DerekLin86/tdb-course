@@ -53,6 +53,12 @@ describe('UserManagementComponent', () => {
     fixture.detectChanges();
 
     expect(host.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('名冊與課堂資料載入失敗');
+
+    TestBed.inject(BalletStateService).rosterLoadError.set(null);
+    TestBed.inject(BalletStateService).unseenSaveError.set('【測試學員甲】簽到失敗：測試錯誤');
+    fixture.detectChanges();
+
+    expect(host.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('簽到失敗');
   });
 
   it('activeFilter 切換為 pending 應僅列出未綁定帳號', () => {

@@ -21,6 +21,14 @@
       </div>
     </header>
 
+    @if (state.unseenSaveError(); as msg) {
+      <app-dismissible-alert
+        [message]="msg"
+        dismissLabel="關閉儲存失敗訊息"
+        (dismissed)="state.unseenSaveError.set(null)"
+      />
+    }
+
     @if (state.rosterLoadError(); as msg) {
       <app-dismissible-alert
         [message]="msg"

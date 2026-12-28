@@ -33,6 +33,7 @@ import {
   CourseEnrollmentBatchImportRequest,
   CourseEnrollmentBatchImportResponse,
   DeleteCourseEnrollmentResponse,
+  DeleteCourseResponse,
   CancelThresholdResponse,
   CheckInResponse,
   LeaveResponse,
@@ -157,9 +158,9 @@ export class BalletApiService {
     });
   }
 
-  deleteSession(sessionId: string): Observable<{ success: boolean; message: string }> {
+  deleteSession(sessionId: string): Observable<DeleteCourseResponse> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
-    return this.http.delete<{ success: boolean; message: string }>(`${this.baseUrl}/sessions/${sessionId}`);
+    return this.http.delete<DeleteCourseResponse>(`${this.baseUrl}/sessions/${sessionId}`);
   }
 
   // 3. Attendance & Kiosk Check-In
@@ -232,9 +233,9 @@ export class BalletApiService {
     return this.http.get<Course>(`${this.baseUrl}/courses/${courseId}`);
   }
 
-  deleteCourse(courseId: string): Observable<{ success: boolean; message: string }> {
+  deleteCourse(courseId: string): Observable<DeleteCourseResponse> {
     if (!this.http) return throwError(() => new Error('HttpClient not available'));
-    return this.http.delete<{ success: boolean; message: string }>(`${this.baseUrl}/courses/${courseId}`);
+    return this.http.delete<DeleteCourseResponse>(`${this.baseUrl}/courses/${courseId}`);
   }
 
   getCourseStudents(courseId: string): Observable<CourseEnrollment[]> {

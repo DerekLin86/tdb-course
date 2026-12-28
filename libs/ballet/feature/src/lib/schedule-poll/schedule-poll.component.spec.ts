@@ -148,6 +148,11 @@ describe('SchedulePollComponent', () => {
     el.querySelector<HTMLButtonElement>('app-dismissible-alert button')!.click();
     fixture.detectChanges();
     expect(el.querySelector('app-dismissible-alert')).toBeNull();
+
+    stateService.rosterLoadError.set(null);
+    stateService.unseenSaveError.set('【測試學員甲】簽到失敗：測試錯誤');
+    fixture.detectChanges();
+    expect(el.querySelector('app-dismissible-alert [role="alert"]')?.textContent).toContain('簽到失敗');
   });
 
   it('should switch to teacher decision matrix view and display ranked slots with threshold status', () => {

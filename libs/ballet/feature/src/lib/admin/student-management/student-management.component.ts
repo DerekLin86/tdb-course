@@ -22,7 +22,8 @@ import {
   TicketPack,
   TicketPackAdjustDelta,
   StudentAttendanceHistoryItem,
-  TicketPackPurchaseDraft
+  TicketPackPurchaseDraft,
+  TICKET_PACK_PLANS
 } from '@libs/ballet/data-access';
 import { DismissibleAlertComponent } from '@libs/shared/ui';
 
@@ -69,6 +70,8 @@ export class StudentManagementComponent {
   readonly packPurchasePending = signal<boolean>(false);
   readonly packPurchaseError = signal<string | null>(null);
   readonly packPurchaseMessage = signal<string | null>(null);
+  /** 本次彈窗曾有無法確認之儲值，關閉時須重新載入餘額 */
+  private packPurchaseUnconfirmed = false;
   private readonly packPurchaseConfirm = viewChild<ElementRef<HTMLButtonElement>>('packPurchaseConfirm');
 
   // 模糊過濾學員清單
@@ -157,7 +160,8 @@ export class StudentManagementComponent {
   );
 
   constructor() {
-    this.state.studentCreateError.set(null);
+    // 離開頁面時清除已顯示之訊息；離開後才抵達者保留至下次進入頁面
+    this.destroyRef.onDestroy(() => this.state.studentCreateError.set(null));
 
     // 監聽選取學員變動，同步載入該學員最新備註
     effect(() => {
@@ -310,16 +314,10 @@ export class StudentManagementComponent {
       alert(`【${student.name}】已曾購買過體驗課，每位學員終身限購 1 次！請選購 5 堂或 10 堂常規方案。`);
       return;
     }
-    const plan = {
-      trial: { count: 1, validityDays: 14 },
-      '5_class': { count: 5, validityDays: 60 },
-      '10_class': { count: 10, validityDays: 100 }
-    }[type];
-
     this.packPurchaseError.set(null);
     this.packPurchaseMessage.set(null);
     this.packPurchase.set({
-      packId: this.state.newTicketPackId(), studentId: student.id, studentName: student.name, type, ...plan
+      packId: this.state.newTicketPackId(), studentId: student.id, studentName: student.name, type, ...TICKET_PACK_PLANS[type]
     });
     this.focusPackPurchaseConfirm();
   }
@@ -327,6 +325,10 @@ export class StudentManagementComponent {
   closePackPurchase(): void {
     if (this.packPurchasePending()) return;
     this.packPurchase.set(null);
+    if (this.packPurchaseUnconfirmed) {
+      this.packPurchaseUnconfirmed = false;
+      this.state.reloadStudents();
+    }
   }
 
   submitPackPurchase(): void {
@@ -343,9 +345,11 @@ export class StudentManagementComponent {
     ).subscribe(result => {
       this.packPurchasePending.set(false);
       if (result.success) {
+        this.packPurchaseUnconfirmed = false;
         this.closePackPurchase();
         this.packPurchaseMessage.set(result.message);
       } else {
+        if (result.unconfirmed) this.packPurchaseUnconfirmed = true;
         this.packPurchaseError.set(result.message);
         this.focusPackPurchaseConfirm();
       }

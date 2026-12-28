@@ -239,13 +239,15 @@ describe('StudentManagementComponent (票卡管理員權限與逐堂微調)', ()
       expect(el().querySelector('app-dismissible-alert')).toBeNull();
     });
 
-    it('元件建立前殘留的 studentCreateError 不應顯示', () => {
-      state.studentCreateError.set('新增學員【舊學員】失敗：伺服器發生錯誤');
-
+    it('離開頁面時清除已顯示之 studentCreateError；離開後才抵達者於下次進入時顯示', () => {
       render(ADMIN_USER);
-
+      state.studentCreateError.set('新增學員【測試學員甲】失敗：伺服器發生錯誤');
+      fixture.destroy();
       expect(state.studentCreateError()).toBeNull();
-      expect(el().querySelector('app-dismissible-alert')).toBeNull();
+
+      state.studentCreateError.set('新增學員【測試學員乙】失敗：伺服器發生錯誤');
+      render(ADMIN_USER);
+      expect(el().querySelector('app-dismissible-alert [role="alert"]')!.textContent).toContain('測試學員乙');
     });
 
     it('submitAddStudent 不應在伺服器回應前跳出成功 alert', () => {
@@ -802,6 +804,10 @@ describe('StudentManagementComponent (儲值須經伺服器確認)', () => {
     fixture.detectChanges();
     return httpMock.expectOne(`${api}/ticket-packs`);
   };
+  const flushStudents = (ticketPacks: object[] = []): void => {
+    httpMock.expectOne(`${api}/students`).flush([{ id: 'stu-a', name: '測試學員甲', registeredAt: '2026-10-01', ticketPacks }]);
+    fixture.detectChanges();
+  };
 
   beforeEach(async () => {
     localStorage.clear();
@@ -831,8 +837,12 @@ describe('StudentManagementComponent (儲值須經伺服器確認)', () => {
       expect(submitButton().disabled).toBeTrue();
       expect(packRows()).toBe(0);
 
-      if (status === 0) req.error(new ProgressEvent('error'));
-      else req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
+      if (status === 0) {
+        req.error(new ProgressEvent('error'));
+        flushStudents();
+      } else {
+        req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
+      }
       fixture.detectChanges();
 
       const message = dialog()!.querySelector('[role="alert"]')!.textContent!;
@@ -848,7 +858,7 @@ describe('StudentManagementComponent (儲值須經伺服器確認)', () => {
     openDialog();
     const first = submit();
     first.error(new ProgressEvent('error'));
-    fixture.detectChanges();
+    flushStudents();
     const retry = submit();
     expect(retry.request.body.id).toBe(first.request.body.id);
 
@@ -866,6 +876,45 @@ describe('StudentManagementComponent (儲值須經伺服器確認)', () => {
     const next = submit();
     expect(next.request.body.id).not.toBe(first.request.body.id);
     next.flush(null, { status: 500, statusText: 'Error' });
+  });
+
+  it('無法確認之儲值於關閉彈窗時再次載入餘額；明確失敗則不載入', () => {
+    const cancel = (): void => {
+      dialog()!.querySelector<HTMLButtonElement>('.btn-cancel')!.click();
+      fixture.detectChanges();
+    };
+    openDialog();
+    submit().flush(null, { status: 500, statusText: 'Error' });
+    fixture.detectChanges();
+    cancel();
+    httpMock.expectNone(`${api}/students`);
+
+    openDialog();
+    const req = submit();
+    req.error(new ProgressEvent('error'));
+    flushStudents();
+    expect(packRows()).toBe(0);
+    cancel();
+    flushStudents([{
+      ...req.request.body, remainingCount: 5, purchaseDate: '2026-10-01', expiryDate: '2099-12-31', status: 'active'
+    }]);
+    expect(dialog()).toBeNull();
+    expect(packRows()).toBe(1);
+  });
+
+  it('離開頁面後儲值才失敗時，於下次進入頁面顯示，關閉後移除', () => {
+    openDialog();
+    const req = submit();
+    fixture.destroy();
+    req.flush({ detail: '測試錯誤' }, { status: 500, statusText: 'Error' });
+
+    fixture = TestBed.createComponent(StudentManagementComponent);
+    fixture.detectChanges();
+    expect(host().querySelector('app-dismissible-alert [role="alert"]')!.textContent)
+      .toContain('【測試學員甲】票卡儲值失敗：測試錯誤');
+    host().querySelector<HTMLButtonElement>('app-dismissible-alert button')!.click();
+    fixture.detectChanges();
+    expect(host().querySelector('app-dismissible-alert')).toBeNull();
   });
 
   it('開啟後焦點在確認按鈕，Escape 關閉彈窗', async () => {
