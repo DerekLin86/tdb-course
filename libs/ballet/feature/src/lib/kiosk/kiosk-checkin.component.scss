@@ -246,6 +246,27 @@
   }
 }
 
+// 未選擇可簽到課堂時之提示
+.kiosk-empty-state {
+  width: 100%;
+  max-width: 580px;
+  margin: 0;
+  padding: 1.75rem 1.5rem;
+  text-align: center;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  color: #64748b;
+  background: #ffffff;
+  border: 1px solid #e7edf3;
+  border-radius: var(--radius-xl, 20px);
+  box-shadow: 0 10px 30px -5px rgba(50, 70, 90, 0.05);
+
+  @include iphone {
+    max-width: 100%;
+    padding: 1.25rem 1rem;
+  }
+}
+
 // 簽到區塊
 .roster-section {
   width: 100%;

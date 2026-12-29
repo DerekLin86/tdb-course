@@ -31,7 +31,7 @@ export class KioskCheckinComponent {
 
   // 可供簽到的課堂列表（依目前選取期班過濾，排除已取消課堂，並依日期與時間升冪排序）
   readonly availableSessions = computed(() => {
-    const courseId = this.state.selectedCourseId();
+    const courseId = this.currentCourse()?.id;
     return this.state
       .sessions()
       .filter((s) => s.status !== 'cancelled' && (!courseId || s.courseId === courseId))
@@ -39,10 +39,17 @@ export class KioskCheckinComponent {
       .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
   });
 
-  // 簽名彈窗控制 Signal
+  // 目前可簽到之課堂；目前課堂不在可選清單（期班無課堂、課堂已取消或屬其他期班）時為 null
+  readonly checkInSession = computed(() => {
+    const currentId = this.session()?.id;
+    return this.availableSessions().find((s) => s.id === currentId) ?? null;
+  });
+
+  // 簽名彈窗控制 Signal；sessionId 為開啟彈窗當下之課堂
   readonly activeStudentForSigning = signal<{
     student: Student;
     remainingCount: number;
+    sessionId: string;
   } | null>(null);
 
   // 簽到成功祝賀 Toast
@@ -77,6 +84,9 @@ export class KioskCheckinComponent {
 
   // 點擊學員卡片
   openSignModal(item: KioskAttendanceItem): void {
+    const session = this.checkInSession();
+    if (!session) return;
+
     if (item.status === 'attended') {
       // 已經簽到了，不重複觸發
       return;
@@ -95,7 +105,8 @@ export class KioskCheckinComponent {
     this.checkInError.set(null);
     this.activeStudentForSigning.set({
       student: item.student,
-      remainingCount: remaining
+      remainingCount: remaining,
+      sessionId: session.id
     });
   }
 
@@ -108,6 +119,12 @@ export class KioskCheckinComponent {
   handleSignatureSaved(dataUrl: string): void {
     const signingStudent = this.activeStudentForSigning();
     if (!signingStudent || this.checkInPending()) return;
+
+    // 簽到送往目前課堂，故僅在其仍為學員簽名時所見之課堂時送出
+    if (this.checkInSession()?.id !== signingStudent.sessionId) {
+      this.checkInError.set('課堂已變更或無法簽到，本次簽名未送出；請關閉視窗，確認課堂後重新簽名');
+      return;
+    }
 
     this.checkInPending.set(true);
     this.checkInError.set(null);

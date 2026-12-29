@@ -128,7 +128,8 @@ describe('KioskCheckinComponent', () => {
         phone: '0912-345-678',
         registeredAt: '2025-01-10'
       },
-      remainingCount: 7
+      remainingCount: 7,
+      sessionId: 'session-upcoming'
     });
     expect(component.activeStudentForSigning()).toBeTruthy();
 
@@ -162,7 +163,8 @@ describe('KioskCheckinComponent', () => {
     it('由期班選單切換期班時應更新選取期班與可選堂次，並關閉開啟中的簽名彈窗', () => {
       component.activeStudentForSigning.set({
         student: { id: 'stu-1', name: '陳秀琴', phone: '0912-345-678', registeredAt: '2025-01-10' },
-        remainingCount: 7
+        remainingCount: 7,
+        sessionId: 'session-upcoming'
       });
       fixture.detectChanges();
       expect(el().querySelector('app-signature-pad')).not.toBeNull();
@@ -296,4 +298,205 @@ describe('KioskCheckinComponent (簽到須經伺服器確認)', () => {
       .toContain('【測試學員甲】簽到失敗：測試錯誤');
   });
 
+});
+
+describe('KioskCheckinComponent (畫面所示課堂即為簽到課堂)', () => {
+  const api = 'http://localhost:8010/api/v1';
+  const course = (id: string, title: string) => ({
+    id, title, description: '', totalSessions: 8, defaultVenueCost: 1000, defaultTeacherFee: 2500,
+    defaultFeePerStudent: 600, minThreshold: 4, status: 'active'
+  });
+  const classOf = (id: string, courseId: string, date: string, status = 'scheduled') => ({
+    id, courseId, date, dayOfWeek: '週六', startTime: '14:00', endTime: '15:30', title: '測試課堂',
+    venueName: `${id} 教室`, venueCost: 1000, feePerStudent: 600, maxCapacity: 10, minThreshold: 4, status
+  });
+  const courses = [
+    course('course-a', '測試期班甲'), course('course-b', '測試期班乙'), course('course-empty', '測試無課堂期班')
+  ];
+  const students = [{
+    id: 'stu-a', name: '測試學員甲', registeredAt: '2026-10-01',
+    ticketPacks: [{
+      id: 'pack-a', studentId: 'stu-a', type: '5_class', totalCount: 5, remainingCount: 3,
+      purchaseDate: '2026-10-01', expiryDate: '2099-12-31', status: 'active'
+    }]
+  }];
+  let classes: ReturnType<typeof classOf>[];
+  let state: BalletStateService;
+  let fixture: ComponentFixture<KioskCheckinComponent>;
+  let httpMock: HttpTestingController;
+
+  const host = (): HTMLElement => fixture.nativeElement as HTMLElement;
+
+  const responseFor = (url: string): object[] => {
+    const path = url.slice(api.length);
+    if (path === '/courses') return courses;
+    if (path === '/students') return students;
+    if (path === '/sessions') return classes;
+    const courseId = /^\/courses\/([^/]+)\/attendance$/.exec(path)?.[1];
+    return classes.filter(c => c.courseId === courseId).map(c => ({
+      id: `att-${c.id}`, sessionId: c.id, studentId: 'stu-a', studentName: '測試學員甲', status: 'registered', deductedCount: 0
+    }));
+  };
+
+  /** 回應所有載入請求，含因前一批回應而發出者 */
+  const answerLoads = (): void => {
+    let requests = httpMock.match(r => r.method === 'GET');
+    while (requests.length > 0) {
+      for (const req of requests) {
+        if (!req.cancelled) req.flush(responseFor(req.request.url));
+      }
+      requests = httpMock.match(r => r.method === 'GET');
+    }
+  };
+
+  const render = (): void => {
+    fixture = TestBed.createComponent(KioskCheckinComponent);
+    fixture.detectChanges();
+  };
+
+  /** 沿用上次選取之期班與課堂，於資料載入完成後開啟頁面 */
+  const openWith = (courseId: string, sessionId: string): void => {
+    state.selectedCourseId.set(courseId);
+    state.selectedSessionId.set(sessionId);
+    TestBed.flushEffects();
+    answerLoads();
+    render();
+  };
+
+  const displayed = (selectId: string): { value: string; text: string } => {
+    const select = host().querySelector<HTMLSelectElement>(`#${selectId}`)!;
+    return { value: select.value, text: select.selectedOptions[0]?.textContent?.replace(/\s+/g, ' ').trim() ?? '' };
+  };
+
+  const choose = (selectId: string, value: string): void => {
+    const select = host().querySelector<HTMLSelectElement>(`#${selectId}`)!;
+    select.value = value;
+    expect(select.value).withContext('選單須有此選項').toBe(value);
+    select.dispatchEvent(new Event('change'));
+    answerLoads();
+    fixture.detectChanges();
+  };
+
+  const openSignature = (): void => {
+    host().querySelector<HTMLButtonElement>('.btn-sign')!.click();
+    fixture.detectChanges();
+  };
+
+  const submitSignature = (): void => {
+    fixture.debugElement.query(By.css('app-signature-pad')).triggerEventHandler('signed', 'data:image/png;base64,c3BlYw==');
+    fixture.detectChanges();
+  };
+
+  const expectShownAndPosted = (courseId: string, courseTitle: string, sessionId: string, date: string): void => {
+    expect(displayed('kiosk-course-select')).toEqual({ value: courseId, text: courseTitle });
+    expect(displayed('kiosk-session-select').value).toBe(sessionId);
+    expect(displayed('kiosk-session-select').text).toContain(date);
+    expect(host().textContent).not.toContain('請選擇課堂');
+    expect(host().querySelector('.kiosk-empty-state')).toBeNull();
+    expect(host().querySelector('.hero-meta-bar')!.textContent).toContain(date);
+    expect(host().querySelector('.hero-meta-bar')!.textContent).toContain(`${sessionId} 教室`);
+
+    openSignature();
+    submitSignature();
+    const req = httpMock.expectOne(r => r.method === 'POST');
+    expect(req.request.url).toBe(`${api}/sessions/${sessionId}/check-in`);
+    expect(req.request.body.studentId).toBe('stu-a');
+  };
+
+  const expectNothingToSign = (): void => {
+    expect(displayed('kiosk-session-select')).toEqual({ value: '', text: '請選擇課堂' });
+    expect(host().querySelector('.kiosk-empty-state')!.textContent).toContain('尚未選擇可簽到的課堂');
+    expect(host().querySelector('.hero-meta-bar')).toBeNull();
+    expect(host().querySelector('.roster-section')).toBeNull();
+    expect(host().querySelector('.student-card')).toBeNull();
+    expect(host().querySelector('.btn-sign')).toBeNull();
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    classes = [
+      classOf('session-a1', 'course-a', '2026-10-03'),
+      classOf('session-b1', 'course-b', '2026-10-10'),
+      classOf('session-b2', 'course-b', '2026-10-17')
+    ];
+    await TestBed.configureTestingModule({
+      imports: [KioskCheckinComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    }).compileComponents();
+    httpMock = TestBed.inject(HttpTestingController);
+    TestBed.inject(AuthService).currentUser.set({ id: 'usr-kiosk', displayName: '測試老師', role: 'teacher', isLinked: true });
+    state = TestBed.inject(BalletStateService);
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+    localStorage.clear();
+  });
+
+  it('沿用上次選取之第二個期班與課堂時，選單顯示該課堂且簽到送往該課堂', () => {
+    openWith('course-b', 'session-b2');
+
+    expectShownAndPosted('course-b', '測試期班乙', 'session-b2', '2026-10-17');
+  });
+
+  it('期班與課堂於畫面顯示後才載入時，選單仍顯示所選課堂且簽到送往該課堂', () => {
+    state.selectedCourseId.set('course-b');
+    state.selectedSessionId.set('session-b2');
+    render();
+    expect(host().querySelectorAll('#kiosk-course-select option').length).toBe(0);
+
+    answerLoads();
+    fixture.detectChanges();
+
+    expectShownAndPosted('course-b', '測試期班乙', 'session-b2', '2026-10-17');
+  });
+
+  it('期班沒有課堂時顯示請選擇課堂與提示且無法簽到，改選有課堂之期班後恢復', () => {
+    openWith('course-a', 'session-a1');
+    choose('kiosk-course-select', 'course-empty');
+
+    expect(displayed('kiosk-course-select')).toEqual({ value: 'course-empty', text: '測試無課堂期班' });
+    expectNothingToSign();
+
+    choose('kiosk-course-select', 'course-b');
+    expectShownAndPosted('course-b', '測試期班乙', 'session-b1', '2026-10-10');
+  });
+
+  it('目前課堂已取消時顯示請選擇課堂與提示且無法簽到，選擇課堂後恢復', () => {
+    classes[2] = classOf('session-b2', 'course-b', '2026-10-17', 'cancelled');
+    openWith('course-b', 'session-b2');
+
+    expect(displayed('kiosk-course-select')).toEqual({ value: 'course-b', text: '測試期班乙' });
+    expectNothingToSign();
+
+    choose('kiosk-session-select', 'session-b1');
+    expectShownAndPosted('course-b', '測試期班乙', 'session-b1', '2026-10-10');
+  });
+
+  const changes: { name: string; shown: string; apply: () => void }[] = [
+    { name: '目前課堂改為另一堂', shown: 'session-b1', apply: () => state.setSelectedSession('session-b1') },
+    {
+      name: '目前課堂被取消',
+      shown: '',
+      apply: () => state.sessions.update(list =>
+        list.map(s => (s.id === 'session-b2' ? { ...s, status: 'cancelled' as const } : s)))
+    }
+  ];
+  for (const change of changes) {
+    it(`簽名視窗開啟時${change.name}，送出後不發出簽到並於視窗顯示錯誤`, () => {
+      openWith('course-b', 'session-b2');
+      openSignature();
+
+      change.apply();
+      answerLoads();
+      fixture.detectChanges();
+      submitSignature();
+
+      httpMock.expectNone(r => r.method === 'POST');
+      expect(host().querySelector('app-signature-pad [role="alert"]')!.textContent).toContain('本次簽名未送出');
+      expect(host().querySelector('.toast-card')).toBeNull();
+      expect(host().querySelector('.badge-attended')).toBeNull();
+      expect(displayed('kiosk-session-select').value).toBe(change.shown);
+    });
+  }
 });
