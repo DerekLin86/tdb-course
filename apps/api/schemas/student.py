@@ -78,7 +78,7 @@ class StudentUpdate(CamelModel):
     avatar_url: Optional[str] = None
     notes: Optional[str] = None
 
-    @field_validator("phone", "emergency_contact", mode="before")
+    @field_validator("phone", "emergency_contact", "notes", mode="before")
     @classmethod
     def normalize_empty_to_none(cls, v: Optional[str]) -> Optional[str]:
         if isinstance(v, str):

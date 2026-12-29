@@ -57,6 +57,18 @@ def test_student_does_not_see_notes_and_reading_does_not_erase_them(
     assert staff_client.get("/api/v1/students/stu-own").json()["notes"] == "教師備註"
 
 
+def test_student_cannot_clear_their_own_notes(
+    client: TestClient, db_session: Session, own_headers: Dict[str, str]
+) -> None:
+    """A student's update is refused with 403 and the stored notes stay."""
+    resp = client.put("/api/v1/students/stu-own", json={"notes": None}, headers=own_headers)
+    assert resp.status_code == 403
+    db_session.commit()
+
+    stored = db_session.engine.get_connection().execute("SELECT notes FROM students WHERE id = 'stu-own'")
+    assert stored.fetchone()[0] == "教師備註"
+
+
 def test_history_is_newest_first_with_exactly_the_agreed_fields(
     client: TestClient, staff_client: TestClient, db_session: Session, own_headers: Dict[str, str]
 ) -> None:

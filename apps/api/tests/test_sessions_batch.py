@@ -2,9 +2,45 @@
 Tests for class session batch creation, chronological date ordering,
 automatic course roster population, and chronological session index re-indexing.
 """
+from typing import Any, Dict, List
+import pytest
 from fastapi.testclient import TestClient
 from database import Session
 from models.attendance import AttendanceRecord
+from models.course import Course
+from models.course_enrollment import CourseEnrollment
+from models.student import Student
+
+REPEAT_COURSE_ID = "course-repeat"
+REPEAT_STUDENT_IDS = ["stu-repeat-1", "stu-repeat-2"]
+
+
+def _repeat_class(session_id: str, day: str) -> Dict[str, Any]:
+    """Request body of one class in the repeat-post course."""
+    return {
+        "id": session_id,
+        "courseId": REPEAT_COURSE_ID,
+        "date": day,
+        "dayOfWeek": "週六",
+        "startTime": "14:00",
+        "endTime": "15:30",
+        "title": "測試班 (第 1 堂)",
+        "venueName": "測試教室",
+    }
+
+
+@pytest.fixture
+def repeat_course(db_session: Session) -> str:
+    """A course with two active students; returns its id."""
+    db_session.add(Course(id=REPEAT_COURSE_ID, title="測試班"))
+    for student_id in REPEAT_STUDENT_IDS:
+        db_session.add(Student(id=student_id, name=f"測試 {student_id}", registered_at="2026-01-01"))
+        db_session.add(CourseEnrollment(
+            id=f"enr-{student_id}", course_id=REPEAT_COURSE_ID, student_id=student_id,
+            enrolled_at="2026-01-01", status="active",
+        ))
+    db_session.commit()
+    return REPEAT_COURSE_ID
 
 
 def test_batch_create_sessions_and_date_sorting(staff_client: TestClient):
@@ -189,6 +225,45 @@ def test_batch_create_sessions_auto_roster(staff_client: TestClient):
         assert r["status"] == "registered"
         assert r["deductedCount"] == 0
         assert r["remark"] == "期班建立課堂自動帶入名冊"
+
+
+@pytest.mark.parametrize(
+    "url, payload, session_ids",
+    [
+        ("/api/v1/sessions", _repeat_class("repeat-1", "2026-08-01"), ["repeat-1"]),
+        (
+            "/api/v1/sessions/batch",
+            {"sessions": [_repeat_class("repeat-1", "2026-08-01"), _repeat_class("repeat-2", "2026-08-08")]},
+            ["repeat-1", "repeat-2"],
+        ),
+    ],
+    ids=["single", "batch"],
+)
+def test_posting_the_same_classes_twice_keeps_one_row_each(
+    staff_client: TestClient, db_session: Session, repeat_course: str,
+    url: str, payload: Dict[str, Any], session_ids: List[str],
+):
+    """A repeated request with the same ids adds no class and no second attendance row per student."""
+    for _ in range(2):
+        resp = staff_client.post(url, json=payload)
+        assert resp.status_code == 201
+        body = resp.json()
+        created = body if isinstance(body, list) else [body]
+        assert [item["id"] for item in created] == session_ids
+        # Clears the session's cached rows, so the next request reads them from the database.
+        db_session.rollback()
+
+    conn = db_session.engine.get_connection()
+    classes = conn.execute(
+        "SELECT id FROM class_sessions WHERE course_id = ? ORDER BY id", (repeat_course,)
+    ).fetchall()
+    assert [row["id"] for row in classes] == session_ids
+    roster = conn.execute(
+        "SELECT session_id, student_id FROM attendance_records ORDER BY session_id, student_id"
+    ).fetchall()
+    assert [(row["session_id"], row["student_id"]) for row in roster] == [
+        (session_id, student_id) for session_id in session_ids for student_id in REPEAT_STUDENT_IDS
+    ]
 
 
 def test_chronological_session_reindexing(staff_client: TestClient):

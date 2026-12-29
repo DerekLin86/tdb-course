@@ -202,6 +202,38 @@ def test_update_student(staff_client: TestClient, seed_student: Student):
     assert data["phone"] == seed_student.phone
 
 
+@pytest.mark.parametrize("notes", [None, "", " \t\n "], ids=["null", "empty", "whitespace"])
+def test_update_student_with_blank_notes_clears_them(
+    staff_client: TestClient, db_session: Session, seed_student: Student, notes: Optional[str]
+):
+    """Null, empty and whitespace-only notes are all stored as null."""
+    resp = staff_client.put(f"/api/v1/students/{seed_student.id}", json={"notes": notes})
+    assert resp.status_code == 200
+    assert resp.json()["notes"] is None
+
+    stored = db_session.engine.get_connection().execute(
+        "SELECT notes FROM students WHERE id = ?", (seed_student.id,)
+    )
+    assert stored.fetchone()[0] is None
+
+
+def test_update_student_trims_notes_and_keeps_inner_line_breaks(staff_client: TestClient, seed_student: Student):
+    """Only leading and trailing whitespace is removed from notes."""
+    resp = staff_client.put(f"/api/v1/students/{seed_student.id}", json={"notes": "  第一行\n第二行  "})
+    assert resp.status_code == 200
+    assert resp.json()["notes"] == "第一行\n第二行"
+
+
+def test_update_student_without_notes_keeps_them(staff_client: TestClient, seed_student: Student):
+    """An update that leaves notes out does not change them."""
+    original_notes = seed_student.notes
+    assert original_notes
+    resp = staff_client.put(f"/api/v1/students/{seed_student.id}", json={"name": "測試學員甲"})
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "測試學員甲"
+    assert resp.json()["notes"] == original_notes
+
+
 def test_delete_student(staff_client: TestClient, db_session: Session):
     # 先建立一位獨立學員
     new_student = Student(

@@ -231,7 +231,7 @@ def update_student(student_id: str, payload: StudentUpdate, db: Session = Depend
 
         if payload.name is not None:
             student.name = payload.name
-        if payload.notes is not None:
+        if "notes" in payload.model_fields_set:
             student.notes = payload.notes
         if payload.line_user_id is not None:
             student.line_user_id = payload.line_user_id
