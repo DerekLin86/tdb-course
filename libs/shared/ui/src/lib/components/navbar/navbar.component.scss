@@ -43,11 +43,12 @@
   }
 
   .brand-logo {
-    font-size: 1.5rem;
-    font-weight: 800;
+    font-size: 1.6rem;
+    font-weight: 700;
     color: var(--primary);
-    letter-spacing: 0.08em;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    letter-spacing: 0.2em;
+    margin-right: -0.2em;
+    font-family: var(--font-display);
   }
 
   .sr-only {

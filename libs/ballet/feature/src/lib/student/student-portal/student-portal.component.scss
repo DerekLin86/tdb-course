@@ -23,20 +23,13 @@
   flex-wrap: wrap;
 
   .section-badge {
-    display: inline-block;
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--primary, #8e5b69);
-    letter-spacing: 0.08em;
     margin-bottom: 0.35rem;
-    background: var(--primary-light, rgba(142, 91, 105, 0.08));
-    padding: 0.25rem 0.65rem;
-    border-radius: var(--radius-pill, 9999px);
   }
 
   .welcome-title {
     font-size: 1.75rem;
-    font-weight: 800;
+    font-weight: 600;
+    font-family: var(--font-display);
     color: var(--text-title, #263342);
     margin: 0 0 0.35rem;
   }
@@ -53,6 +46,8 @@
 // 頂部個人帳號卡片
 .account-overview-card {
   background: var(--card-bg, #ffffff);
+  background-image: var(--bg-knit-card);
+  background-size: var(--bg-knit-size);
   border-radius: var(--card-radius, 28px);
   box-shadow: var(--card-shadow, 0 10px 30px rgba(71, 85, 105, 0.08));
   border: 1px solid var(--border-subtle, #e5ecf3);

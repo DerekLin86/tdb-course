@@ -20,7 +20,8 @@
     }
     @default {
       @if (poll(); as poll) {
-        <header class="public-poll-header">
+        <header class="public-poll-header tdb-arc tdb-reveal">
+          <p class="tdb-eyebrow">TRIPLE DREAM BALLET · 時段調查</p>
           @if (poll.courseTitle) {
             <p class="course-title">{{ poll.courseTitle }}</p>
           }
@@ -30,6 +31,7 @@
               {{ poll.status === 'open' ? '開放登記中' : '已截止' }}
             </span>
           </div>
+          <span class="tdb-divider" aria-hidden="true"></span>
           @if (poll.description) {
             <p class="poll-desc">{{ poll.description }}</p>
           }
@@ -37,7 +39,7 @@
           <p class="remaining-classes">剩餘可用課堂 <strong class="remaining-count">{{ poll.totalRemainingCount }}</strong> 堂</p>
         </header>
 
-        <section class="slot-selection-panel">
+        <section class="slot-selection-panel tdb-reveal tdb-reveal--late">
           @if (poll.status === 'open') {
             <fieldset class="question-block">
               <legend>1. 請勾選您可以出席的時段（可複選）</legend>

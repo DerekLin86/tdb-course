@@ -1,13 +1,14 @@
 <main class="login-page">
   <div class="login-card-container">
     @if (!auth.isAuthenticated()) {
-      <div class="login-card">
-        <header class="card-header">
-          <div class="brand-badge">TRIPLE-D BALLET · 會員登入</div>
+      <div class="login-card tdb-reveal">
+        <header class="card-header tdb-arc">
+          <div class="tdb-eyebrow">TRIPLE DREAM BALLET · 會員登入</div>
           <h1 class="login-title">歡迎登入芭蕾課堂</h1>
           <p class="login-subtitle">
             使用 LINE 官方帳號快速登入，隨時查詢您的課堂點數、出勤紀錄與開課通知。
           </p>
+          <span class="tdb-divider tdb-divider--center" aria-hidden="true"></span>
         </header>
 
         @if (alertMessage()) {
@@ -141,8 +142,8 @@
         }
       </div>
     } @else {
-      <div class="login-card already-logged-in">
-        <header class="card-header">
+      <div class="login-card already-logged-in tdb-reveal">
+        <header class="card-header tdb-arc">
           <div class="brand-badge badge-active">已登入</div>
           <h1 class="login-title">您好，{{ auth.currentUser()?.displayName }}</h1>
           <p class="login-subtitle">

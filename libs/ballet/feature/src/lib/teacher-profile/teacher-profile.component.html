@@ -1,20 +1,16 @@
 <main class="teacher-page-container">
   <!-- Top Navigation & Action Header -->
-  <header class="page-header-row">
+  <header class="page-header-row tdb-arc tdb-reveal">
     <div class="header-title-block">
-      <div class="badge-tag">
-        <svg class="badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
-        </svg>
-        <span>導師專區 / TEACHER PROFILE</span>
-      </div>
+      <p class="tdb-eyebrow">TEACHER PROFILE · 導師專區</p>
       <h1 class="page-heading">師資與教學理念</h1>
       <p class="page-subtitle">Triple Dream Ballet 創辦人與首席導師專屬介紹</p>
+      <span class="tdb-divider" aria-hidden="true"></span>
     </div>
   </header>
 
   <!-- Teacher Layout: roster (multiple profiles, or admin for add-teacher; not rendered otherwise) + main column -->
-  <div class="teacher-layout" [class.has-roster]="showRoster()">
+  <div class="teacher-layout tdb-reveal tdb-reveal--late" [class.has-roster]="showRoster()">
     @if (showRoster()) {
       <aside class="teacher-roster" aria-label="師資名單">
         <div class="roster-header">

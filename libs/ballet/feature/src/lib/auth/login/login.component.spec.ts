@@ -50,6 +50,23 @@ describe('LoginComponent', () => {
     expect(el.querySelector('.benefits-section')).toBeTruthy();
   });
 
+  it('未登入頁首以眉標顯示品牌名稱', () => {
+    const eyebrow = (fixture.nativeElement as HTMLElement).querySelector('.card-header .tdb-eyebrow');
+    expect(eyebrow?.textContent).toContain('TRIPLE DREAM BALLET');
+    expect(eyebrow?.parentElement?.classList.contains('tdb-arc')).toBeTrue();
+  });
+
+  it('登入卡片在白底上疊一層 --bg-knit-card 針織底紋', () => {
+    document.documentElement.style.setProperty('--bg-knit-card', 'url("data:image/svg+xml,knit")');
+    try {
+      const card = (fixture.nativeElement as HTMLElement).querySelector('.login-card')!;
+      expect(getComputedStyle(card).backgroundImage).toContain('data:image/svg+xml,knit');
+      expect(getComputedStyle(card).backgroundColor).toBe('rgb(255, 255, 255)');
+    } finally {
+      document.documentElement.style.removeProperty('--bg-knit-card');
+    }
+  });
+
   it('未登入頁的專屬功能說明不提及票卡到期警示', () => {
     const benefits = (fixture.nativeElement as HTMLElement).querySelector('.benefits-section')!;
 
@@ -94,6 +111,7 @@ describe('LoginComponent', () => {
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('.already-logged-in')).toBeTruthy();
+    expect(el.querySelector('.already-logged-in .card-header')?.classList.contains('tdb-arc')).toBeTrue();
     expect(el.querySelector('.login-title')?.textContent).toContain('王美玲');
     expect(el.querySelector('.btn-primary-action')?.textContent).toContain('檢視個人專區');
   });

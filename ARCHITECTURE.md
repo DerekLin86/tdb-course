@@ -23,6 +23,8 @@
   - **主色調 (Primary)**：煙燻乾燥玫瑰色（Dusty Mauve `--primary: #8e5b69`，Hover `--primary-hover: #784855`）。
   - **文字色**：深冷石墨藍 `--text-title: #263342`、沉穩霧灰 `--text-body: #546474`。
   - **核心卡片**：大圓角白色純淨懸浮卡片 (`border-radius: 28px~32px`, 柔和無邊界擴散陰影)。
+  - **主題元素（芭蕾 × 針織，電影感質感）**：標題字體 `--font-display`（自架 Cormorant Garamond 600/700/500 italic，僅 Latin，中文回落系統字；品牌字 navbar `.brand-logo`、簽到頁 `.hero-title` 與 `.tdb-eyebrow` 用 700，其餘標題 600，英文副名 `.teacher-en-name` 與簽到頁標語 `.hero-tagline`（桌面）用 500 italic；`--font-display` 只可使用已於 `project.json` `styles` 載入的字重）；`html, body` 背景依序疊加 `--bg-grain`（底片顆粒）、`--bg-knit`（針織 V 形針目）、`--bg-vignette`（暗角）與 `--bg-gradient`；全域 class `.tdb-eyebrow`（節目單式眉標，手機斷點隱藏兩側細線）、`.tdb-divider`（漸隱針目分隔線，`.tdb-divider--center` 置中）、`.tdb-reveal`（緩慢淡入，`.tdb-reveal--late` 延遲；僅在 `prefers-reduced-motion: no-preference` 下作用，簽到頁不使用），皆定義於 `apps/triple-d-ballet-class/src/styles.scss`。
+  - **卡片針織底紋與弧線**：`--bg-knit-card`（較淡的針目 tile）只疊在對外頁面的白卡上，由各元件 SCSS 在卡片規則的 `background` 之後寫 `background-image: var(--bg-knit-card); background-size: var(--bg-knit-size);`（`--bg-knit-size` 為針目 tile 尺寸，`html, body` 的 `--bg-knit` 共用；套用於登入 `.login-card`、會員專區 `.account-overview-card`、師資頁 `.hero-profile-card`／`.section-card`、時段調查 `.public-poll-state-card`／`.public-poll-header`／`.slot-selection-panel`、簽到頁 `.hero-card`，手機斷點 `.hero-card` 為 `display: contents` 不繪製背景，改疊在 `.hero-brand-head`）；輸入框、表格與簽名板不疊底紋。全域 class `.tdb-arc` 以 `::before` 在頁首後方畫一道 `--bg-arc` 細弧線（宿主取得 `position: relative; isolation: isolate`，弧線 `z-index: -1`、`pointer-events: none`，高度上限 10rem、手機 6rem）；宿主不得另設 `::before`、`position` 或 `display: contents`。
   - **規範禁止**：嚴格禁止隨意插入刺眼表情符號 (Emoji)、亮粉紅色虛線邊框或高飽和度警示色。
 
 ---

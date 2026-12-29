@@ -35,6 +35,40 @@ describe('KioskCheckinComponent', () => {
     expect(component.session().id).toBe('session-upcoming');
   });
 
+  it('主視覺卡片不套用淡入動畫，簽到畫面載入即完整顯示', () => {
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('.hero-card')).toBeTruthy();
+    expect(host.querySelector('.tdb-reveal')).toBeNull();
+  });
+
+  it('品牌標題 Triple Dream Ballet 以 700 字重呈現', () => {
+    const title = (fixture.nativeElement as HTMLElement).querySelector('.hero-title')!;
+    expect(getComputedStyle(title).fontWeight).toBe('700');
+  });
+
+  it('手機斷點針織底紋疊在實際繪製的品牌區塊，簽名板與畫布維持素底', () => {
+    document.documentElement.style.setProperty('--bg-knit-card', 'url("data:image/svg+xml,knit")');
+    try {
+      component.activeStudentForSigning.set({
+        student: { id: 'stu-1', name: '陳秀琴', phone: '0912-345-678', registeredAt: '2025-01-10' },
+        remainingCount: 7
+      });
+      fixture.detectChanges();
+      const host = fixture.nativeElement as HTMLElement;
+      const style = (selector: string): CSSStyleDeclaration => getComputedStyle(host.querySelector(selector)!);
+
+      // Karma 視窗寬 756px，落在手機斷點：.hero-card 為 display: contents 不繪製背景，底紋由 .hero-brand-head 繪製
+      expect(style('.hero-card').display).toBe('contents');
+      expect(style('.hero-card').backgroundImage).toContain('data:image/svg+xml,knit');
+      expect(style('.hero-brand-head').display).toBe('block');
+      expect(style('.hero-brand-head').backgroundImage).toContain('data:image/svg+xml,knit');
+      expect(style('app-signature-pad .canvas-wrapper').backgroundImage).toBe('none');
+      expect(style('app-signature-pad .signature-canvas').backgroundImage).toBe('none');
+    } finally {
+      document.documentElement.style.removeProperty('--bg-knit-card');
+    }
+  });
+
   it('名冊載入失敗時以 role="alert" 顯示錯誤', () => {
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('app-dismissible-alert')).toBeNull();

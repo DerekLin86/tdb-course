@@ -16,6 +16,8 @@
 
 .login-card {
   background: var(--card-bg, #ffffff);
+  background-image: var(--bg-knit-card);
+  background-size: var(--bg-knit-size);
   border-radius: var(--card-radius, 28px);
   box-shadow: var(--card-shadow, 0 10px 30px rgba(71, 85, 105, 0.08));
   border: 1px solid var(--border-subtle, #e5ecf3);
@@ -50,10 +52,11 @@
 
   .login-title {
     font-size: 1.65rem;
-    font-weight: 800;
+    font-weight: 600;
+    font-family: var(--font-display);
     color: var(--text-title, #263342);
     margin: 0;
-    letter-spacing: -0.02em;
+    letter-spacing: 0.01em;
   }
 
   .login-subtitle {
