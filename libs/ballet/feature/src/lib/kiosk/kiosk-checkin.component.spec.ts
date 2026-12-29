@@ -46,7 +46,7 @@ describe('KioskCheckinComponent', () => {
     expect(getComputedStyle(title).fontWeight).toBe('700');
   });
 
-  it('手機斷點針織底紋疊在實際繪製的品牌區塊，簽名板與畫布維持素底', () => {
+  it('白底區塊維持素底，不疊針織底紋', () => {
     document.documentElement.style.setProperty('--bg-knit-card', 'url("data:image/svg+xml,knit")');
     try {
       component.activeStudentForSigning.set({
@@ -57,11 +57,14 @@ describe('KioskCheckinComponent', () => {
       const host = fixture.nativeElement as HTMLElement;
       const style = (selector: string): CSSStyleDeclaration => getComputedStyle(host.querySelector(selector)!);
 
-      // Karma 視窗寬 756px，落在手機斷點：.hero-card 為 display: contents 不繪製背景，底紋由 .hero-brand-head 繪製
+      // Karma 視窗寬 756px，落在手機斷點：.hero-card 為 display: contents，品牌區塊由 .hero-brand-head 繪製白底
       expect(style('.hero-card').display).toBe('contents');
-      expect(style('.hero-card').backgroundImage).toContain('data:image/svg+xml,knit');
+      expect(style('.hero-card').backgroundImage).toBe('none');
       expect(style('.hero-brand-head').display).toBe('block');
-      expect(style('.hero-brand-head').backgroundImage).toContain('data:image/svg+xml,knit');
+      expect(style('.hero-brand-head').backgroundImage).toBe('none');
+      expect(style('.student-card').backgroundImage).toBe('none');
+      expect(style('.kiosk-selectors-dual').position).toBe('sticky');
+      expect(style('.kiosk-selectors-dual').backgroundColor).toBe('rgb(255, 255, 255)');
       expect(style('app-signature-pad .canvas-wrapper').backgroundImage).toBe('none');
       expect(style('app-signature-pad .signature-canvas').backgroundImage).toBe('none');
     } finally {
