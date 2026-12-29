@@ -1276,6 +1276,47 @@ describe('StudentManagementComponent (學員資料、移除與備註須經伺服
       expect(host().querySelector('.student-notes-section [role="alert"]')).toBeNull();
     }));
 
+    it('備註儲存失敗後僅修改電話時，未儲存之文字與錯誤仍保留', fakeAsync(() => {
+      settle();
+      reject(saveNotes('甲的新備註'), 500);
+      click('.btn-profile-edit');
+      type('#editStudentPhone', '0900-000-009');
+      click(`${FORM} .btn-submit`);
+      accept(expectRequest('PUT'));
+      selectStudent(1);
+      selectStudent(0);
+
+      expect(notesField().value).toBe('甲的新備註');
+      expect(textOf('.student-notes-section [role="alert"]')).toContain('測試錯誤');
+    }));
+
+    it('備註儲存失敗後於編輯表單改存備註時，顯示新備註且不再顯示錯誤', fakeAsync(() => {
+      settle();
+      reject(saveNotes('甲的新備註'), 500);
+      click('.btn-profile-edit');
+      type('#editStudentNotes', '表單中的備註');
+      click(`${FORM} .btn-submit`);
+      accept(expectRequest('PUT'));
+
+      expect(notesField().value).toBe('表單中的備註');
+      expect(host().querySelector('.student-notes-section [role="alert"]')).toBeNull();
+      selectStudent(1);
+      selectStudent(0);
+      expect(notesField().value).toBe('表單中的備註');
+    }));
+
+    it('登入身分於回應前改變時，再次選取該學員顯示伺服器之備註', fakeAsync(() => {
+      settle();
+      const req = saveNotes('甲的新備註');
+      TestBed.inject(AuthService).currentUser.set({ ...ADMIN_USER, id: 'usr-admin-2' });
+      accept(req);
+      flushInitialLoad();
+      settle();
+      selectStudent(1);
+      selectStudent(0);
+      expect(notesField().value).toBe('甲的原備註');
+    }));
+
     it('回應前切換學員且儲存成功時，新學員不顯示已儲存；切回原學員可見新備註', fakeAsync(() => {
       settle();
       const req = saveNotes('甲的新備註');

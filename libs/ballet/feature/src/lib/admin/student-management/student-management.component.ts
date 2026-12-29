@@ -340,6 +340,8 @@ export class StudentManagementComponent {
       }
     }
 
+    const storedNotes = this.state.students().find(s => s.id === studentId)?.notes?.trim() ?? '';
+    const notesChanged = notes !== storedNotes;
     this.editStudentError.set(null);
     this.trackStudentSave(studentId, this.state.updateStudent(studentId, {
       name,
@@ -349,7 +351,11 @@ export class StudentManagementComponent {
     })).subscribe(result => {
       if (result.success) {
         this.editStudentUnconfirmed = false;
-        this.unsavedNotes.delete(studentId);
+        // 表單未改動備註時，保留備註欄中尚未儲存之文字與錯誤
+        if (notesChanged) {
+          this.unsavedNotes.delete(studentId);
+          if (this.selectedHistoryStudentId() === studentId) this.notesSaveError.set(null);
+        }
         this.closeEditStudentModal();
         alert(result.message);
       } else {
@@ -489,7 +495,12 @@ export class StudentManagementComponent {
     const text = this.editingDetailNotes();
     this.clearNotesFeedback();
     this.unsavedNotes.set(stu.id, { text, error: null });
-    this.trackStudentSave(stu.id, this.state.updateStudentNotes(stu.id, text)).subscribe(result => {
+    this.trackStudentSave(stu.id, this.state.updateStudentNotes(stu.id, text)).pipe(
+      // 登入身分改變時無結果，不保留沒有錯誤說明之未儲存文字
+      finalize(() => {
+        if (this.unsavedNotes.get(stu.id)?.error === null) this.unsavedNotes.delete(stu.id);
+      })
+    ).subscribe(result => {
       const isStillSelected = this.selectedHistoryStudentId() === stu.id;
       if (result.success) this.unsavedNotes.delete(stu.id);
       else this.unsavedNotes.set(stu.id, { text, error: result.message });
