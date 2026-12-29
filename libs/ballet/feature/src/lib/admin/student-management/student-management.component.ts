@@ -14,10 +14,11 @@ import {
 import { CommonModule, DOCUMENT } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { finalize } from 'rxjs';
+import { Observable, finalize, tap } from 'rxjs';
 import {
   AuthService,
   BalletStateService,
+  SaveResult,
   StudentWithActivePack,
   TicketPack,
   TicketPackAdjustDelta,
@@ -60,6 +61,15 @@ export class StudentManagementComponent {
   readonly studentSearchKeyword = signal<string>('');
   readonly editingDetailNotes = signal<string>('');
   readonly notesSaveMessage = signal<string | null>(null);
+  readonly notesSaveError = signal<string | null>(null);
+  private notesMessageTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 已送出但尚未儲存成功之備註（學員 id → 文字與錯誤），切換學員後返回時還原 */
+  private readonly unsavedNotes = new Map<string, { text: string; error: string | null }>();
+
+  /** 儲存或移除尚待伺服器回應之學員。備註與資料表單皆送出整份資料，同一學員須逐筆進行，以免蓋回舊資料 */
+  private readonly savingStudentIds = signal<ReadonlySet<string>>(new Set());
+  /** 頁面層級之學員操作錯誤，每位學員至多一則 */
+  readonly studentActionErrors = signal<{ studentId: string; message: string }[]>([]);
 
   // 手機版學員選擇器展開狀態（768px 以上選擇器恆為展開的側欄，不讀取此狀態）
   readonly isStudentPickerOpen = signal<boolean>(false);
@@ -158,21 +168,25 @@ export class StudentManagementComponent {
   private readonly selectedHistoryStudentId = computed<string | null>(
     () => this.selectedStudentForHistory()?.id ?? null
   );
+  private readonly storedNotes = computed<string>(() => this.selectedStudentForHistory()?.notes || '');
 
   constructor() {
     // 離開頁面時清除已顯示之訊息；離開後才抵達者保留至下次進入頁面
     this.destroyRef.onDestroy(() => this.state.studentCreateError.set(null));
+    this.destroyRef.onDestroy(() => clearTimeout(this.notesMessageTimer));
 
-    // 監聽選取學員變動，同步載入該學員最新備註
+    // 僅於選取學員或其已儲存備註改變時載入備註；名冊或票卡重新載入時保留輸入中之文字
     effect(() => {
-      const stu = this.selectedStudentForHistory();
-      this.editingDetailNotes.set(stu?.notes || '');
-      this.notesSaveMessage.set(null);
+      const unsaved = this.unsavedNotes.get(this.selectedHistoryStudentId() ?? '');
+      const stored = this.storedNotes();
+      this.editingDetailNotes.set(unsaved?.text ?? stored);
     }, { allowSignalWrites: true });
 
-    // 切換學員時清除上一位學員之票卡微調錯誤提示
+    // 切換學員時清除上一位學員之備註訊息與票卡微調錯誤提示，並還原所選學員未儲存備註之錯誤
     effect(() => {
-      this.selectedHistoryStudentId();
+      const id = this.selectedHistoryStudentId();
+      this.clearNotesFeedback();
+      this.notesSaveError.set(this.unsavedNotes.get(id ?? '')?.error ?? null);
       this.state.packAdjustError.set(null);
       this.packPurchaseMessage.set(null);
     }, { allowSignalWrites: true });
@@ -195,6 +209,13 @@ export class StudentManagementComponent {
   readonly editStudentEmergencyContact = signal<string>('');
   readonly editStudentNotes = signal<string>('');
   readonly editStudentError = signal<string | null>(null);
+  readonly editStudentPending = computed<boolean>(() => {
+    const id = this.editingStudentId();
+    return id !== null && this.isStudentSaving(id);
+  });
+
+  /** 本次編輯曾有無法確認之儲存，關閉時須重新載入學員資料 */
+  private editStudentUnconfirmed = false;
 
   // 開啟新增學員彈窗
   openAddStudentModal(): void {
@@ -244,8 +265,38 @@ export class StudentManagementComponent {
     this.closeAddStudentModal();
   }
 
+  isStudentSaving(studentId: string): boolean {
+    return this.savingStudentIds().has(studentId);
+  }
+
+  /** 編輯表單開啟時亦鎖定該學員備註，表單送出之備註才不會蓋回期間儲存之內容 */
+  isNotesLocked(studentId: string): boolean {
+    return this.isStudentSaving(studentId) || this.editingStudentId() === studentId;
+  }
+
+  dismissStudentActionError(studentId: string): void {
+    this.studentActionErrors.update(errors => errors.filter(e => e.studentId !== studentId));
+  }
+
+  private reportStudentActionError(student: StudentWithActivePack, message: string): void {
+    this.dismissStudentActionError(student.id);
+    this.studentActionErrors.update(errors => [
+      ...errors,
+      { studentId: student.id, message: `【${student.name}】${message}` }
+    ]);
+  }
+
+  /** 於結果送達訂閱者前解除鎖定；登入身分改變時僅完成而無結果，由 finalize 解除 */
+  private trackStudentSave(studentId: string, save: Observable<SaveResult>): Observable<SaveResult> {
+    const release = (): void => this.savingStudentIds.update(ids => new Set([...ids].filter(id => id !== studentId)));
+    this.savingStudentIds.update(ids => new Set([...ids, studentId]));
+    this.dismissStudentActionError(studentId);
+    return save.pipe(tap(release), finalize(release), takeUntilDestroyed(this.destroyRef));
+  }
+
   // 開啟編輯學員彈窗
   openEditStudentModal(student: StudentWithActivePack): void {
+    if (this.isStudentSaving(student.id)) return;
     this.editStudentError.set(null);
     this.editingStudentId.set(student.id);
     this.editStudentName.set(student.name);
@@ -256,14 +307,19 @@ export class StudentManagementComponent {
   }
 
   closeEditStudentModal(): void {
+    if (this.editStudentPending()) return;
     this.showEditStudentModal.set(false);
     this.editingStudentId.set(null);
     this.editStudentError.set(null);
+    if (this.editStudentUnconfirmed) {
+      this.editStudentUnconfirmed = false;
+      this.state.reloadStudents();
+    }
   }
 
   submitEditStudent(): void {
     const studentId = this.editingStudentId();
-    if (!studentId) return;
+    if (!studentId || this.editStudentPending()) return;
 
     const name = this.editStudentName().trim();
     const phone = this.editStudentPhone().trim();
@@ -284,26 +340,40 @@ export class StudentManagementComponent {
       }
     }
 
-    this.state.updateStudent(studentId, {
+    this.editStudentError.set(null);
+    this.trackStudentSave(studentId, this.state.updateStudent(studentId, {
       name,
       phone: phone || null,
       emergencyContact: emergencyContact || null,
       notes: notes || null
+    })).subscribe(result => {
+      if (result.success) {
+        this.editStudentUnconfirmed = false;
+        this.unsavedNotes.delete(studentId);
+        this.closeEditStudentModal();
+        alert(result.message);
+      } else {
+        if (result.unconfirmed) this.editStudentUnconfirmed = true;
+        this.editStudentError.set(result.message);
+      }
     });
-
-    this.closeEditStudentModal();
-    alert(`✅ 已更新學員【${name}】的資料！`);
   }
 
   // 刪除 / 減少學員
   handleDeleteStudent(student: StudentWithActivePack): void {
+    if (this.isStudentSaving(student.id)) return;
     if (
       confirm(
         `⚠️ 確定要從班級名單中移除【${student.name}】嗎？\n\n該學員的所有票卡與出勤預約記錄亦將同步清除。`
       )
     ) {
-      this.state.deleteStudent(student.id);
-      alert(`已成功將【${student.name}】自班級名單中移除。`);
+      this.trackStudentSave(student.id, this.state.deleteStudent(student.id)).subscribe(result => {
+        if (result.success) {
+          alert(result.message);
+        } else {
+          this.reportStudentActionError(student, result.message);
+        }
+      });
     }
   }
 
@@ -399,9 +469,6 @@ export class StudentManagementComponent {
   selectStudentForHistory(studentId: string): void {
     this.isStudentPickerOpen.set(false);
     this.selectedStudentIdForHistory.set(studentId);
-    const stu = this.studentsWithPacks().find(s => s.id === studentId);
-    this.editingDetailNotes.set(stu?.notes || '');
-    this.notesSaveMessage.set(null);
     this.state.packAdjustError.set(null);
 
     // 手機上選擇器收合後版面高度改變，待重新渲染後再捲動至明細頂端
@@ -417,13 +484,30 @@ export class StudentManagementComponent {
   // 儲存學員備註
   saveStudentNotes(): void {
     const stu = this.selectedStudentForHistory();
-    if (!stu) return;
+    if (!stu || this.isNotesLocked(stu.id)) return;
 
-    this.state.updateStudentNotes(stu.id, this.editingDetailNotes());
-    this.notesSaveMessage.set('✅ 備註已成功儲存！');
-    setTimeout(() => {
-      this.notesSaveMessage.set(null);
-    }, 2500);
+    const text = this.editingDetailNotes();
+    this.clearNotesFeedback();
+    this.unsavedNotes.set(stu.id, { text, error: null });
+    this.trackStudentSave(stu.id, this.state.updateStudentNotes(stu.id, text)).subscribe(result => {
+      const isStillSelected = this.selectedHistoryStudentId() === stu.id;
+      if (result.success) this.unsavedNotes.delete(stu.id);
+      else this.unsavedNotes.set(stu.id, { text, error: result.message });
+      if (!result.success) {
+        if (isStillSelected) this.notesSaveError.set(result.message);
+        else this.reportStudentActionError(stu, result.message);
+      } else if (isStillSelected) {
+        this.notesSaveMessage.set(result.message);
+        this.notesMessageTimer = setTimeout(() => this.notesSaveMessage.set(null), 2500);
+      }
+    });
+  }
+
+  /** 一併取消前次成功訊息之計時，以免清除之後的訊息 */
+  private clearNotesFeedback(): void {
+    clearTimeout(this.notesMessageTimer);
+    this.notesSaveMessage.set(null);
+    this.notesSaveError.set(null);
   }
 
   // 檢視放大簽名

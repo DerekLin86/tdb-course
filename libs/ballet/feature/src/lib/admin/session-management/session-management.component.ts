@@ -1,4 +1,4 @@
-import { Component, ChangeDetectionStrategy, DestroyRef, inject, signal, computed, WritableSignal } from '@angular/core';
+import { Component, ChangeDetectionStrategy, ChangeDetectorRef, DestroyRef, inject, signal, computed, WritableSignal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -11,7 +11,8 @@ import {
   Course,
   CreateClassSessionParams,
   AuthService,
-  SaveResult
+  SaveResult,
+  newRandomId
 } from '@libs/ballet/data-access';
 import { DismissibleAlertComponent, MultiDateCalendarComponent } from '@libs/shared/ui';
 
@@ -43,6 +44,7 @@ export class SessionManagementComponent {
   readonly state = inject(BalletStateService);
   readonly authService = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly cdr = inject(ChangeDetectorRef);
 
   constructor() {
     // 離開頁面時清除已顯示之訊息；離開後才抵達者保留至下次進入頁面
@@ -77,6 +79,10 @@ export class SessionManagementComponent {
   readonly newCourseDefaultFeePerStudent = signal<number>(600);
   readonly newCourseMinThreshold = signal<number>(4);
   readonly createCourseError = signal<string | null>(null);
+  /** 本次開啟表單所用之期班編號，重試時沿用，避免重複建立 */
+  private newCourseId = '';
+  /** 本次表單曾有無法確認之建立，關閉時須重新載入 */
+  private courseUnconfirmed = false;
 
   // 刪除期班確認彈窗 Signals
   readonly showDeleteCourseModal = signal<boolean>(false);
@@ -87,8 +93,16 @@ export class SessionManagementComponent {
 
   readonly deleteError = signal<string | null>(null);
 
-  // 加入名冊或刪除送出中：停用送出按鈕，且不可關閉彈窗
+  // 彈窗之儲存送出中：停用送出按鈕，且不可關閉或開啟彈窗
   readonly savePending = signal<boolean>(false);
+
+  /** 送出中之出勤變更（課堂與學員 → 所選狀態） */
+  private readonly pendingAttendance = signal<ReadonlyMap<string, AttendanceStatus>>(new Map());
+  /** 送出中之取消課堂與移出期班 */
+  private readonly pendingActions = signal<ReadonlySet<string>>(new Set());
+  /** 頁面層級之操作錯誤，各操作分別保留至關閉或重試 */
+  readonly actionErrors = signal<ReadonlyMap<string, string>>(new Map());
+  readonly cancelPending = computed(() => this.pendingActions().has(`cancel:${this.session()?.id}`));
 
   // 排定新課堂彈窗與表單 Signals
   readonly showCreateSessionModal = signal<boolean>(false);
@@ -107,6 +121,8 @@ export class SessionManagementComponent {
   readonly newSessionMaxCapacity = signal<number>(10);
   readonly newSessionMinThreshold = signal<number>(4);
   readonly createSessionError = signal<string | null>(null);
+  /** 無法確認是否已建立之課堂內容；有值時鎖定表單，重試須送出相同內容與編號 */
+  readonly unconfirmedSessions = signal<CreateClassSessionParams[] | null>(null);
 
   // 即時預覽排定課堂清單 (依據月曆所選日期自動推算)
   readonly previewSessions = computed<PreviewSessionItem[]>(() => {
@@ -208,6 +224,8 @@ export class SessionManagementComponent {
 
   // 開啟建立新期班彈窗
   openCreateCourseModal(): void {
+    if (this.savePending() || this.showCreateCourseModal()) return;
+    this.newCourseId = newRandomId('course');
     this.createCourseError.set(null);
     this.newCourseTitle.set('');
     this.newCourseDescription.set('');
@@ -221,12 +239,18 @@ export class SessionManagementComponent {
 
   // 關閉建立新期班彈窗
   closeCreateCourseModal(): void {
+    if (this.savePending()) return;
     this.showCreateCourseModal.set(false);
     this.createCourseError.set(null);
+    if (this.courseUnconfirmed) {
+      this.courseUnconfirmed = false;
+      this.state.refreshFromBackend();
+    }
   }
 
   // 提交建立新期班課程
   submitCreateCourse(): void {
+    if (this.savePending()) return;
     const title = this.newCourseTitle().trim();
     const description = this.newCourseDescription().trim();
     const totalSessions = Number(this.newCourseTotalSessions());
@@ -248,7 +272,8 @@ export class SessionManagementComponent {
       return;
     }
 
-    const createdCourse = this.state.createCourse({
+    const save = this.state.createCourse({
+      id: this.newCourseId,
       title,
       description,
       totalSessions,
@@ -258,11 +283,15 @@ export class SessionManagementComponent {
       minThreshold
     });
 
-    this.closeCreateCourseModal();
-    alert(`已成功建立期班課程【${createdCourse.title}】！`);
+    this.runSave(save, this.createCourseError, message => {
+      this.courseUnconfirmed = false;
+      this.closeCreateCourseModal();
+      alert(message);
+    }, () => (this.courseUnconfirmed = true));
   }
 
   openDeleteCourseModal(): void {
+    if (this.savePending()) return;
     if (this.currentCourse()) {
       this.deleteError.set(null);
       this.showDeleteCourseModal.set(true);
@@ -281,6 +310,7 @@ export class SessionManagementComponent {
   }
 
   openDeleteSessionModal(session?: ClassSession): void {
+    if (this.savePending()) return;
     const target = session || this.session();
     if (target) {
       this.sessionToDelete.set(target);
@@ -301,8 +331,13 @@ export class SessionManagementComponent {
     this.runSave(this.state.deleteSession(target.id), this.deleteError, () => this.closeDeleteSessionModal());
   }
 
-  /** 伺服器接受後執行 onSaved；失敗時顯示錯誤並保留彈窗 */
-  private runSave(save: Observable<SaveResult>, error: WritableSignal<string | null>, onSaved: () => void): void {
+  /** 伺服器接受後執行 onSaved；失敗時顯示錯誤並保留彈窗，無法確認是否完成時另執行 onUnconfirmed */
+  private runSave(
+    save: Observable<SaveResult>,
+    error: WritableSignal<string | null>,
+    onSaved: (message: string) => void,
+    onUnconfirmed?: () => void
+  ): void {
     this.savePending.set(true);
     error.set(null);
     save.pipe(
@@ -311,15 +346,56 @@ export class SessionManagementComponent {
     ).subscribe(result => {
       this.savePending.set(false);
       if (result.success) {
-        onSaved();
+        onSaved(result.message);
       } else {
+        if (result.unconfirmed) onUnconfirmed?.();
         error.set(result.message);
       }
     });
   }
 
+  /** 頁面層級之儲存：與彈窗及其他列互不影響；結束時（含未發出結果者）執行 onSettled，失敗時顯示頁面錯誤 */
+  private runPageSave(
+    key: string,
+    subject: string,
+    save: Observable<SaveResult>,
+    onSettled: () => void,
+    onSaved?: (message: string) => void
+  ): void {
+    this.dismissActionError(key);
+    save.pipe(
+      finalize(onSettled),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(result => {
+      if (result.success) {
+        onSaved?.(result.message);
+      } else {
+        this.actionErrors.update(errors => new Map(errors).set(key, `【${subject}】${result.message}`));
+      }
+    });
+  }
+
+  /** 取消課堂與移出期班：送出中停用按鈕，成功後才提示 */
+  private runAction(key: string, subject: string, save: Observable<SaveResult>): void {
+    this.pendingActions.update(keys => new Set(keys).add(key));
+    this.runPageSave(key, subject, save, () => this.pendingActions.update(keys => {
+      const next = new Set(keys);
+      next.delete(key);
+      return next;
+    }), message => alert(message));
+  }
+
+  dismissActionError(key: string): void {
+    this.actionErrors.update(errors => {
+      const next = new Map(errors);
+      next.delete(key);
+      return next;
+    });
+  }
+
   // 開啟排定新課堂彈窗
   openCreateSessionModal(): void {
+    if (this.savePending() || this.showCreateSessionModal()) return;
     this.createSessionError.set(null);
     const currCourse = this.state.currentCourse();
     const courseId = currCourse ? currCourse.id : (this.courses()[0]?.id || 'course-1');
@@ -366,12 +442,33 @@ export class SessionManagementComponent {
 
   // 關閉排定新課堂彈窗
   closeCreateSessionModal(): void {
+    if (this.savePending()) return;
     this.showCreateSessionModal.set(false);
     this.createSessionError.set(null);
+    if (this.unconfirmedSessions()) {
+      this.unconfirmedSessions.set(null);
+      this.state.refreshFromBackend();
+    }
   }
 
   // 提交排定新課堂
   submitCreateSession(): void {
+    if (this.savePending()) return;
+    const sessions = this.unconfirmedSessions() ?? this.buildSessionsToCreate();
+    if (!sessions) return;
+
+    const save = sessions.length === 1
+      ? this.state.createSession(sessions[0])
+      : this.state.createSessionsBatch(sessions);
+    this.runSave(save, this.createSessionError, message => {
+      this.unconfirmedSessions.set(null);
+      this.closeCreateSessionModal();
+      alert(message);
+    }, () => this.unconfirmedSessions.set(sessions));
+  }
+
+  /** 驗證表單並產生課堂內容，每次皆使用新編號；未通過驗證時顯示錯誤並回傳 null */
+  private buildSessionsToCreate(): CreateClassSessionParams[] | null {
     const courseId = this.newSessionCourseId();
     const startTime = this.newSessionStartTime().trim();
     const endTime = this.newSessionEndTime().trim();
@@ -385,68 +482,46 @@ export class SessionManagementComponent {
 
     if (!startTime || !endTime) {
       this.createSessionError.set('請填寫完整上課時段');
-      return;
+      return null;
     }
     if (startTime >= endTime) {
       this.createSessionError.set('下課時間必須晚於開課時間');
-      return;
+      return null;
     }
     if (!venueName) {
       this.createSessionError.set('請填寫上課教室地點');
-      return;
+      return null;
     }
     if (venueCost <= 0 || feePerStudent <= 0 || maxCapacity <= 0 || minThreshold <= 0 || teacherFee < 0 || otherCost < 0) {
       this.createSessionError.set('成本與學費設定不可為負數，場租與學費必須大於 0');
-      return;
+      return null;
     }
     if (minThreshold > maxCapacity) {
       this.createSessionError.set('開班門檻人數不能大於滿額人數');
-      return;
+      return null;
     }
 
     const previews = this.previewSessions();
     if (previews.length === 0) {
       this.createSessionError.set('請於月曆中至少點選選取一個開課日期');
-      return;
+      return null;
     }
 
-    if (previews.length === 1) {
-      const p = previews[0];
-      const created = this.state.createSession({
-        courseId,
-        date: p.date,
-        dayOfWeek: p.dayOfWeek,
-        startTime,
-        endTime,
-        venueName,
-        venueCost,
-        teacherFee,
-        otherCost,
-        feePerStudent,
-        maxCapacity,
-        minThreshold
-      });
-      this.closeCreateSessionModal();
-      alert(`已成功排定【${created.title}】（${created.date} ${created.dayOfWeek}）！`);
-    } else {
-      const sessionsToCreate: CreateClassSessionParams[] = previews.map(p => ({
-        courseId,
-        date: p.date,
-        dayOfWeek: p.dayOfWeek,
-        startTime,
-        endTime,
-        venueName,
-        venueCost,
-        teacherFee,
-        otherCost,
-        feePerStudent,
-        maxCapacity,
-        minThreshold
-      }));
-      const created = this.state.createSessionsBatch(sessionsToCreate);
-      this.closeCreateSessionModal();
-      alert(`已成功批次排定 ${created.length} 堂課！名冊學員已全數自動登錄。`);
-    }
+    return previews.map(p => ({
+      id: newRandomId('session'),
+      courseId,
+      date: p.date,
+      dayOfWeek: p.dayOfWeek,
+      startTime,
+      endTime,
+      venueName,
+      venueCost,
+      teacherFee,
+      otherCost,
+      feePerStudent,
+      maxCapacity,
+      minThreshold
+    }));
   }
 
   getDayOfWeekString(dateStr: string): string {
@@ -469,21 +544,53 @@ export class SessionManagementComponent {
   // 開班門檻不足時一鍵取消順延
   handleCancelSession(): void {
     const s = this.session();
-    if (!s) return;
+    if (!s || this.cancelPending()) return;
     if (
       confirm(
         `確定要順延此課堂嗎？\n\n系統將自動取消本週課堂，並全數退還學員已扣除之堂數，保障教室場租不虧本。`
       )
     ) {
-      this.state.cancelSessionDueToThreshold(s.id);
-      alert('已成功取消並順延本週課堂，學員堂數均已保全！');
+      this.runAction(`cancel:${s.id}`, s.title || s.date, this.state.cancelSessionDueToThreshold(s.id));
     }
+  }
+
+  /** 該學員於目前課堂送出中之出勤狀態 */
+  pendingStatus(studentId: string): AttendanceStatus | undefined {
+    return this.pendingAttendance().get(`${this.session()?.id}:${studentId}`);
+  }
+
+  /** 該列之出勤變更或移出期班送出中 */
+  isRowPending(studentId: string): boolean {
+    return this.pendingStatus(studentId) !== undefined || this.pendingActions().has(this.removalKey(studentId));
+  }
+
+  /** 任一課堂之出勤變更送出中時不可移出期班，以免變更於移出後才寫入名冊 */
+  isRemovalBlocked(studentId: string): boolean {
+    return this.isRowPending(studentId)
+      || [...this.pendingAttendance().keys()].some(key => key.endsWith(`:${studentId}`));
+  }
+
+  private removalKey(studentId: string): string {
+    return `remove:${this.currentCourse()?.id || this.session()?.courseId}:${studentId}`;
   }
 
   // 手動變更出勤狀態
   changeAttendance(studentId: string, status: AttendanceStatus): void {
-    if (!this.session()) return;
-    this.state.setStudentAttendanceStatus(studentId, status);
+    const curr = this.session();
+    if (!curr || this.isRowPending(studentId)) return;
+
+    const key = `${curr.id}:${studentId}`;
+    const name = this.attendanceList().find(item => item.student.id === studentId)?.student.name ?? '學員';
+    this.pendingAttendance.update(pending => new Map(pending).set(key, status));
+    // 儲存可能同步失敗：須先將所選狀態寫入 ngModel，清除後才會視為變更並還原選單
+    this.cdr.detectChanges();
+    this.runPageSave(`attendance:${key}`, name, this.state.setStudentAttendanceStatus(studentId, status), () =>
+      this.pendingAttendance.update(pending => {
+        const next = new Map(pending);
+        next.delete(key);
+        return next;
+      })
+    );
   }
 
   // 檢視放大簽名
@@ -497,6 +604,7 @@ export class SessionManagementComponent {
   }
 
   openEnrollModal(): void {
+    if (this.savePending()) return;
     if (!this.currentCourse() && !this.session()) {
       alert('請先選擇期班或排定課堂，再為名冊加入學員。');
       return;
@@ -640,10 +748,11 @@ export class SessionManagementComponent {
       }
       return;
     }
+    if (this.isRemovalBlocked(studentId)) return;
 
     const courseTitle = course?.title || '當前期班';
     if (confirm(`確定要將學員【${studentName}】自期班【${courseTitle}】名冊中移出嗎？\n（未上課之待簽到堂數將自名冊移出，已完成之歷史出席與扣堂記錄將安全保留）`)) {
-      this.state.removeStudentFromCourse(courseId, studentId);
+      this.runAction(this.removalKey(studentId), studentName, this.state.removeStudentFromCourse(courseId, studentId));
     }
   }
 

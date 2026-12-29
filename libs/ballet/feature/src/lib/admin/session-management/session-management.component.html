@@ -38,6 +38,14 @@
     />
   }
 
+  @for (error of actionErrors() | keyvalue; track error.key) {
+    <app-dismissible-alert
+      [message]="error.value"
+      dismissLabel="關閉課堂操作錯誤訊息"
+      (dismissed)="dismissActionError(error.key)"
+    />
+  }
+
   <!-- 期班層級：期班切換與全期營運統計 -->
   <div class="scope-block scope-course">
     <div class="scope-toolbar">
@@ -287,6 +295,7 @@
             <button
               type="button"
               class="btn-defer-session"
+              [disabled]="cancelPending()"
               (click)="handleCancelSession()"
             >
               啟動場租防護：本週停課順延（退還堂數）
@@ -450,7 +459,8 @@
                 <div class="action-group">
                   <select
                     class="action-select"
-                    [ngModel]="item.status"
+                    [disabled]="isRowPending(item.student.id)"
+                    [ngModel]="pendingStatus(item.student.id) ?? item.status"
                     (ngModelChange)="changeAttendance(item.student.id, $event)"
                   >
                     <option value="registered">待簽到</option>
@@ -462,6 +472,7 @@
                   <button
                     type="button"
                     class="btn-remove-session"
+                    [disabled]="isRemovalBlocked(item.student.id)"
                     (click)="handleRemoveFromSession(item.student.id, item.student.name)"
                     title="自本期班名冊移出（未上課堂移除，已完成歷史出席與扣堂記錄安全保留）"
                   >
@@ -537,12 +548,12 @@
             <h3>建立新期班課程</h3>
             <p>設定新期班基本資訊、全期總堂數與預設營運財務參數</p>
           </div>
-          <button type="button" class="close-btn" (click)="closeCreateCourseModal()">✕</button>
+          <button type="button" class="close-btn" [disabled]="savePending()" (click)="closeCreateCourseModal()">✕</button>
         </header>
 
-        <div class="form-card-body">
+        <fieldset class="form-card-body" [disabled]="savePending()">
           @if (createCourseError()) {
-            <div class="form-error-alert">
+            <div class="form-error-alert" role="alert">
               {{ createCourseError() }}
             </div>
           }
@@ -648,11 +659,11 @@
               此處設定之成本與門檻數值將作為後續排定此期班各課堂時的預設連動值。
             </p>
           </div>
-        </div>
+        </fieldset>
 
         <footer class="form-card-footer">
-          <button type="button" class="btn-cancel" (click)="closeCreateCourseModal()">取消</button>
-          <button type="button" class="btn-submit" (click)="submitCreateCourse()">確認建立期班</button>
+          <button type="button" class="btn-cancel" [disabled]="savePending()" (click)="closeCreateCourseModal()">取消</button>
+          <button type="button" class="btn-submit" [disabled]="savePending()" (click)="submitCreateCourse()">確認建立期班</button>
         </footer>
       </div>
     </div>
@@ -668,13 +679,16 @@
             <h3>排定課堂班次</h3>
             <p>點選月曆直接選取或取消開課日期，自動即時推算堂次、損益門檻與期班學員名冊</p>
           </div>
-          <button type="button" class="close-btn" (click)="closeCreateSessionModal()">✕</button>
+          <button type="button" class="close-btn" [disabled]="savePending()" (click)="closeCreateSessionModal()">✕</button>
         </header>
 
-        <div class="form-card-body">
+        <fieldset class="form-card-body" [disabled]="savePending() || unconfirmedSessions() !== null">
           @if (createSessionError()) {
-            <div class="form-error-alert">
+            <div class="form-error-alert" role="alert">
               {{ createSessionError() }}
+              @if (unconfirmedSessions()) {
+                <p class="form-locked-hint">課堂可能已建立，為避免重複，內容已鎖定。請再次送出，或關閉視窗查看最新課堂。</p>
+              }
             </div>
           }
 
@@ -918,14 +932,14 @@
               </div>
             }
           </div>
-        </div>
+        </fieldset>
 
         <footer class="form-card-footer">
-          <button type="button" class="btn-cancel" (click)="closeCreateSessionModal()">取消</button>
+          <button type="button" class="btn-cancel" [disabled]="savePending()" (click)="closeCreateSessionModal()">取消</button>
           <button
             type="button"
             class="btn-submit"
-            [disabled]="previewSessions().length === 0"
+            [disabled]="savePending() || previewSessions().length === 0"
             (click)="submitCreateSession()"
           >
             {{ previewSessions().length <= 1 ? '確認排定課堂' : '確認批次建立 (' + previewSessions().length + ' 堂)' }}

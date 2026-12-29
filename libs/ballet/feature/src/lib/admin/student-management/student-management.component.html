@@ -44,6 +44,14 @@
     />
   }
 
+  @for (error of studentActionErrors(); track error.studentId) {
+    <app-dismissible-alert
+      [message]="error.message"
+      dismissLabel="關閉學員操作失敗訊息"
+      (dismissed)="dismissStudentActionError(error.studentId)"
+    />
+  }
+
   <!-- 學員檔案與歷程 Master-Detail 視圖 -->
   <div class="students-master-detail" [class.has-students]="studentsWithPacks().length > 0">
     @if (studentsWithPacks().length > 0) {
@@ -155,7 +163,7 @@
                 <button
                   type="button"
                   class="btn-profile-edit"
-                  [disabled]="state.pendingStudentCreateIds().has(stu.id)"
+                  [disabled]="state.pendingStudentCreateIds().has(stu.id) || isStudentSaving(stu.id)"
                   (click)="openEditStudentModal(stu)"
                 >
                   ✏️ 修改基本資料
@@ -163,7 +171,7 @@
                 <button
                   type="button"
                   class="btn-profile-delete"
-                  [disabled]="state.pendingStudentCreateIds().has(stu.id)"
+                  [disabled]="state.pendingStudentCreateIds().has(stu.id) || isStudentSaving(stu.id)"
                   (click)="handleDeleteStudent(stu)"
                   title="從班級名單中移除學員"
                 >
@@ -178,23 +186,27 @@
                 <label for="detailStudentNotes" class="notes-label">
                   📝 教師專屬學員備註（如身體狀況、舊傷、學習目標等）：
                 </label>
-                @if (notesSaveMessage()) {
-                  <span class="notes-saved-alert">{{ notesSaveMessage() }}</span>
+                @if (notesSaveMessage(); as msg) {
+                  <span class="notes-saved-alert" role="status">{{ msg }}</span>
                 }
               </div>
+              @if (notesSaveError(); as msg) {
+                <p class="notes-save-error" role="alert">{{ msg }}</p>
+              }
               <div class="notes-editor-row">
                 <textarea
                   id="detailStudentNotes"
                   class="notes-textarea"
                   rows="2"
                   placeholder="可在此記錄學員個人特質、柔軟度進度、開刀病史或特殊注意指示..."
+                  [disabled]="isNotesLocked(stu.id)"
                   [ngModel]="editingDetailNotes()"
                   (ngModelChange)="editingDetailNotes.set($event)"
                 ></textarea>
                 <button
                   type="button"
                   class="btn-save-notes"
-                  [disabled]="state.pendingStudentCreateIds().has(stu.id)"
+                  [disabled]="state.pendingStudentCreateIds().has(stu.id) || isNotesLocked(stu.id)"
                   (click)="saveStudentNotes()"
                 >
                   儲存備註
@@ -649,12 +661,12 @@
             <h3>編輯學員資料</h3>
             <p>修改學員姓名、聯絡電話與課堂身體狀況備註</p>
           </div>
-          <button type="button" class="close-btn" (click)="closeEditStudentModal()">✕</button>
+          <button type="button" class="close-btn" [disabled]="editStudentPending()" (click)="closeEditStudentModal()">✕</button>
         </header>
 
-        <div class="form-card-body">
+        <div class="form-card-body" [attr.inert]="editStudentPending() ? '' : null">
           @if (editStudentError()) {
-            <div class="form-error-alert">
+            <div class="form-error-alert" role="alert">
               {{ editStudentError() }}
             </div>
           }
@@ -714,8 +726,10 @@
         </div>
 
         <footer class="form-card-footer">
-          <button type="button" class="btn-cancel" (click)="closeEditStudentModal()">取消</button>
-          <button type="button" class="btn-submit" (click)="submitEditStudent()">儲存修改</button>
+          <button type="button" class="btn-cancel" [disabled]="editStudentPending()" (click)="closeEditStudentModal()">取消</button>
+          <button type="button" class="btn-submit" [disabled]="editStudentPending()" (click)="submitEditStudent()">
+            {{ editStudentPending() ? '儲存中…' : '儲存修改' }}
+          </button>
         </footer>
       </div>
     </div>

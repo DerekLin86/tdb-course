@@ -752,6 +752,17 @@
         color: #16a34a;
       }
 
+      .notes-save-error {
+        margin: 0 0 0.5rem;
+        padding: 0.6rem 0.9rem;
+        border: 1px solid var(--primary-border);
+        border-radius: var(--radius-md);
+        background: var(--primary-light);
+        color: var(--primary);
+        font-size: 0.85rem;
+        font-weight: 500;
+      }
+
       .notes-editor-row {
         display: flex;
         gap: 0.75rem;
@@ -771,6 +782,11 @@
           &:focus {
             border-color: #8e5b69;
             box-shadow: 0 0 0 3px rgba(142, 91, 105, 0.12);
+          }
+
+          &:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
           }
 
           @include iphone {
@@ -1545,6 +1561,11 @@
 
     .close-btn {
       @extend %modal-close-btn;
+
+      &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
     }
   }
 

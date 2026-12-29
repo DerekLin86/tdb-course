@@ -1,4 +1,4 @@
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { StudentManagementComponent } from './student-management.component';
@@ -926,5 +926,447 @@ describe('StudentManagementComponent (儲值須經伺服器確認)', () => {
     submitButton().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await fixture.whenStable();
     expect(dialog()).toBeNull();
+  });
+});
+
+describe('StudentManagementComponent (學員資料、移除與備註須經伺服器確認)', () => {
+  const api = 'http://localhost:8010/api/v1';
+  const STUDENT_A = {
+    id: 'stu-a', name: '測試學員甲', phone: '0900-000-001', emergencyContact: '測試聯絡人',
+    notes: '甲的原備註', registeredAt: '2026-10-01', ticketPacks: []
+  };
+  const STUDENT_B = {
+    id: 'stu-b', name: '測試學員乙', phone: '0900-000-002', emergencyContact: null,
+    notes: '乙的原備註', registeredAt: '2026-10-01', ticketPacks: []
+  };
+  const FORM = '.session-form-card';
+  let fixture: ComponentFixture<StudentManagementComponent>;
+  let httpMock: HttpTestingController;
+  let state: BalletStateService;
+  let alertSpy: jasmine.Spy;
+  let confirmSpy: jasmine.Spy;
+
+  const host = (): HTMLElement => fixture.nativeElement as HTMLElement;
+  // ngModel 以 microtask 寫入 value 與 disabled，須於渲染後再推進
+  const settle = (ms = 0): void => {
+    fixture.detectChanges();
+    tick(ms);
+    fixture.detectChanges();
+  };
+  const button = (selector: string): HTMLButtonElement => host().querySelector<HTMLButtonElement>(selector)!;
+  const click = (selector: string): void => {
+    host().querySelector<HTMLElement>(selector)!.click();
+    settle();
+  };
+  const type = (selector: string, value: string): void => {
+    const field = host().querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    field.value = value;
+    field.dispatchEvent(new Event('input'));
+    settle();
+  };
+  const selectStudent = (index: number): void => {
+    host().querySelectorAll<HTMLElement>('.student-list-item')[index].click();
+    settle();
+  };
+  const textOf = (selector: string): string | null => host().querySelector(selector)?.textContent?.trim() ?? null;
+  const pageErrors = (): string[] =>
+    Array.from(host().querySelectorAll('app-dismissible-alert [role="alert"]')).map(e => e.textContent!.trim());
+  const notesField = (): HTMLTextAreaElement => host().querySelector<HTMLTextAreaElement>('#detailStudentNotes')!;
+  const expectRequest = (method: 'PUT' | 'DELETE', id = 'stu-a'): TestRequest =>
+    httpMock.expectOne({ method, url: `${api}/students/${id}` });
+  const accept = (req: TestRequest): void => {
+    req.flush({ ...STUDENT_A, ...req.request.body });
+    settle();
+  };
+  const reject = (req: TestRequest, status: number): void => {
+    if (status === 0) req.error(new ProgressEvent('error'));
+    else req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
+    settle();
+  };
+  const reloadStudents = (students: object[] = [STUDENT_A, STUDENT_B]): void => {
+    state.reloadStudents();
+    httpMock.expectOne(`${api}/students`).flush(students);
+    settle();
+  };
+  const saveNotes = (text: string): TestRequest => {
+    type('#detailStudentNotes', text);
+    click('.btn-save-notes');
+    return expectRequest('PUT');
+  };
+  const flushInitialLoad = (): void => {
+    httpMock.expectOne(`${api}/courses`).flush([]);
+    httpMock.expectOne(`${api}/students`).flush([STUDENT_A, STUDENT_B]);
+    httpMock.expectOne(`${api}/sessions`).flush([]);
+    fixture.detectChanges();
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await TestBed.configureTestingModule({
+      imports: [StudentManagementComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    }).compileComponents();
+    alertSpy = spyOn(window, 'alert');
+    confirmSpy = spyOn(window, 'confirm').and.returnValue(true);
+    httpMock = TestBed.inject(HttpTestingController);
+    state = TestBed.inject(BalletStateService);
+    TestBed.inject(AuthService).currentUser.set(ADMIN_USER);
+    fixture = TestBed.createComponent(StudentManagementComponent);
+    fixture.detectChanges();
+    flushInitialLoad();
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+    localStorage.clear();
+  });
+
+  describe('編輯學員資料', () => {
+    const openForm = (): void => {
+      settle();
+      click('.btn-profile-edit');
+    };
+
+    for (const status of [400, 500, 0]) {
+      it(`回應 ${status} 時表單保留輸入並顯示錯誤，不顯示成功；重試成功後才關閉`, fakeAsync(() => {
+        openForm();
+        type('#editStudentName', '測試學員甲改名');
+        type('#editStudentPhone', '0900-000-009');
+        click(`${FORM} .btn-submit`);
+        reject(expectRequest('PUT'), status);
+
+        expect(textOf(`${FORM} [role="alert"]`)).toContain(status === 0 ? '無法確認更新學員資料是否完成' : '測試錯誤');
+        expect(host().querySelector<HTMLInputElement>('#editStudentName')!.value).toBe('測試學員甲改名');
+        expect(host().querySelector<HTMLInputElement>('#editStudentPhone')!.value).toBe('0900-000-009');
+        expect(textOf('.profile-name')).toBe('測試學員甲');
+        expect(alertSpy).not.toHaveBeenCalled();
+        expect(button(`${FORM} .btn-submit`).disabled).toBeFalse();
+        expect(button(`${FORM} .btn-cancel`).disabled).toBeFalse();
+
+        click(`${FORM} .btn-submit`);
+        expect(host().querySelector(`${FORM} [role="alert"]`)).toBeNull();
+        accept(expectRequest('PUT'));
+        expect(host().querySelector(FORM)).toBeNull();
+        expect(textOf('.profile-name')).toBe('測試學員甲改名');
+      }));
+    }
+
+    it('等待回應時無法重複送出、取消或關閉；接受後才關閉表單並提示成功', fakeAsync(() => {
+      openForm();
+      type('#editStudentName', '測試學員甲改名');
+      const submit = button(`${FORM} .btn-submit`);
+      submit.click();
+      submit.click();
+      settle();
+      const req = expectRequest('PUT');
+
+      expect(req.request.body).toEqual({
+        name: '測試學員甲改名', phone: '0900-000-001', emergencyContact: '測試聯絡人', notes: '甲的原備註'
+      });
+      for (const selector of ['.btn-submit', '.btn-cancel', '.close-btn']) {
+        expect(button(`${FORM} ${selector}`).disabled).withContext(selector).toBeTrue();
+      }
+      expect(host().querySelector(`${FORM} .form-card-body`)!.hasAttribute('inert')).toBeTrue();
+      click('.modal-backdrop');
+      expect(host().querySelector(FORM)).toBeTruthy();
+      expect(textOf('.profile-name')).toBe('測試學員甲');
+      expect(alertSpy).not.toHaveBeenCalled();
+
+      accept(req);
+      expect(host().querySelector(FORM)).toBeNull();
+      expect(textOf('.profile-name')).toBe('測試學員甲改名');
+      expect(alertSpy).toHaveBeenCalledOnceWith('已更新學員【測試學員甲改名】的資料！');
+    }));
+
+    it('無法確認是否儲存時，關閉表單後重新載入學員資料並顯示伺服器內容', fakeAsync(() => {
+      openForm();
+      type('#editStudentName', '測試學員甲改名');
+      click(`${FORM} .btn-submit`);
+      reject(expectRequest('PUT'), 0);
+      expect(host().querySelector(`${FORM} .form-card-body`)!.hasAttribute('inert')).toBeFalse();
+
+      click(`${FORM} .btn-cancel`);
+      httpMock.expectOne(`${api}/students`).flush([{ ...STUDENT_A, name: '測試學員甲改名' }, STUDENT_B]);
+      settle();
+      expect(textOf('.profile-name')).toBe('測試學員甲改名');
+    }));
+
+    it('儲存遭拒後關閉表單不重新載入', fakeAsync(() => {
+      openForm();
+      click(`${FORM} .btn-submit`);
+      reject(expectRequest('PUT'), 400);
+      click(`${FORM} .btn-cancel`);
+      expect(host().querySelector(FORM)).toBeNull();
+      httpMock.expectNone(`${api}/students`);
+    }));
+
+    it('登入身分於回應前改變時不顯示成功，並恢復按鈕', fakeAsync(() => {
+      openForm();
+      click(`${FORM} .btn-submit`);
+      const req = expectRequest('PUT');
+      TestBed.inject(AuthService).currentUser.set({ ...ADMIN_USER, id: 'usr-admin-2' });
+      accept(req);
+      flushInitialLoad();
+      settle();
+
+      expect(alertSpy).not.toHaveBeenCalled();
+      expect(button(`${FORM} .btn-submit`).disabled).toBeFalse();
+      expect(button(`${FORM} .btn-cancel`).disabled).toBeFalse();
+    }));
+  });
+
+  describe('移除學員', () => {
+    for (const status of [409, 500, 0]) {
+      it(`回應 ${status} 時保留學員並於頁面顯示其姓名與錯誤，可關閉`, fakeAsync(() => {
+        settle();
+        click('.btn-profile-delete');
+        reject(expectRequest('DELETE'), status);
+
+        expect(pageErrors().length).toBe(1);
+        expect(pageErrors()[0]).toContain('【測試學員甲】');
+        expect(pageErrors()[0]).toContain(status === 0 ? '無法確認刪除學員是否完成' : '測試錯誤');
+        expect(host().querySelectorAll('.student-list-item').length).toBe(2);
+        expect(alertSpy).not.toHaveBeenCalled();
+        expect(button('.btn-profile-delete').disabled).toBeFalse();
+
+        click('app-dismissible-alert button');
+        expect(pageErrors()).toEqual([]);
+      }));
+    }
+
+    it('等待回應時停用移除按鈕且只送出一次；接受後才移除並提示成功', fakeAsync(() => {
+      settle();
+      const remove = button('.btn-profile-delete');
+      remove.click();
+      remove.click();
+      settle();
+      const req = expectRequest('DELETE');
+
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(button('.btn-profile-delete').disabled).toBeTrue();
+      expect(host().querySelectorAll('.student-list-item').length).toBe(2);
+      expect(alertSpy).not.toHaveBeenCalled();
+
+      req.flush({ success: true, message: '' });
+      settle();
+      expect(host().querySelectorAll('.student-list-item').length).toBe(1);
+      expect(textOf('.profile-name')).toBe('測試學員乙');
+      expect(alertSpy).toHaveBeenCalledOnceWith('已成功將【測試學員甲】自班級名單中移除。');
+    }));
+
+    it('取消確認時不送出請求', fakeAsync(() => {
+      confirmSpy.and.returnValue(false);
+      settle();
+      click('.btn-profile-delete');
+
+      httpMock.expectNone(`${api}/students/stu-a`);
+      expect(button('.btn-profile-delete').disabled).toBeFalse();
+    }));
+
+    it('兩位學員皆失敗時各自顯示錯誤；其中一位重試成功不會清除另一位之錯誤', fakeAsync(() => {
+      settle();
+      click('.btn-profile-delete');
+      const first = expectRequest('DELETE');
+      selectStudent(1);
+      click('.btn-profile-delete');
+      reject(expectRequest('DELETE', 'stu-b'), 500);
+      reject(first, 500);
+      expect(pageErrors().length).toBe(2);
+
+      click('.btn-profile-delete');
+      expectRequest('DELETE', 'stu-b').flush({ success: true, message: '' });
+      settle();
+      expect(pageErrors().length).toBe(1);
+      expect(pageErrors()[0]).toContain('【測試學員甲】');
+    }));
+  });
+
+  describe('學員備註', () => {
+    it('等待回應時停用輸入框與按鈕且不顯示已儲存；接受後訊息於渲染後顯示 2.5 秒', fakeAsync(() => {
+      settle();
+      const req = saveNotes('甲的新備註');
+      expect(notesField().disabled).toBeTrue();
+      expect(button('.btn-save-notes').disabled).toBeTrue();
+      expect(host().querySelector('.notes-saved-alert')).toBeNull();
+
+      accept(req);
+      expect(textOf('.notes-saved-alert')).toBe('備註已成功儲存！');
+      expect(notesField().value).toBe('甲的新備註');
+      expect(notesField().disabled).toBeFalse();
+      settle(2499);
+      expect(host().querySelector('.notes-saved-alert')).toBeTruthy();
+      settle(1);
+      expect(host().querySelector('.notes-saved-alert')).toBeNull();
+    }));
+
+    for (const status of [400, 500, 0]) {
+      it(`回應 ${status} 時顯示錯誤，學員重新載入後錯誤與輸入文字仍保留`, fakeAsync(() => {
+        settle();
+        reject(saveNotes('尚未儲存的備註'), status);
+        reloadStudents();
+        settle(3000);
+
+        expect(textOf('.student-notes-section [role="alert"]')).toContain(status === 0 ? '無法確認儲存備註是否完成' : '測試錯誤');
+        expect(notesField().value).toBe('尚未儲存的備註');
+        expect(host().querySelector('.notes-saved-alert')).toBeNull();
+        expect(button('.btn-save-notes').disabled).toBeFalse();
+        expect(pageErrors()).toEqual([]);
+      }));
+    }
+
+    it('清空備註時送出 null，接受後輸入框維持空白', fakeAsync(() => {
+      settle();
+      const req = saveNotes('');
+      expect(req.request.body.notes).toBeNull();
+
+      accept(req);
+      expect(notesField().value).toBe('');
+      expect(textOf('.notes-saved-alert')).toBe('備註已成功儲存！');
+      reloadStudents([{ ...STUDENT_A, notes: null }, STUDENT_B]);
+      expect(notesField().value).toBe('');
+    }));
+
+    it('回應前切換學員且儲存失敗時，錯誤於頁面顯示原學員姓名，新學員之文字與訊息不受影響', fakeAsync(() => {
+      settle();
+      const req = saveNotes('甲的新備註');
+      selectStudent(1);
+      expect(notesField().value).toBe('乙的原備註');
+      expect(notesField().disabled).toBeFalse();
+      type('#detailStudentNotes', '乙輸入中的備註');
+      reject(req, 500);
+
+      expect(pageErrors().length).toBe(1);
+      expect(pageErrors()[0]).toContain('【測試學員甲】');
+      expect(notesField().value).toBe('乙輸入中的備註');
+      expect(host().querySelector('.student-notes-section [role="alert"]')).toBeNull();
+    }));
+
+    it('回應前切換至其他學員再切回，儲存失敗時仍保留送出之文字，可直接重試', fakeAsync(() => {
+      settle();
+      const req = saveNotes('甲的新備註');
+      selectStudent(1);
+      selectStudent(0);
+      expect(notesField().value).toBe('甲的新備註');
+      expect(notesField().disabled).toBeTrue();
+      reject(req, 500);
+
+      expect(notesField().value).toBe('甲的新備註');
+      expect(textOf('.student-notes-section [role="alert"]')).toContain('測試錯誤');
+      click('.btn-save-notes');
+      const retry = expectRequest('PUT');
+      expect(retry.request.body.notes).toBe('甲的新備註');
+      accept(retry);
+      expect(textOf('.notes-saved-alert')).toBe('備註已成功儲存！');
+    }));
+
+    it('儲存於切換學員後失敗時，切回原學員可見未儲存之文字與錯誤；儲存成功後切換不再顯示錯誤', fakeAsync(() => {
+      settle();
+      const req = saveNotes('甲的新備註');
+      selectStudent(1);
+      reject(req, 500);
+      selectStudent(0);
+      expect(notesField().value).toBe('甲的新備註');
+      expect(textOf('.student-notes-section [role="alert"]')).toContain('測試錯誤');
+
+      accept(saveNotes('甲的最終備註'));
+      selectStudent(1);
+      expect(notesField().value).toBe('乙的原備註');
+      selectStudent(0);
+      expect(notesField().value).toBe('甲的最終備註');
+      expect(host().querySelector('.student-notes-section [role="alert"]')).toBeNull();
+    }));
+
+    it('回應前切換學員且儲存成功時，新學員不顯示已儲存；切回原學員可見新備註', fakeAsync(() => {
+      settle();
+      const req = saveNotes('甲的新備註');
+      selectStudent(1);
+      type('#detailStudentNotes', '乙輸入中的備註');
+      accept(req);
+
+      expect(notesField().value).toBe('乙輸入中的備註');
+      expect(host().querySelector('.notes-saved-alert')).toBeNull();
+      expect(pageErrors()).toEqual([]);
+      selectStudent(0);
+      expect(notesField().value).toBe('甲的新備註');
+    }));
+
+    it('前次成功訊息之計時不會清除之後的成功或錯誤訊息', fakeAsync(() => {
+      settle();
+      accept(saveNotes('第一次'));
+      settle(2000);
+      accept(saveNotes('第二次'));
+      settle(1000);
+      expect(textOf('.notes-saved-alert')).toBe('備註已成功儲存！');
+
+      reject(saveNotes('第三次'), 500);
+      settle(3000);
+      expect(host().querySelector('.notes-saved-alert')).toBeNull();
+      expect(textOf('.student-notes-section [role="alert"]')).toContain('測試錯誤');
+    }));
+
+    it('再次點選同一學員時保留輸入文字與錯誤；切換學員時清除錯誤', fakeAsync(() => {
+      settle();
+      reject(saveNotes('尚未儲存的備註'), 500);
+      selectStudent(0);
+      expect(notesField().value).toBe('尚未儲存的備註');
+      expect(host().querySelector('.student-notes-section [role="alert"]')).toBeTruthy();
+
+      selectStudent(1);
+      expect(notesField().value).toBe('乙的原備註');
+      expect(host().querySelector('.student-notes-section [role="alert"]')).toBeNull();
+    }));
+
+    it('伺服器備註已改變時，重新載入後輸入框顯示新內容', fakeAsync(() => {
+      settle();
+      reloadStudents([{ ...STUDENT_A, notes: '他處更新的備註' }, STUDENT_B]);
+      expect(notesField().value).toBe('他處更新的備註');
+    }));
+
+    it('離開頁面後儲存才失敗時，於下次進入頁面顯示原學員姓名', fakeAsync(() => {
+      settle();
+      const req = saveNotes('甲的新備註');
+      fixture.destroy();
+      req.flush({ detail: '測試錯誤' }, { status: 500, statusText: 'Error' });
+
+      fixture = TestBed.createComponent(StudentManagementComponent);
+      settle();
+      expect(pageErrors().length).toBe(1);
+      expect(pageErrors()[0]).toContain('【測試學員甲】');
+    }));
+  });
+
+  describe('同一學員之資料與備註逐筆儲存', () => {
+    it('備註儲存中無法開啟編輯表單或移除；完成後表單帶入新備註', fakeAsync(() => {
+      settle();
+      const req = saveNotes('甲的新備註');
+      expect(button('.btn-profile-edit').disabled).toBeTrue();
+      expect(button('.btn-profile-delete').disabled).toBeTrue();
+
+      accept(req);
+      click('.btn-profile-edit');
+      click(`${FORM} .btn-submit`);
+      const edit = expectRequest('PUT');
+      expect(edit.request.body.notes).toBe('甲的新備註');
+      accept(edit);
+    }));
+
+    it('編輯表單開啟時停用備註；完成後備註以新的學員資料送出，並保留未儲存之輸入', fakeAsync(() => {
+      settle();
+      type('#detailStudentNotes', '輸入中的備註');
+      click('.btn-profile-edit');
+      expect(notesField().disabled).toBeTrue();
+      expect(button('.btn-save-notes').disabled).toBeTrue();
+      type('#editStudentPhone', '0900-000-009');
+      click(`${FORM} .btn-submit`);
+      accept(expectRequest('PUT'));
+
+      expect(notesField().value).toBe('輸入中的備註');
+      expect(notesField().disabled).toBeFalse();
+      click('.btn-save-notes');
+      const notes = expectRequest('PUT');
+      expect(notes.request.body.phone).toBe('0900-000-009');
+      expect(notes.request.body.notes).toBe('輸入中的備註');
+      accept(notes);
+    }));
   });
 });

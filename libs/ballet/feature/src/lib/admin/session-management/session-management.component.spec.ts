@@ -1,8 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { SessionManagementComponent } from './session-management.component';
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { AuthService, BalletStateService, User } from '@libs/ballet/data-access';
+import { HttpTestingController, TestRequest, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Subject, of } from 'rxjs';
+import { AuthService, BalletStateService, SaveResult, User } from '@libs/ballet/data-access';
 
 const ADMIN_USER: User = { id: 'usr-admin', displayName: '管理員', role: 'admin', isLinked: true };
 const TEACHER_USER: User = { id: 'usr-teacher', displayName: '授課老師', role: 'teacher', isLinked: true };
@@ -679,6 +680,25 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
     id, courseId: 'course-a', date, dayOfWeek: '週六', startTime: '14:00', endTime: '15:30', title: '測試課堂',
     venueName: '測試教室', venueCost: 1000, feePerStudent: 600, maxCapacity: 10, minThreshold: 4, status: 'scheduled'
   });
+  const course = (id: string, title: string) => ({
+    id, title, description: '', totalSessions: 8, defaultVenueCost: 1000, defaultTeacherFee: 2500,
+    defaultFeePerStudent: 600, minThreshold: 4, status: 'active'
+  });
+  const flushLoad = (
+    courses = [course('course-a', '測試期班')],
+    sessions = [session('session-a', '2026-10-03'), session('session-b', '2026-10-10')]
+  ): void => {
+    httpMock.expectOne(`${api}/courses`).flush(courses);
+    httpMock.expectOne(`${api}/students`).flush(roster(3));
+    httpMock.expectOne(`${api}/sessions`).flush(sessions);
+    for (const { id } of courses) {
+      httpMock.expectOne(`${api}/courses/${id}/students`).flush(id === 'course-a'
+        ? [{ id: 'enr-a', courseId: 'course-a', studentId: 'stu-a', enrolledAt: '2026-10-01', status: 'active' }]
+        : []);
+    }
+    httpMock.expectOne(`${api}/courses/course-a/attendance`).flush([]);
+    fixture.detectChanges();
+  };
   let fixture: ComponentFixture<SessionManagementComponent>;
   let component: SessionManagementComponent;
   let state: BalletStateService;
@@ -714,17 +734,7 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
     fixture = TestBed.createComponent(SessionManagementComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
-    httpMock.expectOne(`${api}/courses`).flush([{
-      id: 'course-a', title: '測試期班', description: '', totalSessions: 8, defaultVenueCost: 1000, defaultTeacherFee: 2500,
-      defaultFeePerStudent: 600, minThreshold: 4, status: 'active'
-    }]);
-    httpMock.expectOne(`${api}/students`).flush(roster(3));
-    httpMock.expectOne(`${api}/sessions`).flush([session('session-a', '2026-10-03'), session('session-b', '2026-10-10')]);
-    httpMock.expectOne(`${api}/courses/course-a/students`).flush([
-      { id: 'enr-a', courseId: 'course-a', studentId: 'stu-a', enrolledAt: '2026-10-01', status: 'active' }
-    ]);
-    httpMock.expectOne(`${api}/courses/course-a/attendance`).flush([]);
-    fixture.detectChanges();
+    flushLoad();
   });
 
   afterEach(() => {
@@ -809,4 +819,407 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
       expect(state.getTotalRemainingCount('stu-a')).toBe(4);
     });
   }
+
+  const query = <T extends HTMLElement>(selector: string): T => host().querySelector<T>(selector)!;
+  const pageErrors = (): string[] =>
+    Array.from(host().querySelectorAll('app-dismissible-alert [role="alert"]')).map(el => el.textContent!.trim());
+  /** ngModel 於微任務中寫入 DOM，須等候後再斷言 */
+  const settle = async (): Promise<void> => {
+    fixture.detectChanges();
+    await new Promise(resolve => setTimeout(resolve));
+    fixture.detectChanges();
+  };
+  const reject = async (req: TestRequest, status: number): Promise<void> => {
+    if (status === 0) req.error(new ProgressEvent('error'));
+    else req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
+    await settle();
+  };
+  const flushCourseData = (): void => {
+    httpMock.expectOne(`${api}/courses/course-a/attendance`).flush([]);
+    httpMock.expectOne(`${api}/courses/course-a/students`).flush([
+      { id: 'enr-a', courseId: 'course-a', studentId: 'stu-a', enrolledAt: '2026-10-01', status: 'active' }
+    ]);
+  };
+
+  describe('建立期班與排定課堂', () => {
+    const submit = '.session-form-card .btn-submit';
+    const cancel = '.session-form-card .btn-cancel';
+    const coursesUrl = `${api}/courses`;
+    const batchUrl = `${api}/sessions/batch`;
+    const formError = (): string => query('.session-form-card [role="alert"]')?.textContent?.trim() ?? '';
+    const type = (selector: string, value: string): void => {
+      const input = query<HTMLInputElement>(selector);
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+    const openCourseForm = async (): Promise<void> => {
+      press('.btn-create-course');
+      await settle();
+      type('#newCourseTitle', '測試新期班');
+    };
+    const openClassForm = async (dates = ['2026-11-07', '2026-11-14']): Promise<void> => {
+      press('.btn-create-session');
+      component.onSelectedDatesChange(dates);
+      await settle();
+      type('#newSessionVenue', '測試教室二');
+    };
+    const send = (url: string): TestRequest => {
+      press(submit);
+      return httpMock.expectOne(url);
+    };
+    const sentIds = (req: TestRequest): string[] => req.request.body.sessions.map((s: { id: string }) => s.id);
+    let alertSpy: jasmine.Spy;
+
+    beforeEach(() => {
+      alertSpy = spyOn(window, 'alert');
+    });
+
+    const forms = [
+      { name: '建立期班', open: openCourseForm, url: coursesUrl, field: '#newCourseTitle', value: '測試新期班',
+        locks: false, count: () => state.courses().length },
+      { name: '排定課堂', open: openClassForm, url: batchUrl, field: '#newSessionVenue', value: '測試教室二',
+        locks: true, count: () => state.sessions().length }
+    ];
+    for (const form of forms) {
+      for (const status of [400, 500, 0]) {
+        it(`${form.name}送出中不可關閉或重送；回應 ${status} 時保留表單內容，${status === 0 ? '關閉後重新載入' : '關閉後不重新載入'}`, async () => {
+          const before = form.count();
+          await form.open();
+          const req = send(form.url);
+
+          for (const selector of [submit, cancel, '.session-form-card .close-btn']) {
+            expect(query<HTMLButtonElement>(selector).disabled).withContext(selector).toBeTrue();
+          }
+          expect(query('.form-card-body').matches(':disabled')).toBeTrue();
+          press(submit);
+          press('.modal-backdrop');
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          fixture.detectChanges();
+          expect(query('.session-form-card')).not.toBeNull();
+          expect(form.count()).toBe(before);
+
+          await reject(req, status);
+          expect(formError()).not.toBe('');
+          expect(alertSpy).not.toHaveBeenCalled();
+          expect(form.count()).toBe(before);
+          expect(query<HTMLInputElement>(form.field).value).toBe(form.value);
+          expect(query(form.field).matches(':disabled')).toBe(form.locks && status === 0);
+          expect(query<HTMLButtonElement>(submit).disabled).toBeFalse();
+
+          press(cancel);
+          expect(query('.session-form-card')).toBeNull();
+          if (status === 0) flushLoad();
+          httpMock.verify();
+        });
+      }
+    }
+
+    it('期班表單修改後重試沿用同一編號，成功後關閉、提示並選取新期班', async () => {
+      await openCourseForm();
+      const first = send(coursesUrl);
+      expect(first.request.body.id).toMatch(/^course-[0-9a-f]{32}$/);
+      await reject(first, 0);
+      type('#newCourseTitle', '測試新期班修改');
+      const second = send(coursesUrl);
+      expect(second.request.body.id).toBe(first.request.body.id);
+      expect(second.request.body.title).toBe('測試新期班修改');
+
+      second.flush(second.request.body);
+      await settle();
+      expect(query('.session-form-card')).toBeNull();
+      expect(alertSpy).toHaveBeenCalledOnceWith('已成功建立期班課程【測試新期班修改】！');
+      expect(query('.page-subtitle').textContent).toContain('測試新期班修改');
+    });
+
+    it('期班無法確認後再遭拒絕，關閉時仍重新載入並顯示已建立者；再次開啟使用新編號', async () => {
+      await openCourseForm();
+      const first = send(coursesUrl);
+      await reject(first, 0);
+      await reject(send(coursesUrl), 400);
+      press(cancel);
+      flushLoad([course('course-a', '測試期班'), course(first.request.body.id, '測試新期班')]);
+      expect(query('#courseSelect').textContent).toContain('測試新期班');
+
+      await openCourseForm();
+      const next = send(coursesUrl);
+      expect(next.request.body.id).not.toBe(first.request.body.id);
+      await reject(next, 400);
+    });
+
+    it('課堂遭拒絕後可修改，再次送出使用新編號', async () => {
+      await openClassForm();
+      const first = send(batchUrl);
+      expect(new Set(sentIds(first)).size).toBe(2);
+      expect(sentIds(first).every(id => /^session-[0-9a-f]{32}$/.test(id))).toBeTrue();
+      await reject(first, 400);
+      type('#newSessionVenue', '測試教室三');
+
+      const second = send(batchUrl);
+      expect(second.request.body.sessions[0].venueName).toBe('測試教室三');
+      expect(sentIds(second).some(id => sentIds(first).includes(id))).toBeFalse();
+      await reject(second, 500);
+    });
+
+    it('課堂無法確認後鎖定所有欄位，其後遭拒絕仍送出相同內容與編號直到成功', async () => {
+      await openClassForm();
+      const first = send(batchUrl);
+      const sent = JSON.stringify(first.request.body);
+
+      for (const status of [0, 500, 400]) {
+        await reject(status === 0 ? first : send(batchUrl), status);
+        const controls = Array.from(host().querySelectorAll('.form-card-body :is(input, select, button)'));
+        expect(controls.every(el => el.matches(':disabled'))).toBeTrue();
+        expect(query('.session-form-card [role="alert"]').textContent).toContain('內容已鎖定');
+      }
+      const cell = query('.form-card-body .mat-calendar-body-cell');
+      expect(cell).not.toBeNull();
+      cell.click();
+      press('.btn-remove-chip');
+      expect(query('.selected-count-badge').textContent).toContain('2');
+
+      const last = send(batchUrl);
+      expect(JSON.stringify(last.request.body)).toBe(sent);
+      last.flush(last.request.body.sessions);
+      flushCourseData();
+      await settle();
+      expect(query('.session-form-card')).toBeNull();
+      expect(alertSpy).toHaveBeenCalledOnceWith('已成功批次排定 2 堂課！名冊學員已全數自動登錄。');
+      expect(query('#sessionSelect').textContent).toContain('2026-11-14');
+    });
+
+    it('單堂課無法確認後以相同編號重試，關閉後重新載入並顯示已建立者，再次開啟時解除鎖定', async () => {
+      await openClassForm(['2026-11-07']);
+      const first = send(`${api}/sessions`);
+      await reject(first, 0);
+      const second = send(`${api}/sessions`);
+      expect(second.request.body).toEqual(first.request.body);
+      await reject(second, 500);
+      press(cancel);
+      flushLoad(undefined, [session('session-a', '2026-10-03'), session(first.request.body.id, '2026-11-07')]);
+      expect(query('#sessionSelect').textContent).toContain('2026-11-07');
+
+      await openClassForm(['2026-11-21']);
+      expect(query('#newSessionVenue').matches(':disabled')).toBeFalse();
+      expect(query('.form-locked-hint')).toBeNull();
+      const next = send(`${api}/sessions`);
+      expect(next.request.body.id).not.toBe(first.request.body.id);
+      next.flush(next.request.body);
+      flushCourseData();
+      await settle();
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+      expect(alertSpy.calls.mostRecent().args[0]).toContain('已成功排定');
+    });
+  });
+
+  describe('名冊操作與取消課堂', () => {
+    const rowOf = (name: string): HTMLElement =>
+      Array.from(host().querySelectorAll<HTMLElement>('.data-table tbody tr'))
+        .find(row => row.querySelector('.col-name')?.textContent?.trim() === name)!;
+    const selectOf = (name: string): HTMLSelectElement => rowOf(name).querySelector<HTMLSelectElement>('.action-select')!;
+    const removeOf = (name: string): HTMLButtonElement => rowOf(name).querySelector<HTMLButtonElement>('.btn-remove-session')!;
+    const balanceOf = (name: string): string => rowOf(name).querySelector('.pack-count')!.textContent!.trim();
+    const choose = async (name: string, status: string): Promise<void> => {
+      const select = selectOf(name);
+      select.value = status;
+      select.dispatchEvent(new Event('change'));
+      await settle();
+    };
+    const attendanceUrl = (studentId: string): string => `${api}/sessions/session-a/attendance/${studentId}`;
+    const record = (studentId: string, studentName: string, status: string, deductedCount: number) => ({
+      id: `att-${studentId}`, sessionId: 'session-a', studentId, studentName, status, deductedCount
+    });
+    const cancelUrl = `${api}/sessions/session-a/cancel-threshold`;
+    const cancelButton = '.btn-defer-session';
+    const removeUrl = `${api}/courses/course-a/students/stu-a`;
+    let alertSpy: jasmine.Spy;
+    let confirmSpy: jasmine.Spy;
+
+    beforeEach(async () => {
+      alertSpy = spyOn(window, 'alert');
+      confirmSpy = spyOn(window, 'confirm').and.returnValue(true);
+      state.courseEnrollments.update(list => [
+        ...list, { id: 'enr-b', courseId: 'course-a', studentId: 'stu-b', enrolledAt: '2026-10-01', status: 'active' }
+      ]);
+      await settle();
+    });
+
+    for (const status of [400, 500, 0]) {
+      it(`出勤變更回應 ${status} 時選單還原為原狀態，並以學員姓名顯示可關閉之錯誤`, async () => {
+        await choose('測試學員甲', 'attended');
+        expect(selectOf('測試學員甲').value).toBe('attended');
+        expect(selectOf('測試學員甲').disabled).toBeTrue();
+        expect(removeOf('測試學員甲').disabled).toBeTrue();
+        expect(selectOf('測試學員乙').disabled).toBeFalse();
+        expect(rowOf('測試學員甲').querySelector('.col-status')!.textContent).toContain('待簽到');
+
+        await reject(httpMock.expectOne(attendanceUrl('stu-a')), status);
+        expect(selectOf('測試學員甲').value).toBe('registered');
+        expect(selectOf('測試學員甲').disabled).toBeFalse();
+        expect(removeOf('測試學員甲').disabled).toBeFalse();
+        expect(balanceOf('測試學員甲')).toBe('3 堂');
+        expect(pageErrors().length).toBe(1);
+        expect(pageErrors()[0]).toContain('測試學員甲');
+
+        press('app-dismissible-alert button');
+        expect(pageErrors()).toEqual([]);
+      });
+    }
+
+    it('出勤變更同步失敗時選單仍還原為原狀態', async () => {
+      spyOn(state, 'setStudentAttendanceStatus').and.returnValue(of({ success: false, message: '查無該學員' }));
+      await choose('測試學員甲', 'absent');
+      expect(selectOf('測試學員甲').value).toBe('registered');
+      expect(pageErrors()).toEqual(['【測試學員甲】查無該學員']);
+    });
+
+    it('出勤變更成功並重新載入後，狀態、選單與餘額一致', async () => {
+      await choose('測試學員甲', 'attended');
+      httpMock.expectOne(attendanceUrl('stu-a')).flush({ ...record('stu-a', '測試學員甲', 'attended', 1), activePack: pack(2) });
+      httpMock.expectOne(`${api}/students`).flush(roster(2));
+      await settle();
+      expect(rowOf('測試學員甲').querySelector('.col-status')!.textContent).toContain('已簽名出席');
+      expect(selectOf('測試學員甲').value).toBe('attended');
+      expect(balanceOf('測試學員甲')).toBe('2 堂');
+      expect(pageErrors()).toEqual([]);
+    });
+
+    for (const failsFirst of [true, false]) {
+      it(`兩位學員同時變更出勤，${failsFirst ? '先' : '後'}抵達之失敗不影響另一位，錯誤保留至重試`, async () => {
+        await choose('測試學員甲', 'attended');
+        await choose('測試學員乙', 'leave_advance');
+        const failing = httpMock.expectOne(attendanceUrl('stu-a'));
+        const accepted = httpMock.expectOne(attendanceUrl('stu-b'));
+
+        if (failsFirst) await reject(failing, 500);
+        accepted.flush(record('stu-b', '測試學員乙', 'leave_advance', 0));
+        httpMock.expectOne(`${api}/students`).flush(roster(3));
+        await settle();
+        if (!failsFirst) {
+          expect(selectOf('測試學員甲').disabled).toBeTrue();
+          await reject(failing, 500);
+        }
+
+        expect(selectOf('測試學員甲').value).toBe('registered');
+        expect(selectOf('測試學員乙').value).toBe('leave_advance');
+        expect(rowOf('測試學員乙').querySelector('.col-status')!.textContent).toContain('提前請假');
+        expect(pageErrors().length).toBe(1);
+        expect(pageErrors()[0]).toContain('測試學員甲');
+
+        await choose('測試學員甲', 'attended');
+        expect(pageErrors()).toEqual([]);
+        await reject(httpMock.expectOne(attendanceUrl('stu-a')), 500);
+      });
+    }
+
+    it('出勤變更送出中切換課堂時，另一堂之同一學員不受影響', async () => {
+      await choose('測試學員甲', 'attended');
+      const req = httpMock.expectOne(attendanceUrl('stu-a'));
+      component.handleSelectSession('session-b');
+      flushCourseData();
+      await settle();
+      expect(selectOf('測試學員甲').value).toBe('registered');
+      expect(selectOf('測試學員甲').disabled).toBeFalse();
+      expect(removeOf('測試學員甲').disabled).toBeTrue();
+      await reject(req, 500);
+      expect(removeOf('測試學員甲').disabled).toBeFalse();
+      expect(pageErrors()[0]).toContain('測試學員甲');
+    });
+
+    it('取消課堂或移出期班未經確認時不送出請求', () => {
+      confirmSpy.and.returnValue(false);
+      press(cancelButton);
+      removeOf('測試學員甲').click();
+      expect(confirmSpy).toHaveBeenCalledTimes(2);
+      httpMock.verify();
+    });
+
+    for (const status of [409, 500, 0]) {
+      it(`取消課堂回應 ${status} 時僅送出一次、顯示可關閉之錯誤且課堂不變`, async () => {
+        press(cancelButton);
+        const req = httpMock.expectOne(cancelUrl);
+        expect(query<HTMLButtonElement>(cancelButton).disabled).toBeTrue();
+        press(cancelButton);
+        expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+        await reject(req, status);
+        expect(alertSpy).not.toHaveBeenCalled();
+        expect(pageErrors().length).toBe(1);
+        expect(query('.session-status-tag').textContent).toContain('課堂進行中');
+        expect(query<HTMLButtonElement>(cancelButton).disabled).toBeFalse();
+        press('app-dismissible-alert button');
+        expect(pageErrors()).toEqual([]);
+      });
+
+      it(`移出期班回應 ${status} 時僅送出一次、以姓名顯示錯誤且名冊不變`, async () => {
+        removeOf('測試學員甲').click();
+        await settle();
+        const req = httpMock.expectOne(removeUrl);
+        expect(removeOf('測試學員甲').disabled).toBeTrue();
+        expect(selectOf('測試學員甲').disabled).toBeTrue();
+        expect(removeOf('測試學員乙').disabled).toBeFalse();
+        removeOf('測試學員甲').click();
+        expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+        await reject(req, status);
+        expect(alertSpy).not.toHaveBeenCalled();
+        expect(pageErrors()[0]).toContain('測試學員甲');
+        expect(removeOf('測試學員甲').disabled).toBeFalse();
+      });
+    }
+
+    it('取消課堂成功後才提示，重新載入後課堂狀態與餘額一致', async () => {
+      press(cancelButton);
+      expect(alertSpy).not.toHaveBeenCalled();
+      httpMock.expectOne(cancelUrl).flush({ success: true, message: '已取消', refundedCount: 1 });
+      httpMock.expectOne(`${api}/students`).flush(roster(4));
+      await settle();
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+      expect(alertSpy.calls.mostRecent().args[0]).toContain('共退還學員 1 堂');
+      expect(query('.session-status-tag').textContent).toContain('本週已順延取消');
+      expect(query(cancelButton)).toBeNull();
+      expect(balanceOf('測試學員甲')).toBe('4 堂');
+    });
+
+    it('移出期班成功後才提示並自名冊移除', async () => {
+      removeOf('測試學員甲').click();
+      expect(alertSpy).not.toHaveBeenCalled();
+      httpMock.expectOne(removeUrl).flush({ success: true, message: '已移出' });
+      await settle();
+      expect(alertSpy).toHaveBeenCalledOnceWith('已將【測試學員甲】自期班【測試期班】名冊中移出');
+      expect(rowOf('測試學員甲')).toBeUndefined();
+      expect(rowOf('測試學員乙')).toBeDefined();
+    });
+
+    it('取消課堂送出中不影響刪除彈窗，其結果亦不解除刪除之停用', async () => {
+      const confirmDelete = '.modal-delete-course .btn-danger-confirm';
+      press(cancelButton);
+      const cancelReq = httpMock.expectOne(cancelUrl);
+      press('.btn-delete-course');
+      expect(query<HTMLButtonElement>(confirmDelete).disabled).toBeFalse();
+      press(confirmDelete);
+      const deleteReq = httpMock.expectOne(`${api}/courses/course-a`);
+
+      await reject(cancelReq, 500);
+      expect(query<HTMLButtonElement>(confirmDelete).disabled).toBeTrue();
+      await reject(deleteReq, 500);
+      expect(query<HTMLButtonElement>(confirmDelete).disabled).toBeFalse();
+      expect(pageErrors().length).toBe(1);
+      expect(alertText()).not.toBe('');
+    });
+
+    it('儲存未發出結果即完成時解除停用且不提示', async () => {
+      const save = new Subject<SaveResult>();
+      spyOn(state, 'removeStudentFromCourse').and.returnValue(save);
+      removeOf('測試學員甲').click();
+      await settle();
+      expect(removeOf('測試學員甲').disabled).toBeTrue();
+      save.complete();
+      await settle();
+      expect(removeOf('測試學員甲').disabled).toBeFalse();
+      expect(alertSpy).not.toHaveBeenCalled();
+      expect(pageErrors()).toEqual([]);
+    });
+  });
+
 });

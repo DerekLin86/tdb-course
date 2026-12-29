@@ -22,6 +22,8 @@ export interface Course {
 }
 
 export interface CreateCourseParams {
+  /** 期班編號；重試時沿用同一編號，伺服器不會重複建立 */
+  id?: string;
   title: string;
   description?: string;
   totalSessions: number;

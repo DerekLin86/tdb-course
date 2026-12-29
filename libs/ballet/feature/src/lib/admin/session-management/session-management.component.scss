@@ -854,6 +854,12 @@
         background: #b91c1c;
         transform: translateY(-1px);
       }
+
+      &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+        transform: none;
+      }
     }
 
     @include iphone {
@@ -1067,6 +1073,11 @@
     background: #ffffff;
     cursor: pointer;
     min-height: 40px;
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
   }
 
   .col-action {
@@ -1097,6 +1108,11 @@
         background: #ffe4e6;
         border-color: #fda4af;
         color: #9f1239;
+      }
+
+      &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
       }
     }
   }
@@ -1428,9 +1444,22 @@
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
+    // 重設 fieldset 之瀏覽器預設外框與最小寬度
+    border: 0;
+    margin: 0;
+    min-width: 0;
+
+    &:disabled .form-section,
+    &:disabled .calendar-selection-layout {
+      opacity: 0.6;
+    }
 
     .form-error-alert {
       @extend %modal-error-alert;
+    }
+
+    .form-locked-hint {
+      margin: 0.35rem 0 0;
     }
 
     // 視覺化月曆與選定日期雙欄佈局
@@ -1799,6 +1828,7 @@
     @extend %modal-footer-base;
     padding: 1.25rem 1.75rem;
 
+    .btn-cancel:disabled,
     .btn-submit:disabled {
       opacity: 0.5;
       cursor: not-allowed;
