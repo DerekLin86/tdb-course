@@ -352,7 +352,7 @@ describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機�
     expect(service.currentSessionAttendance().length).toBe(1);
     expect(service.currentSessionAttendance()[0].student.id).toBe('stu-1');
 
-    service.removeStudentFromSession(newSession.id, 'stu-1');
+    expect(resultOf(service.removeStudentFromSession(newSession.id, 'stu-1'))?.success).toBeTrue();
     expect(service.currentSessionAttendance().length).toBe(0);
   });
 
@@ -4367,7 +4367,7 @@ describe('BalletStateService (課堂名冊與計費營收)', () => {
     const storedRecord = (studentId: string): AttendanceRecord | undefined =>
       service.attendance().find(a => a.studentId === studentId);
 
-    it('各堂營收加總等於全期，含動態帶入名冊、不能整除之單價與已取消課堂', () => {
+    it('各堂營收加總等於全期，含待簽到名冊、不能整除之單價與已取消課堂', () => {
       const sessions = [
         sessionOf('session-ended', '2026-09-26'), sessionOf('session-today', '2026-10-03'),
         sessionOf('session-cancelled', '2026-10-10', { status: 'cancelled' }), sessionOf('session-next', '2026-10-17')
@@ -4375,7 +4375,8 @@ describe('BalletStateService (課堂名冊與計費營收)', () => {
       load(BEFORE_END, sessions);
       service.attendance.set([
         attendedAt('session-ended', 'stu-a', 1000 / 3), attendedAt('session-ended', 'stu-b', 1000 / 3),
-        recordOf('session-ended', 'stu-c'), recordOf('session-cancelled', 'stu-a', { status: 'attended' })
+        recordOf('session-ended', 'stu-c'), recordOf('session-cancelled', 'stu-a', { status: 'attended' }),
+        ...['session-today', 'session-next'].flatMap(id => [recordOf(id, 'stu-a'), recordOf(id, 'stu-b')])
       ]);
 
       const perSession = sessions.map(s => {
@@ -4389,28 +4390,30 @@ describe('BalletStateService (課堂名冊與計費營收)', () => {
       expect(service.currentCourseFinancials().accumulatedNetProfit).toBe(-999);
     });
 
-    it('平均出席率以出勤紀錄計算，不含動態帶入之學員', () => {
+    it('名冊與平均出席率只依出勤紀錄，不含已報名但本堂無紀錄之學員', () => {
       load(BEFORE_END, [sessionOf('session-a', '2026-10-03')]);
       service.attendance.set([attendedAt('session-a', 'stu-a', 500)]);
-      expect(rosterIds()).toEqual(['stu-a', 'stu-b']);
+      expect(rosterIds()).toEqual(['stu-a']);
+      expect(service.currentSessionFinancials().expectedAttendees).toBe(1);
       expect(service.currentCourseFinancials().averageAttendanceRate).toBe(100);
     });
 
-    it('未結束課堂帶入期班學員；下課後再次選取時不再帶入，既有待簽到仍列於名冊但不計費', () => {
+    it('待簽到於下課前計入預估；下課後再次選取時仍列於名冊但不計費', () => {
       load(BEFORE_END, [sessionOf('session-a', '2026-10-03')]);
-      service.attendance.set([recordOf('session-a', 'stu-a')]);
+      service.attendance.set([recordOf('session-a', 'stu-a'), recordOf('session-a', 'stu-b')]);
       expect(rosterIds()).toEqual(['stu-a', 'stu-b']);
       expect(service.currentSessionFinancials().effectiveRevenue).toBe(667);
 
       setClock(AFTER_END);
       service.setSelectedSession('session-a');
-      expect(rosterIds()).toEqual(['stu-a']);
+      expect(rosterIds()).toEqual(['stu-a', 'stu-b']);
       expect(service.currentSessionFinancials().effectiveRevenue).toBe(0);
     });
 
     it('學員清單中查無之期班學員仍列於名冊並計入預估', () => {
       load(BEFORE_END, [sessionOf('session-a', '2026-10-03')]);
       service.courseEnrollments.set([{ ...enrolled('stu-new'), student: { name: '測試新學員' } }]);
+      service.attendance.set([recordOf('session-a', 'stu-new', { studentName: '測試新學員' })]);
       expect(service.currentSessionAttendance().map(a => a.student.name)).toEqual(['測試新學員']);
       expect(service.currentSessionFinancials().effectiveRevenue).toBe(600);
     });
@@ -4472,11 +4475,62 @@ describe('BalletStateService (課堂名冊與計費營收)', () => {
 
     it('刪除學員後已結束課堂之營收不變，未結束課堂不再列入該學員', () => {
       load(BEFORE_END, [sessionOf('session-ended', '2026-09-26'), sessionOf('session-today', '2026-10-03')]);
-      service.attendance.set([attendedAt('session-ended', 'stu-a', 500), recordOf('session-today', 'stu-a')]);
+      service.attendance.set([
+        attendedAt('session-ended', 'stu-a', 500), recordOf('session-today', 'stu-a'), recordOf('session-today', 'stu-b')
+      ]);
       service.deleteStudent('stu-a');
       expect(service.currentSessionFinancials().effectiveRevenue).toBe(500);
       expect(rosterIds()).toEqual(['stu-a']);
       service.setSelectedSession('session-today');
+      expect(rosterIds()).toEqual(['stu-b']);
+    });
+
+    for (const status of ['registered', 'leave_advance'] as const) {
+      it(`移出本堂（${status}）只移除該堂紀錄，期班報名、其他課堂與票卡不變`, () => {
+        load(BEFORE_END, [sessionOf('session-a', '2026-10-03'), sessionOf('session-b', '2026-10-10')]);
+        const others = [recordOf('session-a', 'stu-b'), recordOf('session-b', 'stu-a')];
+        service.attendance.set([recordOf('session-a', 'stu-a', { status }), ...others]);
+        const before = { enrollments: service.courseEnrollments(), packs: service.ticketPacks() };
+
+        expect(resultOf(service.removeStudentFromSession('session-a', 'stu-a')))
+          .toEqual({ success: true, message: '已將【測試學員 stu-a】自本堂名冊移出' });
+        expect(service.attendance()).toEqual(others);
+        expect(service.courseEnrollments()).toEqual(before.enrollments);
+        expect(service.ticketPacks()).toEqual(before.packs);
+
+        service.setSelectedSession('session-a');
+        expect(rosterIds()).toEqual(['stu-b']);
+      });
+    }
+
+    it('移出本堂拒絕已有出勤或扣堂紀錄、已停課之出勤紀錄與不在名冊者，資料與票卡不變', () => {
+      load(BEFORE_END, [sessionOf('session-a', '2026-10-03'), sessionOf('session-off', '2026-10-10', { status: 'cancelled' })]);
+      const message = (sessionId: string, record?: Partial<AttendanceRecord>): string => {
+        service.attendance.set(record ? [recordOf(sessionId, 'stu-a', record)] : []);
+        const before = { attendance: service.attendance(), packs: service.ticketPacks() };
+        const result = resultOf(service.removeStudentFromSession(sessionId, 'stu-a'))!;
+        expect(result.success).toBeFalse();
+        expect(service.attendance()).toEqual(before.attendance);
+        expect(service.ticketPacks()).toEqual(before.packs);
+        return result.message;
+      };
+      for (const status of ['attended', 'leave_late', 'absent'] as const) {
+        expect(message('session-a', { status, deductedCount: 1 })).withContext(status).toContain('請先改回「待簽到」');
+        expect(message('session-a', { status })).withContext(`${status} 未扣堂`).toContain('請先改回「待簽到」');
+        expect(message('session-off', { status })).withContext(`${status} 已停課`).toContain('本堂已停課');
+      }
+      expect(message('session-a', { deductedCount: 1 })).toContain('請先改回「待簽到」');
+      expect(message('session-a')).toContain('不在本堂名冊中');
+    });
+
+    it('再次加入已在期班之學員時不復原已移出之課堂；新加入者登錄於未結束課堂', () => {
+      load(BEFORE_END, [sessionOf('session-a', '2026-10-03')]);
+      service.courseEnrollments.set([enrolled('stu-a')]);
+      service.attendance.set([recordOf('session-a', 'stu-a')]);
+      service.removeStudentFromSession('session-a', 'stu-a');
+      service.enrollStudentInCourse('course-a', 'stu-a');
+      expect(rosterIds()).toEqual([]);
+      service.enrollStudentsBatchInCourse('course-a', ['stu-a', 'stu-b']);
       expect(rosterIds()).toEqual(['stu-b']);
     });
   });
@@ -4507,6 +4561,7 @@ describe('BalletStateService (課堂名冊與計費營收)', () => {
         charged('stu-3', 'absent', null),
         recordOf('session-a', 'stu-4', { status: 'leave_advance' }),
         recordOf('session-a', 'stu-5'),
+        recordOf('session-a', 'stu-6'),
         charged('stu-8', 'attended', 2500 / 5)
       ],
       packs: [
@@ -4653,6 +4708,112 @@ describe('BalletStateService (課堂名冊與計費營收)', () => {
       expect(service.currentSessionFinancials().effectiveRevenue).toBe(333);
       expect(service.currentCourseFinancials().totalRevenue).toBe(933);
       expect(service.currentCourseEnrollments().length).toBe(1);
+    });
+
+    describe('移出本堂', () => {
+      const path = '/sessions/session-b/attendance/stu-a';
+      const kept = attendedAt('session-a', 'stu-a', 600);
+      const sessionIds = (): string[] => service.attendance().map(a => a.sessionId);
+
+      beforeEach(() => {
+        service.setSelectedSession('session-b');
+        flushCourseData([kept, recordOf('session-b', 'stu-a')]);
+        expect(service.currentSessionFinancials().expectedAttendees).toBe(1);
+      });
+
+      it('伺服器接受後才移除，期班報名、其他課堂與票卡不變；重新載入後不再出現，應到人數與預估營收減少', () => {
+        const packs = service.ticketPacks();
+        const results: SaveResult[] = [];
+        service.removeStudentFromSession('session-b', 'stu-a').subscribe(r => results.push(r));
+        const req = request('DELETE', path);
+        expect(sessionIds()).toEqual(['session-a', 'session-b']);
+        expect(results).toEqual([]);
+
+        req.flush({ success: true, message: '已移出' });
+        expect(results).toEqual([{ success: true, message: '已將【測試學員甲】自本堂名冊移出' }]);
+        const expectRemoved = (): void => {
+          expect(service.attendance()).toEqual([kept]);
+          expect(service.currentSessionAttendance()).toEqual([]);
+          expect(service.currentSessionFinancials().expectedAttendees).toBe(0);
+          expect(service.currentSessionFinancials().effectiveRevenue).toBe(0);
+          expect(service.currentCourseEnrollments().map(e => e.studentId)).toEqual(['stu-a']);
+          expect(service.ticketPacks()).toEqual(packs);
+        };
+        expectRemoved();
+
+        service.setSelectedSession('session-b');
+        flushCourseData([kept]);
+        expectRemoved();
+      });
+
+      for (const status of [400, 404, 500, 0]) {
+        it(`回應 ${status} 時${status === 400 || status === 404 ? '重新載入' : '不重新載入，資料不變'}並回傳訊息`, () => {
+          const before = { attendance: service.attendance(), packs: service.ticketPacks(), enrollments: service.courseEnrollments() };
+          const results: SaveResult[] = [];
+          service.removeStudentFromSession('session-b', 'stu-a').subscribe(r => results.push(r));
+          const req = request('DELETE', path);
+          if (status === 0) req.error(new ProgressEvent('error'));
+          else req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
+          if (status === 400 || status === 404) {
+            request('GET', '/students').flush(students());
+            flushCourseData([kept, recordOf('session-b', 'stu-a')]);
+          }
+
+          expect(results.length).toBe(1);
+          expect(results[0].success).toBeFalse();
+          expect(results[0].message).toContain(status === 0 ? '無法確認移出本堂是否完成' : '移出本堂失敗：測試錯誤');
+          expect(service.attendance()).toEqual(before.attendance);
+          expect(service.ticketPacks()).toEqual(before.packs);
+          expect(service.courseEnrollments()).toEqual(before.enrollments);
+        });
+      }
+
+      it('載入進行中時改以新的請求載入，舊回應不加回已移出之紀錄', () => {
+        service.setSelectedSession('session-b');
+        const old = courseData();
+        service.removeStudentFromSession('session-b', 'stu-a');
+        request('DELETE', path).flush({ success: true, message: '已移出' });
+        expect(old.every(r => r.cancelled)).toBeTrue();
+        flushCourseData([kept]);
+        expect(sessionIds()).toEqual(['session-a']);
+      });
+
+      const reEnrollments = [
+        { name: '單筆', path: '/courses/course-a/students', save: () => service.enrollStudentInCourse('course-a', 'stu-a'),
+          response: enrolled('stu-a') as object, reloadsStudents: false },
+        { name: '批次', path: '/courses/course-a/students/batch', save: () => service.enrollStudentsBatchInCourse('course-a', ['stu-a']),
+          response: { courseId: 'course-a', enrolledCount: 0, existingCount: 1, enrollments: [enrolled('stu-a')] }, reloadsStudents: false },
+        { name: '匯入', path: '/courses/course-a/students/batch-import',
+          save: () => service.batchImportStudentsToCourse('course-a', [{ name: '測試學員甲', phone: '0900-000-101' }]),
+          response: { courseId: 'course-a', enrollments: [enrolled('stu-a')] }, reloadsStudents: true }
+      ];
+      for (const item of reEnrollments) {
+        it(`移出後以${item.name}再次報名既有學員時不補列，出勤與報名各重新載入一次`, () => {
+          service.removeStudentFromSession('session-b', 'stu-a');
+          request('DELETE', path).flush({ success: true, message: '已移出' });
+          item.save();
+          request('POST', item.path).flush(item.response);
+          expect(sessionIds()).toEqual(['session-a']);
+
+          if (item.reloadsStudents) request('GET', '/students').flush(students());
+          flushCourseData([kept]);
+          expect(sessionIds()).toEqual(['session-a']);
+        });
+      }
+
+      it('新加入期班者先列於未結束課堂，重新載入後以伺服器之出勤為準', () => {
+        service.enrollStudentsBatchInCourse('course-a', ['stu-a', 'stu-new']);
+        request('POST', '/courses/course-a/students/batch').flush({
+          courseId: 'course-a', enrolledCount: 1, existingCount: 1, enrollments: [enrolled('stu-a'), enrolled('stu-new')]
+        });
+        expect(service.currentSessionAttendance().map(a => a.studentId)).toEqual(['stu-a', 'stu-new']);
+        expect(service.attendance().filter(a => a.sessionId === 'session-a')).toEqual([kept]);
+
+        const [attendance, enrollments] = courseData();
+        attendance.flush([kept, recordOf('session-b', 'stu-a')]);
+        enrollments.flush([enrolled('stu-a'), enrolled('stu-new')]);
+        expect(service.currentSessionAttendance().map(a => a.studentId)).toEqual(['stu-a']);
+      });
     });
 
     it('刪除學員經接受後營收不變；遭拒絕時名冊與報名不變', () => {

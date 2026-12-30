@@ -222,6 +222,26 @@ def test_check_in_during_roster_removal_keeps_its_record(file_engine: Engine) ->
     assert _scalar(file_engine, "SELECT remaining_count FROM ticket_packs") == 4
 
 
+def _remove_x_from_session(db: Session) -> Any:
+    return AttendanceService.remove_from_session(db, "session-1", "stu-x")
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [(_check_in, _remove_x_from_session), (_remove_x_from_session, _check_in)],
+    ids=["check-in first", "removal first"],
+)
+def test_check_in_and_session_removal_do_not_lose_the_signed_record(
+    file_engine: Engine, first: Operation, second: Operation
+) -> None:
+    """In either order the signed record is stored and exactly one ticket is used."""
+    _run_interleaved(file_engine, first, second)
+
+    assert _scalar(file_engine, "SELECT COUNT(*) FROM attendance_records") == 1
+    assert _scalar(file_engine, "SELECT status FROM attendance_records") == "attended"
+    assert _scalar(file_engine, "SELECT remaining_count FROM ticket_packs") == 4
+
+
 def test_student_deleted_during_update_stays_deleted(file_engine: Engine) -> None:
     """Saving a student's details cannot insert the student again after a delete."""
     _run_interleaved(
@@ -315,6 +335,8 @@ MISSING_ROW_CASES = [
     ("POST", "sessions/session-1/leave", {"studentId": "stu-x"}, 404, ClassSession, "session-1"),
     ("POST", "sessions/session-1/cancel-leave", {"studentId": "stu-x"}, 404, AttendanceRecord, "att-session-1-stu-x"),
     ("PUT", "sessions/session-1/attendance/stu-x", {"status": "absent"}, 404, ClassSession, "session-1"),
+    ("DELETE", "sessions/session-1/attendance/stu-x", None, 404, ClassSession, "session-1"),
+    ("DELETE", "sessions/session-1/attendance/stu-x", None, 404, AttendanceRecord, "att-session-1-stu-x"),
     ("POST", "sessions/session-1/cancel-threshold", {}, 404, ClassSession, "session-1"),
     ("DELETE", "sessions/session-1", None, 404, ClassSession, "session-1"),
     ("DELETE", "courses/course-1", None, 404, Course, "course-1"),

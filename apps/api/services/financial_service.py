@@ -7,7 +7,6 @@ import sqlite3
 from typing import Any, Dict, Iterable, Iterator, List, Optional
 from database import Session, select
 from models.attendance import CHARGED_STATUSES, AttendanceRecord
-from models.course_enrollment import CourseEnrollment
 from models.session import ClassSession
 from services import session_service
 
@@ -113,11 +112,10 @@ class FinancialService:
     def get_session_financials(db: Session, session_id: str) -> Dict[str, Any]:
         """Computes real-time financial stats and risk indicators for a class session.
 
-        The roster is the class's attendance records plus, until the class has ended, the active
-        enrollments of its course that have no record yet, counted as 'registered'. Attended, late
-        leave and absent are always billed; 'registered' only until the class has ended. Revenue is
-        rounded half up once per class. The teacher fee is not part of the cost, and a cancelled
-        class has no revenue and no net profit.
+        The roster is the class's attendance records; an enrollment in its course does not count by
+        itself. Attended, late leave and absent are always billed; 'registered' only until the class
+        has ended. Revenue is rounded half up once per class. The teacher fee is not part of the
+        cost, and a cancelled class has no revenue and no net profit.
         """
         with db.engine._lock:
             session = db.get_fresh(ClassSession, session_id)
@@ -128,15 +126,6 @@ class FinancialService:
             records = session_service.roster_records(db, db.scalars(stmt).all())
             has_ended = session_service.has_session_ended(session, session_service.taipei_now())
             registered_ids = [r.student_id for r in records if r.status == "registered"]
-            if session.course_id and not has_ended:
-                enrollments = db.query(CourseEnrollment).filter(
-                    CourseEnrollment.course_id == session.course_id,
-                    CourseEnrollment.status == "active",
-                ).all()
-                enrolled = session_service.existing_student_ids(
-                    db, (enrollment.student_id for enrollment in enrollments)
-                )
-                registered_ids += sorted(enrolled - {r.student_id for r in records})
 
             charged = [r for r in records if r.status in CHARGED_STATUSES]
             unit_prices = FinancialService.resolve_unit_prices(db, charged)

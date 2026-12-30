@@ -1,6 +1,6 @@
 import { AttendanceRecord, AttendanceStatus, ClassSession } from '../types/attendance.type';
 import { TicketPack } from '../types/student.type';
-import { hasSessionEnded, packUnitPrice, sessionRevenue } from './session-billing.util';
+import { hasSessionEnded, isAttendanceRemovable, packUnitPrice, sessionRevenue } from './session-billing.util';
 
 describe('session-billing.util', () => {
   const session: ClassSession = {
@@ -44,6 +44,12 @@ describe('session-billing.util', () => {
         expect(hasSessionEnded({ ...session, ...invalid }, Number.MAX_SAFE_INTEGER)).withContext(JSON.stringify(invalid)).toBeFalse();
       }
     });
+  });
+
+  it('isAttendanceRemovable 僅於未扣堂之待簽到與提前請假為 true', () => {
+    const statuses: AttendanceStatus[] = ['registered', 'leave_advance', 'attended', 'leave_late', 'absent'];
+    expect(statuses.filter(status => isAttendanceRemovable(record(status, { deductedCount: 0 })))).toEqual(['registered', 'leave_advance']);
+    expect(statuses.filter(status => isAttendanceRemovable(record(status, { deductedCount: 1 })))).toEqual([]);
   });
 
   describe('packUnitPrice', () => {

@@ -367,7 +367,18 @@
     <div class="table-header-action">
       <div class="title-with-desc">
         <h2 class="table-card-title">課堂出席與簽名存根</h2>
-        <span class="table-tip">點擊學員簽名縮圖可放大調閱存根，防範出勤爭議</span>
+        <div class="table-tips">
+          <span class="table-tip">點擊學員簽名縮圖可放大調閱存根，防範出勤爭議</span>
+          @if (attendanceList().length > 0) {
+            <span class="table-tip" id="sessionRemovalTip">
+              @if (session()?.status === 'cancelled') {
+                本堂已停課，已出勤或扣堂者不可移出本堂
+              } @else {
+                已出勤或扣堂者，請先改回「待簽到」再移出本堂
+              }
+            </span>
+          }
+        </div>
       </div>
       <div class="table-header-buttons">
         <button
@@ -419,6 +430,8 @@
                     <p class="empty-roster-desc">
                       @if (emptyRosterHint() === 'cancelled') {
                         本堂已停課，無法加入學員。
+                      } @else if (emptyRosterHint() === 'upcoming') {
+                        如需加入學員，請點擊上方「補登本堂學員」。
                       } @else {
                         若有學員實際到課，請點擊上方「補登本堂學員」將其加入本堂名冊。
                       }
@@ -493,13 +506,24 @@
                   </select>
                   <button
                     type="button"
-                    class="btn-remove-session"
-                    [disabled]="isRemovalBlocked(item.student.id)"
+                    class="btn-remove-attendance"
+                    [disabled]="isSessionRemovalBlocked(item.student.id)"
                     (click)="handleRemoveFromSession(item.student.id, item.student.name)"
-                    title="自本期班名冊移出（未上課堂移除，已完成歷史出席與扣堂記錄安全保留）"
+                    aria-describedby="sessionRemovalTip"
                   >
-                    移出期班
+                    移出本堂
                   </button>
+                  @if (session()?.courseId) {
+                    <button
+                      type="button"
+                      class="btn-remove-session"
+                      [disabled]="isRemovalBlocked(item.student.id)"
+                      (click)="handleRemoveFromCourse(item.student.id, item.student.name)"
+                      title="自本期班名冊移出（未上課堂移除，已完成歷史出席與扣堂記錄安全保留）"
+                    >
+                      移出期班
+                    </button>
+                  }
                 </div>
               </td>
             </tr>

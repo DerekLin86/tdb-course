@@ -174,7 +174,7 @@ npm run validate:pr
 | **狀態流與業務核心服務** | [`libs/ballet/data-access/src/lib/services/ballet-state.service.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-state.service.ts) |
 | **前端認證狀態服務 (AuthService)** | [`libs/ballet/data-access/src/lib/services/auth.service.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/auth.service.ts) |
 | **前端 HTTP API Client** | [`libs/ballet/data-access/src/lib/services/ballet-api.service.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-api.service.ts) |
-| **課堂計費與營收（前端）** | [`libs/ballet/data-access/src/lib/utils/session-billing.util.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/utils/session-billing.util.ts) |
+| **課堂計費與營收、可移出本堂之出勤條件（未扣堂之待簽到與提前請假）（前端）** | [`libs/ballet/data-access/src/lib/utils/session-billing.util.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/utils/session-billing.util.ts) |
 | **資料存取層狀態單元測試** | [`libs/ballet/data-access/src/lib/services/ballet-state.service.spec.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-state.service.spec.ts) |
 | **資料存取層 API 單元測試** | [`libs/ballet/data-access/src/lib/services/ballet-api.service.spec.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-api.service.spec.ts) |
 | **手寫簽名板 UI 元件** | [`libs/shared/ui/src/lib/components/signature-pad/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/signature-pad/) |
@@ -225,7 +225,9 @@ npm run validate:pr
 - 學員查詢他人或不存在的 id 一律回相同的 `403`；學員讀取本人資料時，回應中的 `notes`（教師備註）為 `null`。
 - `GET /students/{student_id}/attendance` 回傳該學員的上課歷程，依課堂日期與開始時間由新到舊排序，略過課堂已不存在的紀錄，不含簽名、備註與費用，並帶 `Cache-Control: no-store`。
 - `GET /courses/{course_id}/attendance` 一次回傳該期班所有課堂（含已取消）的出勤紀錄，略過學員已不存在之待簽到，依課堂日期、開始時間、學員 id 排序；不含巢狀的學員與票卡資料，但附扣抵票卡 `ticketPackId` 與每堂單價 `unitPrice`（未扣堂為 `null`）；課程不存在回 `404`。
-- 報名期班僅將學員加入尚未結束之課堂；已結束課堂由老師或管理員以「補登本堂學員」個別加入。刪除學員時移除其報名與待簽到，保留已計費與提前請假之紀錄及票卡。
+- 課堂名冊、應到人數與營收只依該堂之出勤紀錄 (`attendance_records`)；有期班報名而無該堂紀錄之學員不在名冊上。
+- `DELETE /sessions/{session_id}/attendance/{student_id}` 將學員自單一課堂名冊移除並永久刪除該筆紀錄（含簽名），期班報名、其他課堂與票卡不變。僅 `registered`、`leave_advance` 且未扣堂之紀錄可移除：課堂或紀錄不存在回 `404`；已有出勤或扣堂紀錄回 `400`，須先改回待簽到；已取消課堂之出席、逾期請假與缺席紀錄予以保留，亦回 `400`。
+- 報名期班僅將學員加入尚未結束之課堂，報名與出勤紀錄於同一次 commit 寫入；對已報名之學員再次報名不會變更任何課堂名冊，移出期班後重新加入則重新登錄。已結束課堂由老師或管理員以「補登本堂學員」個別加入。刪除學員時移除其報名與待簽到，保留已計費與提前請假之紀錄及票卡。
 - 期班批次匯入 (`POST /courses/{course_id}/students/batch-import`) 僅在呼叫者為管理員時建立初始票卡；建立失敗的票卡列於回應的 `failedPacks`，學員與報名仍會保留。批次報名 (`.../students/batch`) 將查無的學員 id 列於 `skippedStudentIds`。
 - `POST /ticket-packs` 可用相同票卡 `id` 安全重試：同學員、同類型、同總堂數時回傳既有票卡且不變更餘額，否則回 `409`。
 - `get_current_user_optional` 回傳的 `User` 已自 session 分離；要修改使用者的端點須重新查詢。

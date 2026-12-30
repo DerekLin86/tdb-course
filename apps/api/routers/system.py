@@ -29,7 +29,7 @@ def reset_system_data(db: Session = Depends(get_db)):
         students_count=10,
         ticket_packs_count=10,
         sessions_count=2,
-        attendance_count=2,
+        attendance_count=9,
     )
 
 

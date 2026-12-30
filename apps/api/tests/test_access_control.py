@@ -50,6 +50,7 @@ STAFF_ROUTES = {
     ("POST", "/sessions/{session_id}/leave"),
     ("POST", "/sessions/{session_id}/cancel-leave"),
     ("PUT", "/sessions/{session_id}/attendance/{student_id}"),
+    ("DELETE", "/sessions/{session_id}/attendance/{student_id}"),
     ("GET", "/courses"),
     ("POST", "/courses"),
     ("GET", "/courses/{course_id}"),

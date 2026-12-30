@@ -87,15 +87,16 @@ def test_reservations_are_billed_only_until_the_class_ends(
     staff_client: TestClient, db_session: Session, set_taipei_time: Callable[[str], None],
     moment: str, billed: int,
 ) -> None:
-    """One attended, one reserved record and one enrollment without a record. The enrollment is on
-    the roster only until the end; dropped and other-course enrollments never are."""
+    """One attended and two reserved records. The reservations stay on the roster after the end but
+    are no longer billed; enrollments without a record are never on it."""
     db_session.add_all([Course(id="course-1", title="甲"), Course(id="course-2", title="乙")])
     add_session(db_session, "ses", DAY, course_id="course-1")
-    add_students(db_session, "stu-a", "stu-b", "stu-c", "stu-d", "stu-e", "stu-f")
+    add_students(db_session, "stu-a", "stu-b", "stu-c", "stu-d", "stu-e", "stu-f", "stu-g")
     add_attendance(db_session, "ses", "stu-a", "attended")
     add_attendance(db_session, "ses", "stu-b", "registered")
+    add_attendance(db_session, "ses", "stu-c", "registered")
     add_attendance(db_session, "ses", "stu-f", "leave_advance")
-    enroll(db_session, "course-1", ["stu-a", "stu-b", "stu-c", "stu-f"])
+    enroll(db_session, "course-1", ["stu-a", "stu-b", "stu-c", "stu-f", "stu-g"])
     enroll(db_session, "course-1", ["stu-d"], status="dropped")
     enroll(db_session, "course-2", ["stu-e"])
     db_session.commit()
@@ -104,7 +105,7 @@ def test_reservations_are_billed_only_until_the_class_ends(
     data = _financials(staff_client)
 
     assert data["effectiveRevenue"] == billed * 600
-    assert data["expectedAttendees"] == (3 if moment == "15:29" else 2)
+    assert data["expectedAttendees"] == 3
     assert (data["actualAttendedCount"], data["advanceLeaveCount"]) == (1, 1)
 
 
@@ -426,7 +427,7 @@ def _add_charged(db: Session, student_id: str, status: str, pack: Dict[str, Opti
 
 
 def _mixed_roster(db: Session) -> None:
-    """Every status, an enrollment without a record, and two students who no longer exist."""
+    """Every status, a second reservation, and two students who no longer exist."""
     present = ("attended", "late", "absent", "advance", "registered", "enrolled")
     add_students(db, *present)
     enroll(db, "course-1", [*present, "gone-registered", "gone-attended"])
@@ -436,6 +437,7 @@ def _mixed_roster(db: Session) -> None:
     add_attendance(db, "ses", "advance", "leave_advance")
     add_attendance(db, "ses", "registered", "registered")
     add_pack(db, "pack-registered", "registered", price_paid=4000)
+    add_attendance(db, "ses", "enrolled", "registered")
     add_pack(db, "pack-enrolled-1", "enrolled", price_paid=None, expiry_date="2098-01-01")
     add_pack(db, "pack-enrolled-2", "enrolled")
     add_attendance(db, "ses", "gone-registered", "registered")

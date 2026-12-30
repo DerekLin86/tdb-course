@@ -9,4 +9,4 @@ class SystemResetResponse(CamelModel):
     students_count: int = 10
     ticket_packs_count: int = 10
     sessions_count: int = 2
-    attendance_count: int = 2
+    attendance_count: int = 9

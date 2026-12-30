@@ -195,7 +195,10 @@ def _enroll_single_student(
     enrolled_date: str,
     now_iso: str,
 ) -> Tuple[CourseEnrollment, bool]:
-    """Enroll a student into a course and sync sessions. The caller holds db.write_lock().
+    """Enroll a student into a course. The caller holds db.write_lock().
+    Only a new or reactivated enrollment adds the student to the rosters of the sessions that have
+    not ended, in the same commit as the enrollment. An active one changes nothing, so a student
+    taken off a single session stays off it.
     Returns (CourseEnrollment, is_new_or_reactivated: bool).
     """
     existing_enr = (
@@ -207,18 +210,15 @@ def _enroll_single_student(
         .first()
     )
 
-    is_new = False
+    if existing_enr and existing_enr.status == "active":
+        return existing_enr, False
+
     if existing_enr:
-        if existing_enr.status != "active":
-            existing_enr.status = "active"
-            existing_enr.enrolled_at = enrolled_date
-            existing_enr.updated_at = now_iso
-            db.commit()
-            db.refresh(existing_enr)
-            is_new = True
+        existing_enr.status = "active"
+        existing_enr.enrolled_at = enrolled_date
+        existing_enr.updated_at = now_iso
         enr_record = existing_enr
     else:
-        is_new = True
         enr_id = f"enr-{course_id}-{student.id}"
         enr_record = CourseEnrollment(
             id=enr_id,
@@ -230,12 +230,11 @@ def _enroll_single_student(
             updated_at=now_iso,
         )
         db.add(enr_record)
-        db.commit()
-        db.refresh(enr_record)
 
     _sync_course_sessions_attendance(db, course_id, student, now_iso)
     db.commit()
-    return enr_record, is_new
+    db.refresh(enr_record)
+    return enr_record, True
 
 
 @router.get("/{course_id}/attendance", response_model=List[CourseAttendanceRecordResponse])

@@ -33,6 +33,7 @@ import {
   CourseEnrollmentBatchImportRequest,
   CourseEnrollmentBatchImportResponse,
   DeleteCourseEnrollmentResponse,
+  RemoveSessionStudentResponse,
   DeleteCourseResponse,
   CancelThresholdResponse,
   CheckInResponse,
@@ -215,6 +216,11 @@ export class BalletApiService {
       status,
       remark
     });
+  }
+
+  removeStudentFromSession(sessionId: string, studentId: string): Observable<RemoveSessionStudentResponse> {
+    if (!this.http) return throwError(() => new Error('HttpClient not available'));
+    return this.http.delete<RemoveSessionStudentResponse>(`${this.baseUrl}/sessions/${sessionId}/attendance/${studentId}`);
   }
 
   // Courses API

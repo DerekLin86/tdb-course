@@ -16,7 +16,7 @@ import {
 } from '../types/schedule-poll.type';
 import { getConfirmedSlotIds } from '../utils/schedule-poll-slot.util';
 import { newRandomId } from '../utils/random-id.util';
-import { hasSessionEnded, packUnitPrice, sessionRevenue } from '../utils/session-billing.util';
+import { hasSessionEnded, isAttendanceRemovable, packUnitPrice, sessionRevenue } from '../utils/session-billing.util';
 import {
   AttendanceRecord,
   AttendanceStatus,
@@ -395,19 +395,9 @@ export class BalletStateService {
     return !!session && hasSessionEnded(session, this.now());
   });
 
-  /** 課堂名冊：該堂出勤紀錄；屬期班且未結束者，另帶入尚無紀錄之期班學員為待簽到 */
+  /** 課堂名冊：僅含該堂之出勤紀錄 */
   private sessionRoster(session: ClassSession): AttendanceRecord[] {
-    const roster = new Map(
-      this.attendance().filter(a => a.sessionId === session.id).map(a => [a.studentId, a])
-    );
-    if (session.courseId && !hasSessionEnded(session, this.now())) {
-      for (const enrollment of this.courseEnrollments()) {
-        if (enrollment.courseId !== session.courseId || enrollment.status !== 'active') continue;
-        if (roster.has(enrollment.studentId)) continue;
-        roster.set(enrollment.studentId, this.registeredRecord(session, enrollment, '期班報名自動帶入課堂名冊'));
-      }
-    }
-    return [...roster.values()];
+    return this.attendance().filter(a => a.sessionId === session.id);
   }
 
   private revenueOf(session: ClassSession): number {
@@ -418,7 +408,7 @@ export class BalletStateService {
     });
   }
 
-  // 6. 當前課堂所有學生簽到記錄 Computed (若課堂屬於期班且未結束，動態自動投影期班名冊)
+  // 6. 當前課堂所有學生簽到記錄 Computed
   readonly currentSessionAttendance = computed(() => {
     const curr = this.currentSession();
     if (!curr) return [];
@@ -1290,8 +1280,14 @@ export class BalletStateService {
     });
   }
 
-  /** 套用期班註冊紀錄，並為該期班尚未結束且尚無紀錄之課堂補上待簽到紀錄 */
+  /**
+   * 套用期班註冊紀錄，並為新加入者於該期班尚未結束之課堂補上待簽到紀錄；已在期班者不補，以免復原已移出之課堂。
+   * 其後以伺服器之出勤為準；全部期班名冊載入中時，由 applyWithFreshLoads 重新送出，此處不另載入名冊。
+   */
   private applyEnrollments(courseId: string, enrollments: CourseEnrollment[]): void {
+    const enrolledIds = new Set(
+      this.courseEnrollments().filter(e => e.courseId === courseId && e.status === 'active').map(e => e.studentId)
+    );
     const studentIds = new Set(enrollments.map(e => e.studentId));
     this.courseEnrollments.set([
       ...this.courseEnrollments().filter(e => e.courseId !== courseId || !studentIds.has(e.studentId)),
@@ -1300,9 +1296,10 @@ export class BalletStateService {
 
     this.addMissingRosterRows(
       this.sessions().filter(s => s.courseId === courseId && !hasSessionEnded(s, this.now())),
-      enrollments,
+      enrollments.filter(e => !enrolledIds.has(e.studentId)),
       '期班報名自動登錄課堂名冊'
     );
+    this.loadCourseData(this.enrollmentsLoad.closed);
   }
 
   /** 為指定課堂補上註冊學員之待簽到紀錄；已有紀錄之課堂與學員不變更 */
@@ -1409,35 +1406,39 @@ export class BalletStateService {
     });
   }
 
-  // 自課堂名冊中移除學員
-  removeStudentFromSession(sessionId: string, studentId: string): void {
-    const existingRec = this.attendance().find(
-      a => a.sessionId === sessionId && a.studentId === studentId
-    );
-    if (!existingRec) return;
-
-    // 若有被扣堂數（例如已出席或逾期請假），移除時退還堂數
-    if (existingRec.deductedCount > 0) {
-      const pack = this.ticketPacks().find(p => p.studentId === studentId && p.status === 'active');
-      if (pack) {
-        const updatedPacks = this.ticketPacks().map(p => {
-          if (p.id === pack.id) {
-            return {
-              ...p,
-              remainingCount: p.remainingCount + existingRec.deductedCount,
-              status: 'active' as const
-            };
-          }
-          return p;
-        });
-        this.ticketPacks.set(updatedPacks);
-      }
+  /**
+   * 自單一課堂名冊移出未扣堂之學員；期班報名、其他課堂與票卡不變。
+   * 有 API 時是否可移出由伺服器判斷，單機模式採用相同條件。
+   * 伺服器回 400 或 404 表示本地紀錄已過時（如已於其他裝置簽到或移出），故重新載入出勤與票卡餘額。
+   */
+  removeStudentFromSession(sessionId: string, studentId: string): Observable<SaveResult> {
+    const record = this.attendance().find(a => a.sessionId === sessionId && a.studentId === studentId);
+    const studentName = this.students().find(s => s.id === studentId)?.name ?? record?.studentName ?? '學員';
+    let request: Observable<unknown> = of(null);
+    if (this.api?.isAvailable) {
+      const isStale = this.identityGuard();
+      request = this.api.removeStudentFromSession(sessionId, studentId).pipe(tap({
+        error: (err: unknown) => {
+          if (isStale() || !(err instanceof HttpErrorResponse) || ![400, 404].includes(err.status)) return;
+          this.reloadStudents();
+          this.loadCourseData(this.enrollmentsLoad.closed);
+        }
+      }));
+    } else if (!record) {
+      return of({ success: false, message: `【${studentName}】不在本堂名冊中，請重新整理後再試` });
+    } else if (!isAttendanceRemovable(record)) {
+      const cancelled = this.sessions().find(s => s.id === sessionId)?.status === 'cancelled';
+      return of({
+        success: false,
+        message: cancelled
+          ? '本堂已停課，出勤紀錄予以保留，無法移出'
+          : '該學員本堂已有出勤或扣堂紀錄，請先改回「待簽到」再移出'
+      });
     }
-
-    const filtered = this.attendance().filter(
-      a => !(a.sessionId === sessionId && a.studentId === studentId)
-    );
-    this.attendance.set(filtered);
+    return this.confirmSave('移出本堂', studentName, request, () => {
+      this.attendance.set(this.attendance().filter(a => !(a.sessionId === sessionId && a.studentId === studentId)));
+      return { success: true, message: `已將【${studentName}】自本堂名冊移出` };
+    });
   }
 
   // 新增學員

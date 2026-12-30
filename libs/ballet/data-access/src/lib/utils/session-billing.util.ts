@@ -24,6 +24,11 @@ function isCalendarDate(date: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
 
+/** 是否可自單一課堂名冊移出：僅限未扣堂之待簽到與提前請假 */
+export function isAttendanceRemovable(record: Pick<AttendanceRecord, 'status' | 'deductedCount'>): boolean {
+  return (record.status === 'registered' || record.status === 'leave_advance') && record.deductedCount === 0;
+}
+
 /** 票卡每堂實付單價（免費票卡為 0）；無實付金額或總堂數時回傳 null */
 export function packUnitPrice(pack: Pick<TicketPack, 'pricePaid' | 'totalCount'> | undefined): number | null {
   if (pack?.pricePaid == null || pack.totalCount <= 0) return null;

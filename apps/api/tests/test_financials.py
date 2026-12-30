@@ -22,17 +22,16 @@ def test_breakeven_at_exact_4_students(staff_client: TestClient, db_session: Ses
     for i in range(1, 11):
         stu = Student(id=f"stu-fin-{i}", name=f"學員{i}", phone=f"0900-000-00{i}", registered_at="2026-01-01")
         db_session.add(stu)
-        if i > 4:
-            # 6 advance leaves -> remaining 4 expected
-            att = AttendanceRecord(
-                id=f"att-fin-{i}",
-                session_id=seed_session.id,
-                student_id=f"stu-fin-{i}",
-                student_name=f"學員{i}",
-                status="leave_advance",
-                deducted_count=0,
-            )
-            db_session.add(att)
+        # 6 advance leaves -> remaining 4 expected
+        att = AttendanceRecord(
+            id=f"att-fin-{i}",
+            session_id=seed_session.id,
+            student_id=f"stu-fin-{i}",
+            student_name=f"學員{i}",
+            status="leave_advance" if i > 4 else "registered",
+            deducted_count=0,
+        )
+        db_session.add(att)
     enroll_in_own_course(db_session, seed_session, [f"stu-fin-{i}" for i in range(1, 11)])
     db_session.commit()
 
@@ -52,17 +51,16 @@ def test_under_threshold_triggers_risk_alert(staff_client: TestClient, db_sessio
     for i in range(1, 11):
         stu = Student(id=f"stu-risk-{i}", name=f"學員{i}", phone=f"0900-000-10{i}", registered_at="2026-01-01")
         db_session.add(stu)
-        if i > 3:
-            # 7 advance leaves -> only 3 expected attendees
-            att = AttendanceRecord(
-                id=f"att-risk-{i}",
-                session_id=seed_session.id,
-                student_id=f"stu-risk-{i}",
-                student_name=f"學員{i}",
-                status="leave_advance",
-                deducted_count=0,
-            )
-            db_session.add(att)
+        # 7 advance leaves -> only 3 expected attendees
+        att = AttendanceRecord(
+            id=f"att-risk-{i}",
+            session_id=seed_session.id,
+            student_id=f"stu-risk-{i}",
+            student_name=f"學員{i}",
+            status="leave_advance" if i > 3 else "registered",
+            deducted_count=0,
+        )
+        db_session.add(att)
     enroll_in_own_course(db_session, seed_session, [f"stu-risk-{i}" for i in range(1, 11)])
     db_session.commit()
 
@@ -95,17 +93,16 @@ def test_financials_with_mixed_attendance_statuses(
     for sid, st in statuses:
         stu = Student(id=sid, name=sid, phone=f"0900-000-{sid}", registered_at="2026-01-01")
         db_session.add(stu)
-        if st != "registered":
-            deducted = 1 if st in ["attended", "leave_late", "absent"] else 0
-            att = AttendanceRecord(
-                id=f"att-{sid}",
-                session_id=seed_session.id,
-                student_id=sid,
-                student_name=sid,
-                status=st,
-                deducted_count=deducted,
-            )
-            db_session.add(att)
+        deducted = 1 if st in ["attended", "leave_late", "absent"] else 0
+        att = AttendanceRecord(
+            id=f"att-{sid}",
+            session_id=seed_session.id,
+            student_id=sid,
+            student_name=sid,
+            status=st,
+            deducted_count=deducted,
+        )
+        db_session.add(att)
     enroll_in_own_course(db_session, seed_session, [sid for sid, _ in statuses])
     db_session.commit()
 

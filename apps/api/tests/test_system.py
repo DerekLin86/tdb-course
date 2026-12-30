@@ -38,7 +38,7 @@ def test_system_reset_endpoint(staff_client: TestClient, db_session: Session):
     assert data["studentsCount"] == 10
     assert data["ticketPacksCount"] == 10
     assert data["sessionsCount"] == 2
-    assert data["attendanceCount"] == 2
+    assert data["attendanceCount"] == 9
 
     # Query DB to verify extra student is gone and seed data is intact
     with Session(engine) as db:
@@ -47,4 +47,4 @@ def test_system_reset_endpoint(staff_client: TestClient, db_session: Session):
         assert db.get(Student, "stu-1") is not None
         assert db.query(TicketPack).count() == 10
         assert db.query(ClassSession).count() == 2
-        assert db.query(AttendanceRecord).count() == 2
+        assert db.query(AttendanceRecord).count() == 9

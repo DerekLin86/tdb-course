@@ -276,6 +276,17 @@ describe('BalletApiService', () => {
       req.flush(mockCourse);
     });
 
+    it('removeStudentFromSession() 應發送 DELETE 請求至 /sessions/{sessionId}/attendance/{studentId}', () => {
+      const response = { success: true, message: '已自本堂名冊移出' };
+      let result: unknown;
+      service.removeStudentFromSession('session-1', 'stu-1').subscribe(res => (result = res));
+
+      const req = httpMock.expectOne(`${baseUrl}/sessions/session-1/attendance/stu-1`);
+      expect(req.request.method).toBe('DELETE');
+      req.flush(response);
+      expect(result).toEqual(response);
+    });
+
     it('deleteCourse() 應發送 DELETE 請求至 /courses/{id}', () => {
       const mockResponse: DeleteCourseResponse = {
         success: true,

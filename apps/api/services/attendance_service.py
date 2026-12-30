@@ -372,6 +372,36 @@ class AttendanceService:
         return refunded_count
 
     @staticmethod
+    def remove_from_session(db: Session, session_id: str, student_id: str) -> Dict[str, Any]:
+        """Permanently deletes the student's record of one class. The course enrollment, the other
+        classes and the ticket packs stay as they are. Only a 'registered' or 'leave_advance' record
+        that took no ticket can be removed. The student need not exist, so a record left behind by a
+        deleted student can be removed too.
+        """
+        with db.write_lock():
+            session = db.get_fresh(ClassSession, session_id)
+            if not session:
+                raise ValueError("查無該課堂")
+
+            record = db.query(AttendanceRecord).filter(
+                AttendanceRecord.session_id == session_id,
+                AttendanceRecord.student_id == student_id,
+            ).first()
+            if not record:
+                raise ValueError("查無該學員於本堂之名冊紀錄")
+
+            if record.status not in ("registered", "leave_advance") or record.deducted_count != 0:
+                # override_status refuses a cancelled class, so the advice to set the record back
+                # first does not apply there.
+                if session.status == "cancelled":
+                    raise ValueError("本堂已停課，出勤紀錄予以保留，無法移出")
+                raise ValueError("該學員本堂已有出勤或扣堂紀錄，請先改回「待簽到」再移出")
+
+            db.delete(record)
+            db.commit()
+            return {"success": True, "message": f"已將 {record.student_name} 移出本堂名冊"}
+
+    @staticmethod
     def override_status(
         db: Session, session_id: str, student_id: str, status: str, remark: Optional[str] = None
     ) -> AttendanceRecord:

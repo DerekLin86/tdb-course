@@ -17,6 +17,7 @@ from schemas.attendance import (
     CancelLeaveRequest,
     CancelLeaveResponse,
     AttendanceUpdateRequest,
+    AttendanceRemoveResponse,
 )
 from services.attendance_service import AttendanceService
 from services.auth_service import require_teacher_or_admin
@@ -183,6 +184,18 @@ def update_attendance_status(
             remark=payload.remark,
         )
         return _priced_attendance_response(db, record)
+    except ValueError as ve:
+        err_msg = str(ve)
+        status_code = status.HTTP_404_NOT_FOUND if "查無" in err_msg else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=status_code, detail=err_msg)
+
+
+@router.delete("/{session_id}/attendance/{student_id}", response_model=AttendanceRemoveResponse)
+def remove_student_from_session(session_id: str, student_id: str, db: Session = Depends(get_db)):
+    """Remove a student from this class only. 400 when the record is charged or attended."""
+    try:
+        res = AttendanceService.remove_from_session(db, session_id=session_id, student_id=student_id)
+        return AttendanceRemoveResponse(success=res["success"], message=res["message"])
     except ValueError as ve:
         err_msg = str(ve)
         status_code = status.HTTP_404_NOT_FOUND if "查無" in err_msg else status.HTTP_400_BAD_REQUEST

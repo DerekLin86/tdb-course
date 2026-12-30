@@ -36,8 +36,7 @@ def _create_students_with_attendance(
     session_id: str,
     spec: List[Tuple[str, str]],  # [(student_id, status), ...]
 ) -> List[Student]:
-    """Helper to seed students enrolled in the session's course, and an attendance record for each
-    one whose status is not 'registered'."""
+    """Helper to seed students enrolled in the session's course, each with an attendance record."""
     students = []
     for sid, status in spec:
         stu = Student(
@@ -49,17 +48,16 @@ def _create_students_with_attendance(
         db_session.add(stu)
         students.append(stu)
 
-        if status != "registered":
-            deducted = 1 if status in ["attended", "leave_late", "absent"] else 0
-            att = AttendanceRecord(
-                id=f"att-{session_id}-{sid}",
-                session_id=session_id,
-                student_id=sid,
-                student_name=f"學員-{sid}",
-                status=status,
-                deducted_count=deducted,
-            )
-            db_session.add(att)
+        deducted = 1 if status in ["attended", "leave_late", "absent"] else 0
+        att = AttendanceRecord(
+            id=f"att-{session_id}-{sid}",
+            session_id=session_id,
+            student_id=sid,
+            student_name=f"學員-{sid}",
+            status=status,
+            deducted_count=deducted,
+        )
+        db_session.add(att)
     session = db_session.get(ClassSession, session_id)
     assert session is not None
     enroll_in_own_course(db_session, session, [sid for sid, _ in spec])

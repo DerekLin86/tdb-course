@@ -79,6 +79,11 @@ class AttendanceUpdateRequest(CamelModel):
     remark: Optional[str] = None
 
 
+class AttendanceRemoveResponse(CamelModel):
+    success: bool
+    message: str
+
+
 class StudentAttendanceHistoryResponse(CamelModel):
     """One class in a student's own history: no signature, remark, cost or other student."""
     id: str

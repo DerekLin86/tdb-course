@@ -26,6 +26,7 @@ import {
   AuthService,
   SaveResult,
   hasSessionEnded,
+  isAttendanceRemovable,
   newRandomId
 } from '@libs/ballet/data-access';
 import { DismissibleAlertComponent, MultiDateCalendarComponent } from '@libs/shared/ui';
@@ -82,10 +83,17 @@ export class SessionManagementComponent {
     return `距目標尚差 $${teacherFee - estimatedNetProfit}`;
   });
   readonly attendanceList = this.state.currentSessionAttendance;
-  /** 名冊為空時之說明：期班無人報名且課堂未結束時引導加入期班，其餘引導補登本堂；已取消課堂不可補登 */
-  readonly emptyRosterHint = computed<'enroll' | 'makeup' | 'cancelled'>(() => {
-    if (this.state.currentCourseEnrollments().length === 0 && !this.state.currentSessionEnded()) return 'enroll';
-    return this.session()?.status === 'cancelled' ? 'cancelled' : 'makeup';
+  /**
+   * 名冊為空時之說明：課堂未結束且所屬期班無人報名時引導加入期班；加入期班以所選期班為對象，故僅限兩者相同時。
+   * 其餘未結束課堂（含未歸屬期班者）引導加入本堂，已結束者引導補登實際到課者；已取消課堂不可補登
+   */
+  readonly emptyRosterHint = computed<'enroll' | 'upcoming' | 'makeup' | 'cancelled'>(() => {
+    const ended = this.state.currentSessionEnded();
+    const session = this.session();
+    const isSelectedCourse = !!session?.courseId && session.courseId === this.currentCourse()?.id;
+    if (isSelectedCourse && this.enrolledStudentIds().size === 0 && !ended) return 'enroll';
+    if (session?.status === 'cancelled') return 'cancelled';
+    return ended ? 'makeup' : 'upcoming';
   });
   readonly studentsWithPacks = this.state.studentsWithPacks;
   readonly allSessions = this.state.sessions;
@@ -119,7 +127,7 @@ export class SessionManagementComponent {
 
   /** 送出中之出勤變更（課堂與學員 → 所選狀態） */
   private readonly pendingAttendance = signal<ReadonlyMap<string, AttendanceStatus>>(new Map());
-  /** 送出中之取消課堂與移出期班 */
+  /** 送出中之取消課堂、移出本堂與移出期班 */
   private readonly pendingActions = signal<ReadonlySet<string>>(new Set());
   /** 頁面層級之操作錯誤，各操作分別保留至關閉或重試 */
   readonly actionErrors = signal<ReadonlyMap<string, string>>(new Map());
@@ -227,7 +235,11 @@ export class SessionManagementComponent {
   });
 
   private readonly enrolledStudentIds = computed(() =>
-    new Set(this.state.currentCourseEnrollments().map(e => e.studentId))
+    new Set(
+      this.state.courseEnrollments()
+        .filter(e => e.courseId === this.session()?.courseId && e.status === 'active')
+        .map(e => e.studentId)
+    )
   );
 
   // 既有學員批次多選與搜尋 Signals
@@ -412,7 +424,7 @@ export class SessionManagementComponent {
     });
   }
 
-  /** 取消課堂與移出期班：送出中停用按鈕，成功後才提示 */
+  /** 取消課堂、移出本堂與移出期班：送出中停用按鈕，成功後才提示 */
   private runAction(key: string, subject: string, save: Observable<SaveResult>): void {
     this.pendingActions.update(keys => new Set(keys).add(key));
     this.runPageSave(key, subject, save, () => this.pendingActions.update(keys => {
@@ -596,9 +608,16 @@ export class SessionManagementComponent {
     return this.pendingAttendance().get(`${this.session()?.id}:${studentId}`);
   }
 
-  /** 該列之出勤變更或移出期班送出中 */
+  /** 該列之出勤變更送出中，或該學員之移出本堂（任一課堂）或移出期班送出中 */
   isRowPending(studentId: string): boolean {
-    return this.pendingStatus(studentId) !== undefined || this.pendingActions().has(this.removalKey(studentId));
+    return this.pendingStatus(studentId) !== undefined
+      || [...this.pendingActions()].some(key => key.startsWith('remove') && key.endsWith(`:${studentId}`));
+  }
+
+  /** 該列已停用，或該學員於任一課堂之出勤變更送出中；變更可能於移出後才寫入名冊，故不可同時移出 */
+  private isStudentBusy(studentId: string): boolean {
+    return this.isRowPending(studentId)
+      || [...this.pendingAttendance().keys()].some(key => key.endsWith(`:${studentId}`));
   }
 
   /** 期班課堂中未報名該期班之學員（如僅補登單堂者），無期班名冊可移出 */
@@ -606,15 +625,15 @@ export class SessionManagementComponent {
     return !!this.session()?.courseId && !this.enrolledStudentIds().has(studentId);
   }
 
-  /** 未報名期班者不可移出；任一課堂之出勤變更送出中時亦不可，以免變更於移出後才寫入名冊 */
+  /** 「移出期班」停用：未報名期班，或該學員有變更送出中 */
   isRemovalBlocked(studentId: string): boolean {
-    return this.isNotEnrolled(studentId)
-      || this.isRowPending(studentId)
-      || [...this.pendingAttendance().keys()].some(key => key.endsWith(`:${studentId}`));
+    return this.isNotEnrolled(studentId) || this.isStudentBusy(studentId);
   }
 
-  private removalKey(studentId: string): string {
-    return `remove:${this.currentCourse()?.id || this.session()?.courseId}:${studentId}`;
+  /** 「移出本堂」停用：不在本堂名冊、已有出勤或扣堂紀錄，或該學員有變更送出中 */
+  isSessionRemovalBlocked(studentId: string): boolean {
+    const record = this.attendanceList().find(item => item.studentId === studentId);
+    return !record || !isAttendanceRemovable(record) || this.isStudentBusy(studentId);
   }
 
   // 手動變更出勤狀態
@@ -827,35 +846,24 @@ export class SessionManagementComponent {
     this.runSave(save, this.enrollError, () => this.closeEnrollModal());
   }
 
+  // 自課堂所屬期班移出學員
   handleRemoveFromCourse(studentId: string, studentName: string): void {
-    const course = this.currentCourse();
-    const curr = this.session();
-    const courseId = course?.id || curr?.courseId;
-    if (!courseId) {
-      if (curr) {
-        this.handleRemoveFromSession(studentId, studentName);
-      }
-      return;
-    }
-    if (this.isRemovalBlocked(studentId)) return;
+    const courseId = this.session()?.courseId;
+    if (!courseId || this.isRemovalBlocked(studentId)) return;
 
-    const courseTitle = course?.title || '當前期班';
+    const courseTitle = this.courses().find(c => c.id === courseId)?.title || '當前期班';
     if (confirm(`確定要將學員【${studentName}】自期班【${courseTitle}】名冊中移出嗎？\n（未上課之待簽到堂數將自名冊移出，已完成之歷史出席與扣堂記錄將安全保留）`)) {
-      this.runAction(this.removalKey(studentId), studentName, this.state.removeStudentFromCourse(courseId, studentId));
+      this.runAction(`remove-course:${courseId}:${studentId}`, studentName, this.state.removeStudentFromCourse(courseId, studentId));
     }
   }
 
+  // 僅自目前課堂移出學員
   handleRemoveFromSession(studentId: string, studentName: string): void {
     const curr = this.session();
-    if (!curr) return;
+    if (!curr || this.isSessionRemovalBlocked(studentId)) return;
 
-    if (curr.courseId) {
-      this.handleRemoveFromCourse(studentId, studentName);
-      return;
-    }
-
-    if (confirm(`確定要將學員【${studentName}】自本堂課名冊中移出嗎？`)) {
-      this.state.removeStudentFromSession(curr.id, studentId);
+    if (confirm(`確定要將學員【${studentName}】自本堂（${curr.date} ${curr.startTime}）名冊中移出嗎？\n（只影響本堂，期班報名與其他課堂不變；本堂留存之簽名存根將一併刪除）`)) {
+      this.runAction(`remove-session:${curr.id}:${studentId}`, studentName, this.state.removeStudentFromSession(curr.id, studentId));
     }
   }
 }

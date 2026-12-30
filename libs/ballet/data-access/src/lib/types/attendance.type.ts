@@ -202,6 +202,12 @@ export interface DeleteCourseEnrollmentResponse {
   preservedAttendedCount: number;
 }
 
+/** 自單一課堂名冊移出學員之回應（DELETE /sessions/{id}/attendance/{studentId}） */
+export interface RemoveSessionStudentResponse {
+  success: boolean;
+  message: string;
+}
+
 export interface CourseEnrollmentBatchRequest {
   studentIds: string[];
   enrolledAt?: string;

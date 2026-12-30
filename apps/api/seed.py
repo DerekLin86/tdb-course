@@ -168,6 +168,18 @@ def seed_mock_data(db: Session) -> None:
             leave_reason='家族聚餐提前請假',
             remark='開課前 36 小時請假，完整保留堂數'
         ),
+        *(
+            AttendanceRecord(
+                id=f'att-upcoming-{student.id}',
+                session_id='session-upcoming',
+                student_id=student.id,
+                student_name=student.name,
+                status='registered',
+                deducted_count=0,
+                remark='期班建立課堂自動帶入名冊',
+            )
+            for student in students[2:9]
+        ),
     ]
     for att in attendances:
         db.merge(att)
