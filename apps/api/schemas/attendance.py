@@ -22,14 +22,21 @@ class AttendanceRecordBase(CamelModel):
 
 
 class AttendanceRecordResponse(AttendanceRecordBase):
+    """unit_price is what the deducted ticket cost; null when nothing was deducted."""
     id: str
+    ticket_pack_id: Optional[str] = None
+    unit_price: Optional[float] = None
     student: Optional[StudentResponse] = None
     active_pack: Optional[TicketPackResponse] = None
 
 
 class CourseAttendanceRecordResponse(AttendanceRecordBase):
-    """An attendance record on its own, without the nested student and pack."""
+    """An attendance record on its own, without the nested student and pack.
+    unit_price is what the deducted ticket cost; null when nothing was deducted.
+    """
     id: str
+    ticket_pack_id: Optional[str] = None
+    unit_price: Optional[float] = None
 
 
 class CheckInRequest(CamelModel):

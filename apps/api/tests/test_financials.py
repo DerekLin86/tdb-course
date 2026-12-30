@@ -1,11 +1,20 @@
 """apps/api/tests/test_financials.py
 Tests for financial break-even calculation, 4-person threshold alerts, and emergency refunds.
 """
+from typing import Callable
+import pytest
 from fastapi.testclient import TestClient
 from database import Session
 from models.session import ClassSession
 from models.student import Student, TicketPack
 from models.attendance import AttendanceRecord
+from tests.builders import enroll_in_own_course
+
+
+@pytest.fixture(autouse=True)
+def _before_class(set_taipei_time: Callable[[str], None]) -> None:
+    """The seeded class, 2026-09-19 14:00-15:30, has not started."""
+    set_taipei_time("2026-09-19 12:00")
 
 
 def test_breakeven_at_exact_4_students(staff_client: TestClient, db_session: Session, seed_session: ClassSession):
@@ -24,6 +33,7 @@ def test_breakeven_at_exact_4_students(staff_client: TestClient, db_session: Ses
                 deducted_count=0,
             )
             db_session.add(att)
+    enroll_in_own_course(db_session, seed_session, [f"stu-fin-{i}" for i in range(1, 11)])
     db_session.commit()
 
     resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
@@ -53,6 +63,7 @@ def test_under_threshold_triggers_risk_alert(staff_client: TestClient, db_sessio
                 deducted_count=0,
             )
             db_session.add(att)
+    enroll_in_own_course(db_session, seed_session, [f"stu-risk-{i}" for i in range(1, 11)])
     db_session.commit()
 
     resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")
@@ -95,6 +106,7 @@ def test_financials_with_mixed_attendance_statuses(
                 deducted_count=deducted,
             )
             db_session.add(att)
+    enroll_in_own_course(db_session, seed_session, [sid for sid, _ in statuses])
     db_session.commit()
 
     resp = staff_client.get(f"/api/v1/sessions/{seed_session.id}/financials")

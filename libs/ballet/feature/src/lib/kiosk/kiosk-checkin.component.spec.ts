@@ -318,6 +318,8 @@ describe('KioskCheckinComponent (簽到須經伺服器確認)', () => {
         student: { ...student, ticketPacks: [pack('pack-a', 0), pack('pack-b', 4)] }
       }
     });
+    httpMock.expectOne(`${api}/courses/course-a/students`).flush([]);
+    httpMock.expectOne(`${api}/courses/course-a/attendance`).flush([{ ...record, status: 'attended', deductedCount: 1 }]);
     fixture.detectChanges();
 
     expect(host().querySelector('app-signature-pad')).toBeNull();

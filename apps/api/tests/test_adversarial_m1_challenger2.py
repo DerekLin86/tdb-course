@@ -5,7 +5,7 @@ Adversarial stress-test suite for Milestone 1:
 3. Ticket pack FIFO deductions across students with multiple active packs, depleted packs, and expired pack extension.
 """
 from datetime import date, timedelta
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Tuple
 from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
@@ -18,6 +18,13 @@ from services.auth_service import AuthService
 from services.ticket_service import TicketService
 from services.attendance_service import AttendanceService
 from main import app
+from tests.builders import enroll_in_own_course
+
+
+@pytest.fixture(autouse=True)
+def _before_class(set_taipei_time: Callable[[str], None]) -> None:
+    """The seeded classes of 2026-09-19 14:00-15:30 have not started."""
+    set_taipei_time("2026-09-19 12:00")
 
 
 # ============================================================================
@@ -29,7 +36,8 @@ def _create_students_with_attendance(
     session_id: str,
     spec: List[Tuple[str, str]],  # [(student_id, status), ...]
 ) -> List[Student]:
-    """Helper to seed students and attendance records for a specific session."""
+    """Helper to seed students enrolled in the session's course, and an attendance record for each
+    one whose status is not 'registered'."""
     students = []
     for sid, status in spec:
         stu = Student(
@@ -52,6 +60,9 @@ def _create_students_with_attendance(
                 deducted_count=deducted,
             )
             db_session.add(att)
+    session = db_session.get(ClassSession, session_id)
+    assert session is not None
+    enroll_in_own_course(db_session, session, [sid for sid, _ in spec])
     db_session.commit()
     return students
 
@@ -236,9 +247,8 @@ def test_adversarial_financial_leakage_across_sessions(
     If a dance studio has 12 total registered students in the database,
     and Session A only has 2 students who enrolled (attended),
     while the other 10 students belong to another cohort / never enrolled in Session A:
-    Does FinancialService incorrectly iterate over ALL students in the database,
-    defaulting those 10 un-enrolled students to 'registered' for Session A,
-    falsely showing expectedAttendees = 12 and masking the risk alert?
+    FinancialService must count only the 2 enrolled students, so that the 10 others
+    neither add revenue nor mask the risk alert.
     """
     # 2 enrolled students for seed_session
     _create_students_with_attendance(db_session, seed_session.id, [
@@ -261,13 +271,9 @@ def test_adversarial_financial_leakage_across_sessions(
     assert resp.status_code == 200
     data = resp.json()
 
-    # If the system iterates over all_students and treats un-recorded as registered:
-    # expectedAttendees will be 2 + 10 = 12, isAtRisk will be False!
-    # But in reality, only 2 people are attending seed_session!
-    print(f"\n[LEAKAGE CHECK] expectedAttendees: {data['expectedAttendees']}, isAtRisk: {data['isAtRisk']}")
-    # We assert the ACTUAL current implementation behavior to document the vulnerability:
-    assert data["expectedAttendees"] == 12, "Empirically proves DB-wide student leakage into session attendance"
-    assert data["isAtRisk"] is False, "Empirically proves false-negative risk alert due to DB-wide student iteration"
+    assert data["expectedAttendees"] == 2
+    assert data["isAtRisk"] is True
+    assert data["effectiveRevenue"] == 2 * 500
 
 
 # ============================================================================
@@ -642,11 +648,15 @@ def test_live_sqlite_database_lifecycle():
     reset_resp = live_client.post("/api/v1/system/reset")
     assert reset_resp.status_code == 200
 
+    # Bring the tenth student onto the course; the seed enrolls stu-1 to stu-9
+    enroll_resp = live_client.post("/api/v1/courses/course-1/students", json={"studentId": "stu-10"})
+    assert enroll_resp.status_code == 201
+
     # 2. Query upcoming session financials
     fin_resp = live_client.get("/api/v1/sessions/session-upcoming/financials")
     assert fin_resp.status_code == 200
     fin_data = fin_resp.json()
-    # In initial seed data: 1 attended (stu-1), 1 leave_advance (stu-2), 8 unassigned (registered)
+    # In initial seed data: 1 attended (stu-1), 1 leave_advance (stu-2), 8 enrolled (registered)
     assert fin_data["expectedAttendees"] == 9
     assert fin_data["isAtRisk"] is False
 
@@ -668,8 +678,8 @@ def test_live_sqlite_database_lifecycle():
     assert fin_data_after["expectedAttendees"] == 3
     assert fin_data_after["advanceLeaveCount"] == 7  # stu-2 + stu-3..stu-8
     assert fin_data_after["isAtRisk"] is True
-    assert fin_data_after["effectiveRevenue"] == 1800  # 3 * 600
-    assert fin_data_after["estimatedNetProfit"] == 800  # 1800 - 1000
+    assert fin_data_after["effectiveRevenue"] == 1500  # 3 packs that cost 500 per class
+    assert fin_data_after["estimatedNetProfit"] == 500  # 1500 - 1000
 
     # 5. Execute Emergency Cancellation due to threshold failure
     cancel_resp = live_client.post(

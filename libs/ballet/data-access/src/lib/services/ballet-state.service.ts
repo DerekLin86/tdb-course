@@ -16,6 +16,7 @@ import {
 } from '../types/schedule-poll.type';
 import { getConfirmedSlotIds } from '../utils/schedule-poll-slot.util';
 import { newRandomId } from '../utils/random-id.util';
+import { hasSessionEnded, packUnitPrice, sessionRevenue } from '../utils/session-billing.util';
 import {
   AttendanceRecord,
   AttendanceStatus,
@@ -83,6 +84,8 @@ export class BalletStateService {
   readonly sessions = signal<ClassSession[]>([]);
   readonly attendance = signal<AttendanceRecord[]>([]);
   readonly courseEnrollments = signal<CourseEnrollment[]>([]);
+  /** 判斷課堂是否已結束之目前時間；於資料載入、切換課堂與套用已接受之儲存時更新 */
+  private readonly now = signal(Date.now());
   /** 師資檔案清單：後端為單一真實資料源，不寫入 localStorage；初始預設檔案僅作為離線回退 */
   private readonly _teacherProfiles = signal<TeacherProfile[]>([this.getDefaultTeacherProfile()]);
   readonly teacherProfiles = this._teacherProfiles.asReadonly();
@@ -289,22 +292,10 @@ export class BalletStateService {
         totalTeacherFee += tCost;
         totalOtherCost += oCost;
 
+        totalRevenue += this.revenueOf(s);
+        // 出席率僅以出勤紀錄計算，不含由期班名冊帶入之學員
         const records = allAttendance.filter(a => a.sessionId === s.id);
-        let billable = 0;
-        let attended = 0;
-
-        for (const r of records) {
-          if (r.status === 'attended') {
-            attended++;
-            billable++;
-          } else if (r.status === 'leave_late' || r.status === 'absent' || r.status === 'registered') {
-            billable++;
-          }
-        }
-
-        const fee = s.feePerStudent ?? course.defaultFeePerStudent ?? 600;
-        totalRevenue += billable * fee;
-        totalAttendedCount += attended;
+        totalAttendedCount += records.filter(r => r.status === 'attended').length;
         totalEnrolledCount += records.length;
       }
     }
@@ -398,41 +389,42 @@ export class BalletStateService {
     return this.sessions().find(s => s.id === id) || this.sessions()[0];
   });
 
-  // 6. 當前課堂所有學生簽到記錄 Computed (若課堂屬於期班，動態自動投影期班名冊)
+  /** 當前課堂是否已結束，與課堂名冊採用相同之目前時間 */
+  readonly currentSessionEnded = computed(() => {
+    const session = this.currentSession();
+    return !!session && hasSessionEnded(session, this.now());
+  });
+
+  /** 課堂名冊：該堂出勤紀錄；屬期班且未結束者，另帶入尚無紀錄之期班學員為待簽到 */
+  private sessionRoster(session: ClassSession): AttendanceRecord[] {
+    const roster = new Map(
+      this.attendance().filter(a => a.sessionId === session.id).map(a => [a.studentId, a])
+    );
+    if (session.courseId && !hasSessionEnded(session, this.now())) {
+      for (const enrollment of this.courseEnrollments()) {
+        if (enrollment.courseId !== session.courseId || enrollment.status !== 'active') continue;
+        if (roster.has(enrollment.studentId)) continue;
+        roster.set(enrollment.studentId, this.registeredRecord(session, enrollment, '期班報名自動帶入課堂名冊'));
+      }
+    }
+    return [...roster.values()];
+  }
+
+  private revenueOf(session: ClassSession): number {
+    return sessionRevenue(session, this.sessionRoster(session), {
+      packs: this.ticketPacks(),
+      now: this.now(),
+      courseFee: this.courses().find(c => c.id === session.courseId)?.defaultFeePerStudent
+    });
+  }
+
+  // 6. 當前課堂所有學生簽到記錄 Computed (若課堂屬於期班且未結束，動態自動投影期班名冊)
   readonly currentSessionAttendance = computed(() => {
     const curr = this.currentSession();
     if (!curr) return [];
-    const allRecords = this.attendance();
-    const existingSessionRecords = allRecords.filter(a => a.sessionId === curr.id);
     const stuList = this.students();
-    const packList = this.ticketPacks();
 
-    const recordMap = new Map<string, AttendanceRecord>();
-    for (const rec of existingSessionRecords) {
-      recordMap.set(rec.studentId, rec);
-    }
-
-    if (curr.courseId) {
-      const enrolled = this.courseEnrollments().filter(
-        e => e.courseId === curr.courseId && e.status === 'active'
-      );
-      for (const enr of enrolled) {
-        if (!recordMap.has(enr.studentId)) {
-          const stu = stuList.find(s => s.id === enr.studentId);
-          recordMap.set(enr.studentId, {
-            id: `att-${curr.id}-${enr.studentId}`,
-            sessionId: curr.id,
-            studentId: enr.studentId,
-            studentName: stu?.name || '期班學員',
-            status: 'registered',
-            deductedCount: 0,
-            remark: '期班報名自動帶入課堂名冊'
-          });
-        }
-      }
-    }
-
-    return Array.from(recordMap.values()).map(rec => {
+    return this.sessionRoster(curr).map(rec => {
       const stu = stuList.find(s => s.id === rec.studentId) || { id: rec.studentId, name: rec.studentName || '未知名稱', phone: '', registeredAt: '' };
       const activePack = this.getActiveTicketPack(rec.studentId);
 
@@ -496,15 +488,14 @@ export class BalletStateService {
     }
 
     const expectedAttendees = registered + attended;
-    // 有效計費人次 = 已出席 + 逾期請假扣堂 + 缺席扣堂 + 預約應到
-    const billableCount = attended + lateLeave + absent + registered;
-    const effectiveRevenue = billableCount * curr.feePerStudent;
+    const effectiveRevenue = this.revenueOf(curr);
     const venueCost = curr.venueCost;
     const teacherFee = curr.teacherFee ?? 2500;
     const otherCost = curr.otherCost ?? 0;
     // 師資費為目標收入，由結餘支付，不列入成本
     const totalCost = venueCost + otherCost;
-    const estimatedNetProfit = effectiveRevenue - totalCost;
+    // 已取消課堂不計營收與結餘，與全期統計一致
+    const estimatedNetProfit = curr.status === 'cancelled' ? 0 : effectiveRevenue - totalCost;
     const breakEvenAttendees = Math.ceil(totalCost / (curr.feePerStudent || 1));
     const targetAttendees = Math.ceil((totalCost + teacherFee) / (curr.feePerStudent || 1));
     const isAtRisk = expectedAttendees < curr.minThreshold;
@@ -629,6 +620,10 @@ export class BalletStateService {
     return role === 'admin' || role === 'teacher';
   }
 
+  private refreshNow(): void {
+    this.now.set(Date.now());
+  }
+
   /** 回傳判斷函式：登入身分自呼叫當下起已改變時為 true，此時之回應一律丟棄 */
   private identityGuard(): () => boolean {
     const user = this.signedInIdentity();
@@ -724,6 +719,7 @@ export class BalletStateService {
       sessions: orNull(api.getSessions())
     }).subscribe(({ courses, students, sessions }) => {
       if (isStale()) return;
+      this.refreshNow();
       this.isSyncing.set(false);
       this.rosterLoadError.set(loadError ? this.rosterErrorMessage(loadError) : null);
 
@@ -805,6 +801,7 @@ export class BalletStateService {
       }),
       tap(records => {
         if (isStale()) return;
+        this.refreshNow();
         const replaced = new Set([...sessionIds, ...records.map(r => r.sessionId)]);
         this.attendance.set([...this.attendance().filter(a => !replaced.has(a.sessionId)), ...records]);
       })
@@ -879,6 +876,7 @@ export class BalletStateService {
    */
   private applyWithFreshLoads(apply: () => SaveResult, sentAt: number): SaveResult {
     const { identityLoad, studentsLoad, enrollmentsLoad, courseDataLoad } = this;
+    this.refreshNow();
     const result = apply();
 
     if (this.isSyncing() && this.identityLoad === identityLoad) this.refreshFromBackend();
@@ -967,6 +965,7 @@ export class BalletStateService {
       if (packs) {
         this.ticketPacks.set([...this.ticketPacks().filter(p => p.studentId !== studentId), ...packs]);
       }
+      this.loadCourseData();
       const remaining = this.getActiveTicketPack(studentId)?.remainingCount ?? 0;
       return { success: true, message: `${student.name} 簽到成功！剩餘 ${remaining} 堂。` };
     });
@@ -988,6 +987,8 @@ export class BalletStateService {
       signatureDataUrl,
       signedAt: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
       deductedCount: 1,
+      ticketPackId: pack.id,
+      unitPrice: packUnitPrice(pack),
       remark: '教室 iPad 現場手寫簽到',
       student: {
         ...student,
@@ -1031,6 +1032,8 @@ export class BalletStateService {
         studentName: student.name,
         status: 'leave_advance',
         deductedCount: 0,
+        ticketPackId: null,
+        unitPrice: null,
         leaveRequestedAt: now,
         leaveReason: reason || '提前請假 (保有堂數)',
         remark: '開課 24 小時前線上請假，完整保留堂數'
@@ -1048,6 +1051,7 @@ export class BalletStateService {
                 this.upsertTicketPack(res.record.activePack);
               }
             }
+            this.loadCourseData();
           },
           error: (err) => {
             console.warn('Background leave request sync failed', err);
@@ -1085,6 +1089,8 @@ export class BalletStateService {
         studentName: student.name,
         status: 'leave_late',
         deductedCount: 1,
+        ticketPackId: pack?.id ?? null,
+        unitPrice: packUnitPrice(pack),
         leaveRequestedAt: now,
         leaveReason: reason || '逾時請假 (分攤場租扣堂)',
         remark: '開課 24 小時內請假，依規則扣抵 1 堂場租'
@@ -1102,6 +1108,7 @@ export class BalletStateService {
                 this.upsertTicketPack(res.record.activePack);
               }
             }
+            this.loadCourseData();
           },
           error: (err) => {
             console.warn('Background leave request sync failed', err);
@@ -1141,14 +1148,23 @@ export class BalletStateService {
       }
     }
 
-    const filtered = this.attendance().filter(
-      a => !(a.sessionId === session.id && a.studentId === studentId)
-    );
-    this.attendance.set(filtered);
+    if (existingRec && (existingRec.status === 'leave_advance' || existingRec.status === 'leave_late')) {
+      this.upsertAttendance({
+        ...existingRec,
+        status: 'registered',
+        deductedCount: 0,
+        ticketPackId: null,
+        unitPrice: null,
+        leaveRequestedAt: undefined,
+        leaveReason: undefined,
+        remark: '取消請假，恢復預約出席'
+      });
+    }
 
     // 背景非同步同步至後端 API
     if (this.api?.isAvailable) {
       this.api.cancelLeave(session.id, studentId).pipe(this.currentIdentityOnly()).subscribe({
+        next: () => this.loadCourseData(),
         error: (err) => {
           console.warn('Background cancel leave sync failed', err);
           this.lastSyncError.set(err.message || '取消請假同步失敗');
@@ -1174,6 +1190,7 @@ export class BalletStateService {
       if (activePack) this.upsertTicketPack(activePack);
       // 票卡用罄後回應不附票卡，餘額以重新載入者為準
       this.reloadStudents();
+      this.loadCourseData();
       return { success: true, message: `已更新【${record.studentName}】的出勤狀態` };
     });
   }
@@ -1199,6 +1216,10 @@ export class BalletStateService {
       status,
       signedAt: status === 'attended' ? (existing?.signedAt || time) : existing?.signedAt,
       deductedCount,
+      ...(diff !== 0 && {
+        ticketPackId: diff > 0 ? pack?.id ?? null : null,
+        unitPrice: diff > 0 ? packUnitPrice(pack) : null
+      }),
       remark: MANUAL_ATTENDANCE_REMARK,
       activePack: pack && diff !== 0
         ? { ...pack, remainingCount, status: this.computePackStatus(remainingCount) }
@@ -1206,7 +1227,7 @@ export class BalletStateService {
     };
   }
 
-  // 將學員加入期班名冊（全期課堂自動同步登錄名冊）
+  // 將學員加入期班名冊（同步登錄於尚未結束之課堂）
   enrollStudentInCourse(courseId: string, studentId: string): Observable<SaveResult> {
     const student = this.students().find(s => s.id === studentId);
     if (!student || !this.courses().some(c => c.id === courseId)) {
@@ -1269,7 +1290,7 @@ export class BalletStateService {
     });
   }
 
-  /** 套用期班註冊紀錄，並為該期班尚無紀錄之課堂補上待簽到紀錄 */
+  /** 套用期班註冊紀錄，並為該期班尚未結束且尚無紀錄之課堂補上待簽到紀錄 */
   private applyEnrollments(courseId: string, enrollments: CourseEnrollment[]): void {
     const studentIds = new Set(enrollments.map(e => e.studentId));
     this.courseEnrollments.set([
@@ -1278,7 +1299,9 @@ export class BalletStateService {
     ]);
 
     this.addMissingRosterRows(
-      this.sessions().filter(s => s.courseId === courseId), enrollments, '期班報名自動登錄課堂名冊'
+      this.sessions().filter(s => s.courseId === courseId && !hasSessionEnded(s, this.now())),
+      enrollments,
+      '期班報名自動登錄課堂名冊'
     );
   }
 
@@ -1287,18 +1310,23 @@ export class BalletStateService {
     const existing = new Set(this.attendance().map(a => `${a.sessionId}|${a.studentId}`));
     const added = sessions.flatMap(s => enrollments
       .filter(e => e.courseId === s.courseId && !existing.has(`${s.id}|${e.studentId}`))
-      .map((e): AttendanceRecord => ({
-        id: `att-${s.id}-${e.studentId}`,
-        sessionId: s.id,
-        studentId: e.studentId,
-        studentName: this.students().find(stu => stu.id === e.studentId)?.name ?? e.student?.name ?? '期班學員',
-        status: 'registered',
-        deductedCount: 0,
-        remark
-      })));
+      .map(e => this.registeredRecord(s, e, remark)));
     if (added.length > 0) {
       this.attendance.set([...this.attendance(), ...added]);
     }
+  }
+
+  private registeredRecord(session: ClassSession, enrollment: CourseEnrollment, remark: string): AttendanceRecord {
+    const { studentId, student } = enrollment;
+    return {
+      id: `att-${session.id}-${studentId}`,
+      sessionId: session.id,
+      studentId,
+      studentName: this.students().find(s => s.id === studentId)?.name || student?.name || '期班學員',
+      status: 'registered',
+      deductedCount: 0,
+      remark
+    };
   }
 
   /** 無 API 之單機模式：建立或重新啟用註冊紀錄 */
@@ -1443,7 +1471,7 @@ export class BalletStateService {
         if (this.isServerUnreachable(err)) {
           this.studentCreateError.set(`無法連線伺服器，學員【${newStudent.name}】尚未同步`);
         } else {
-          this.removeStudentLocally(newStudent.id, { includeEnrollments: true });
+          this.removeStudentLocally(newStudent.id, { keepHistory: false });
           this.studentCreateError.set(
             `新增學員【${newStudent.name}】失敗：${this.extractErrorDetail(err) ?? '伺服器發生錯誤'}`
           );
@@ -1540,14 +1568,14 @@ export class BalletStateService {
     return typeof detail === 'string' && detail ? detail : null;
   }
 
-  /** 自本地狀態移除學員及其票卡、出勤紀錄；includeEnrollments 為 true 時一併移除其期班名冊 */
-  private removeStudentLocally(studentId: string, options: { includeEnrollments: boolean }): void {
+  /** 自本地狀態移除學員及其票卡、期班名冊與出勤紀錄；keepHistory 為 true 時僅移除待簽到，保留其他出勤 */
+  private removeStudentLocally(studentId: string, options: { keepHistory: boolean }): void {
     this.students.set(this.students().filter(s => s.id !== studentId));
     this.ticketPacks.set(this.ticketPacks().filter(p => p.studentId !== studentId));
-    this.attendance.set(this.attendance().filter(a => a.studentId !== studentId));
-    if (options.includeEnrollments) {
-      this.courseEnrollments.set(this.courseEnrollments().filter(e => e.studentId !== studentId));
-    }
+    this.attendance.set(this.attendance().filter(a =>
+      a.studentId !== studentId || (options.keepHistory && a.status !== 'registered')
+    ));
+    this.courseEnrollments.set(this.courseEnrollments().filter(e => e.studentId !== studentId));
 
     if (this.selectedStudentId() === studentId) {
       const remaining = this.students();
@@ -1596,7 +1624,7 @@ export class BalletStateService {
 
     const request: Observable<unknown> = this.api?.isAvailable ? this.api.deleteStudent(studentId) : of(null);
     return this.confirmSave('刪除學員', student.name, request, () => {
-      this.removeStudentLocally(studentId, { includeEnrollments: false });
+      this.removeStudentLocally(studentId, { keepHistory: true });
       return { success: true, message: `已成功將【${student.name}】自班級名單中移除。` };
     });
   }
@@ -1679,6 +1707,7 @@ export class BalletStateService {
     const studentName = this.students().find(s => s.id === studentId)?.name ?? '學員';
     return this.confirmSave('票卡儲值', studentName, request, pack => {
       this.upsertTicketPack(pack);
+      this.loadCourseData();
       return { success: true, message: `已成功為學員儲值 ${planLabel}！` };
     }, PURCHASE_UNKNOWN_MESSAGE);
   }
@@ -1729,6 +1758,7 @@ export class BalletStateService {
     // 背景非同步同步至後端 API
     if (this.api?.isAvailable) {
       this.api.extendTicketPack(packId, extraDays).pipe(this.currentIdentityOnly()).subscribe({
+        next: () => this.loadCourseData(),
         error: (err) => {
           console.warn('Background extend ticket pack sync failed', err);
           this.lastSyncError.set(err.message || '展延票卡同步失敗');
@@ -1775,6 +1805,7 @@ export class BalletStateService {
           if (serverPack) {
             this.upsertTicketPack(serverPack);
           }
+          this.loadCourseData();
         },
         error: (err) => {
           this.setPackAdjustPending(packId, false);
@@ -1847,9 +1878,12 @@ export class BalletStateService {
           : s
       )));
       this.attendance.set(this.attendance().map(a => (
-        a.sessionId === sessionId && a.deductedCount > 0 ? { ...a, deductedCount: 0 } : a
+        a.sessionId === sessionId && a.deductedCount > 0
+          ? { ...a, deductedCount: 0, ticketPackId: null, unitPrice: null }
+          : a
       )));
       this.reloadStudents();
+      this.loadCourseData();
       return { success: true, message: `已成功取消並順延課堂【${label}】，共退還學員 ${refundedCount} 堂！` };
     });
   }
@@ -1898,6 +1932,7 @@ export class BalletStateService {
 
   // 切換當前選取的期班課程
   setSelectedCourse(courseId: string): void {
+    this.refreshNow();
     this.selectedCourseId.set(courseId);
     const courseSessions = this.sessions()
       .filter(s => s.courseId === courseId)
@@ -1923,6 +1958,7 @@ export class BalletStateService {
     return this.confirmSave('刪除期班', course.title, request, () => {
       this.removeCourseLocally(courseId);
       this.reloadStudents();
+      this.loadCourseData();
       return { success: true, message: `已刪除期班【${course.title}】` };
     });
   }
@@ -2165,6 +2201,7 @@ export class BalletStateService {
     return this.confirmSave('刪除課堂', session.title ?? session.date, request, () => {
       this.removeSessionLocally(session);
       this.reloadStudents();
+      this.loadCourseData();
       return { success: true, message: `已刪除課堂【${session.title}】` };
     });
   }
@@ -2193,6 +2230,7 @@ export class BalletStateService {
 
   // 切換當前選定的課堂
   setSelectedSession(sessionId: string): void {
+    this.refreshNow();
     this.selectedSessionId.set(sessionId);
     const session = this.sessions().find(s => s.id === sessionId);
     if (session?.courseId) {
@@ -2284,6 +2322,7 @@ export class BalletStateService {
 
   /** 無 API 之單機模式：還原本地資料，無資料時載入內建範例 */
   private loadInitialData() {
+    this.refreshNow();
     // 預設期班課程
     const initialCourses: Course[] = [
       {

@@ -233,6 +233,25 @@ def test_student_deleted_during_update_stays_deleted(file_engine: Engine) -> Non
     assert _scalar(file_engine, "SELECT COUNT(*) FROM students WHERE id = 'stu-y'") == 0
 
 
+def test_check_in_during_student_deletion_is_rejected(file_engine: Engine) -> None:
+    """A check-in that waits for the delete finds no student: no record is left and no ticket used."""
+    _run_interleaved(file_engine, lambda db: students.delete_student("stu-x", db=db), _check_in)
+
+    assert _scalar(file_engine, "SELECT COUNT(*) FROM students WHERE id = 'stu-x'") == 0
+    assert _scalar(file_engine, "SELECT COUNT(*) FROM course_enrollments") == 0
+    assert _scalar(file_engine, "SELECT COUNT(*) FROM attendance_records") == 0
+    assert _scalar(file_engine, "SELECT remaining_count FROM ticket_packs") == 5
+
+
+def test_student_deletion_during_check_in_keeps_the_charged_record(file_engine: Engine) -> None:
+    """The delete sees the record as attended, not as the reservation it was before."""
+    _run_interleaved(file_engine, _check_in, lambda db: students.delete_student("stu-x", db=db))
+
+    assert _scalar(file_engine, "SELECT COUNT(*) FROM students WHERE id = 'stu-x'") == 0
+    assert _scalar(file_engine, "SELECT status FROM attendance_records") == "attended"
+    assert _scalar(file_engine, "SELECT remaining_count FROM ticket_packs") == 4
+
+
 @pytest.mark.parametrize(
     "create",
     [
@@ -244,9 +263,10 @@ def test_student_deleted_during_update_stays_deleted(file_engine: Engine) -> Non
     ids=["single", "batch"],
 )
 def test_student_enrolled_during_session_creation_is_on_its_roster(
-    file_engine: Engine, create: Operation
+    file_engine: Engine, create: Operation, set_taipei_time: Callable[[str], None]
 ) -> None:
-    """A new class and a concurrent enrollment always see one another."""
+    """A new upcoming class and a concurrent enrollment always see one another."""
+    set_taipei_time("2026-04-30 12:00")
     _run_interleaved(file_engine, create, _enroll_y)
 
     assert _scalar(

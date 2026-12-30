@@ -59,6 +59,8 @@ class SessionFinancialStatsResponse(CamelModel):
     is_at_risk: bool
     effective_revenue: int
     venue_cost: int
+    other_cost: int
+    total_cost: int
     estimated_net_profit: int
 
 

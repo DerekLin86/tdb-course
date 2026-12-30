@@ -3,7 +3,7 @@ Saves report what they did not do, and a repeated ticket purchase does not buy o
 """
 from datetime import date, timedelta
 import re
-from typing import Any, Dict, Tuple
+from typing import Any, Callable, Dict, Tuple
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -26,8 +26,12 @@ IMPORT_BODY = {
 
 
 @pytest.fixture
-def admin_client(client: TestClient, db_session: Session) -> TestClient:
-    """`client` with an admin token, on a database with one course, one class and two students."""
+def admin_client(
+    client: TestClient, db_session: Session, set_taipei_time: Callable[[str], None]
+) -> TestClient:
+    """`client` with an admin token, on a database with one course, one upcoming class and two
+    students."""
+    set_taipei_time("2026-04-30 12:00")
     admin = User(id="usr-admin-saves", display_name="測試管理員", role="admin", is_linked=1)
     db_session.add_all([
         admin,

@@ -7,6 +7,7 @@ export * from './lib/types/schedule-poll.type';
 export * from './lib/types/user.type';
 export * from './lib/utils/schedule-poll-slot.util';
 export * from './lib/utils/random-id.util';
+export * from './lib/utils/session-billing.util';
 export * from './lib/services/ballet-api.service';
 export * from './lib/services/ballet-state.service';
 export * from './lib/services/auth.service';

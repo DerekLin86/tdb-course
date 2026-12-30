@@ -1,4 +1,17 @@
-import { Component, ChangeDetectionStrategy, ChangeDetectorRef, DestroyRef, inject, signal, computed, WritableSignal } from '@angular/core';
+import {
+  Component,
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  WritableSignal,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+  viewChild
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -12,6 +25,7 @@ import {
   CreateClassSessionParams,
   AuthService,
   SaveResult,
+  hasSessionEnded,
   newRandomId
 } from '@libs/ballet/data-access';
 import { DismissibleAlertComponent, MultiDateCalendarComponent } from '@libs/shared/ui';
@@ -45,6 +59,7 @@ export class SessionManagementComponent {
   readonly authService = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly cdr = inject(ChangeDetectorRef);
+  private readonly injector = inject(Injector);
 
   constructor() {
     // 離開頁面時清除已顯示之訊息；離開後才抵達者保留至下次進入頁面
@@ -60,12 +75,18 @@ export class SessionManagementComponent {
 
   // 預估淨結餘（師資收入）相對目標師資收入的狀態說明
   readonly netProfitNote = computed(() => {
+    if (this.session()?.status === 'cancelled') return '本堂已停課，不計營收與結餘';
     const { estimatedNetProfit, teacherFee } = this.financials();
     if (estimatedNetProfit < 0) return `倒貼場租 $${Math.abs(estimatedNetProfit)}`;
     if (estimatedNetProfit >= teacherFee) return '已達目標師資收入';
     return `距目標尚差 $${teacherFee - estimatedNetProfit}`;
   });
   readonly attendanceList = this.state.currentSessionAttendance;
+  /** 名冊為空時之說明：期班無人報名且課堂未結束時引導加入期班，其餘引導補登本堂；已取消課堂不可補登 */
+  readonly emptyRosterHint = computed<'enroll' | 'makeup' | 'cancelled'>(() => {
+    if (this.state.currentCourseEnrollments().length === 0 && !this.state.currentSessionEnded()) return 'enroll';
+    return this.session()?.status === 'cancelled' ? 'cancelled' : 'makeup';
+  });
   readonly studentsWithPacks = this.state.studentsWithPacks;
   readonly allSessions = this.state.sessions;
 
@@ -192,6 +213,22 @@ export class SessionManagementComponent {
     );
     return this.studentsWithPacks().filter(stu => !enrolledIds.has(stu.id));
   });
+
+  // 補登本堂學員彈窗 Signals；課堂與是否結束於開啟時決定，使提示與送出之狀態一致
+  readonly makeupDraft = signal<{ session: ClassSession; ended: boolean } | null>(null);
+  readonly makeupStudentId = signal<string>('');
+  readonly makeupError = signal<string | null>(null);
+  private readonly makeupStudentSelect = viewChild<ElementRef<HTMLSelectElement>>('makeupStudentSelect');
+
+  // 不在目前課堂名冊之學員
+  readonly makeupCandidates = computed(() => {
+    const listedIds = new Set(this.attendanceList().map(item => item.studentId));
+    return this.studentsWithPacks().filter(stu => !listedIds.has(stu.id));
+  });
+
+  private readonly enrolledStudentIds = computed(() =>
+    new Set(this.state.currentCourseEnrollments().map(e => e.studentId))
+  );
 
   // 既有學員批次多選與搜尋 Signals
   readonly selectedStudentIdsToEnroll = signal<string[]>([]);
@@ -564,9 +601,15 @@ export class SessionManagementComponent {
     return this.pendingStatus(studentId) !== undefined || this.pendingActions().has(this.removalKey(studentId));
   }
 
-  /** 任一課堂之出勤變更送出中時不可移出期班，以免變更於移出後才寫入名冊 */
+  /** 期班課堂中未報名該期班之學員（如僅補登單堂者），無期班名冊可移出 */
+  isNotEnrolled(studentId: string): boolean {
+    return !!this.session()?.courseId && !this.enrolledStudentIds().has(studentId);
+  }
+
+  /** 未報名期班者不可移出；任一課堂之出勤變更送出中時亦不可，以免變更於移出後才寫入名冊 */
   isRemovalBlocked(studentId: string): boolean {
-    return this.isRowPending(studentId)
+    return this.isNotEnrolled(studentId)
+      || this.isRowPending(studentId)
       || [...this.pendingAttendance().keys()].some(key => key.endsWith(`:${studentId}`));
   }
 
@@ -628,6 +671,52 @@ export class SessionManagementComponent {
     this.selectedStudentIdsToEnroll.set([]);
     this.existingSearchQuery.set('');
     this.enrollError.set(null);
+  }
+
+  openMakeupModal(): void {
+    const session = this.session();
+    if (!session || session.status === 'cancelled' || this.savePending()) return;
+    this.makeupStudentId.set('');
+    this.makeupError.set(null);
+    this.makeupDraft.set({ session, ended: hasSessionEnded(session, Date.now()) });
+    this.focusMakeupSelect();
+  }
+
+  closeMakeupModal(): void {
+    if (this.savePending()) return;
+    this.makeupDraft.set(null);
+    this.makeupError.set(null);
+  }
+
+  // 已結束之課堂登記為已出席並扣堂；未結束者僅加入本堂名冊，由學員照常簽到
+  submitMakeup(): void {
+    const draft = this.makeupDraft();
+    if (!draft || this.savePending()) return;
+
+    // 可選學員與出勤皆依目前課堂，故須先確認其仍為開啟彈窗時之課堂
+    if (this.session()?.id !== draft.session.id) {
+      this.makeupError.set('課堂已變更，本次補登未送出；請關閉視窗，確認課堂後重新補登');
+      this.focusMakeupSelect();
+      return;
+    }
+    const studentId = this.makeupStudentId();
+    if (!this.makeupCandidates().some(stu => stu.id === studentId)) {
+      this.makeupError.set('請選擇要補登的學員');
+      this.focusMakeupSelect();
+      return;
+    }
+
+    const save = this.state.setStudentAttendanceStatus(studentId, draft.ended ? 'attended' : 'registered').pipe(
+      tap(result => {
+        if (!result.success) this.focusMakeupSelect();
+      })
+    );
+    this.runSave(save, this.makeupError, () => this.closeMakeupModal());
+  }
+
+  /** 送出時停用表單會失去焦點，失敗後須移回，Escape 才能關閉彈窗 */
+  private focusMakeupSelect(): void {
+    afterNextRender(() => this.makeupStudentSelect()?.nativeElement.focus(), { injector: this.injector });
   }
 
   toggleStudentSelection(studentId: string): void {

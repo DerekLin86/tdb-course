@@ -2,7 +2,7 @@
 Pytest integration tests for course-level student enrollment, idempotent backfill,
 and session attendance inheritance.
 """
-from typing import Dict
+from typing import Callable, Dict
 import uuid
 import pytest
 from fastapi.testclient import TestClient
@@ -19,7 +19,9 @@ from services.ticket_service import TicketService
 
 
 @pytest.fixture(autouse=True)
-def setup_db():
+def setup_db(set_taipei_time: Callable[[str], None]):
+    """Seeded data at a time between the completed class of 2026-09-12 and every other class."""
+    set_taipei_time("2026-09-15 12:00")
     init_db(seed=True, force_seed=True)
     yield
 
@@ -77,7 +79,8 @@ def test_backfill_course_enrollments_idempotency():
 
 
 def test_enroll_student_in_course_syncs_existing_sessions():
-    """Enrolling a student in a course should automatically register them in all existing sessions."""
+    """Enrolling a student in a course should automatically register them in all existing sessions
+    that have not ended, and leave the roster of a completed session alone."""
     client = TestClient(app, headers=_seeded_user_headers("usr-teacher"))
     resp = client.post("/api/v1/courses/course-1/students", json={"studentId": "stu-10"})
     assert resp.status_code == 201
@@ -87,12 +90,17 @@ def test_enroll_student_in_course_syncs_existing_sessions():
 
     with SessionLocal() as db:
         sessions = db.query(ClassSession).filter(ClassSession.course_id == "course-1").all()
-        assert len(sessions) > 0
+        assert {s.id: s.status for s in sessions} == {
+            "session-upcoming": "scheduled", "session-prev": "completed",
+        }
         for s in sessions:
             att = db.query(AttendanceRecord).filter(
                 AttendanceRecord.session_id == s.id,
                 AttendanceRecord.student_id == "stu-10"
             ).first()
+            if s.status == "completed":
+                assert att is None
+                continue
             assert att is not None
             assert att.status == "registered"
 

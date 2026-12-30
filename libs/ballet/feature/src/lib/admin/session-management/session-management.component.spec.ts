@@ -8,6 +8,14 @@ import { AuthService, BalletStateService, SaveResult, User } from '@libs/ballet/
 const ADMIN_USER: User = { id: 'usr-admin', displayName: '管理員', role: 'admin', isLinked: true };
 const TEACHER_USER: User = { id: 'usr-teacher', displayName: '授課老師', role: 'teacher', isLinked: true };
 
+/** 固定「現在」，以判斷課堂是否已結束；每次讀取遞增 1 毫秒，使以時間產生之編號不重複 */
+function setClock(iso: string): void {
+  let now = Date.parse(iso);
+  const tick = (): number => now++;
+  if (jasmine.isSpy(Date.now)) (Date.now as jasmine.Spy).and.callFake(tick);
+  else spyOn(Date, 'now').and.callFake(tick);
+}
+
 describe('SessionManagementComponent (期班課堂管理與學員名冊加入單元測試)', () => {
   let component: SessionManagementComponent;
   let fixture: ComponentFixture<SessionManagementComponent>;
@@ -588,6 +596,10 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
     });
 
     it('admin 財務看板顯示目標師資收入、場租打平與達標人數，結餘標示為師資收入', () => {
+      // 課堂結束前；無票卡時以課堂學費 600 預估
+      setClock('2026-09-19T12:00:00+08:00');
+      stateService.resetMockData();
+      stateService.ticketPacks.set([]);
       component.authService.currentUser.set(ADMIN_USER);
       fixture.detectChanges();
 
@@ -604,6 +616,10 @@ describe('SessionManagementComponent (期班課堂管理與學員名冊加入單
     });
 
     it('netProfitNote 依結餘與目標師資收入顯示達標、尚差或倒貼場租', () => {
+      // 課堂結束前；無票卡時以課堂學費 600 預估
+      setClock('2026-09-19T12:00:00+08:00');
+      stateService.resetMockData();
+      stateService.ticketPacks.set([]);
       const setVenueCost = (venueCost: number) => stateService.sessions.update(list =>
         list.map(s => s.id === 'session-upcoming' ? { ...s, venueCost } : s));
 
@@ -724,6 +740,8 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
 
   beforeEach(async () => {
     localStorage.clear();
+    // session-a 與 session-b 皆尚未結束
+    setClock('2026-10-01T00:00:00+08:00');
     await TestBed.configureTestingModule({
       imports: [SessionManagementComponent],
       providers: [provideHttpClient(), provideHttpClientTesting()]
@@ -812,6 +830,8 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
       press(target.button);
       httpMock.expectOne(target.url).flush({ success: true, message: '已刪除', refundedCount: 1 });
       httpMock.expectOne(`${api}/students`).flush(roster(4));
+      // 刪除期班後已無課堂，不載入出勤
+      if (target.name === '課堂') flushCourseData();
       fixture.detectChanges();
 
       expect(host().querySelector('.modal-card')).toBeNull();
@@ -834,11 +854,11 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
     else req.flush({ detail: '測試錯誤' }, { status, statusText: 'Error' });
     await settle();
   };
-  const flushCourseData = (): void => {
-    httpMock.expectOne(`${api}/courses/course-a/attendance`).flush([]);
-    httpMock.expectOne(`${api}/courses/course-a/students`).flush([
-      { id: 'enr-a', courseId: 'course-a', studentId: 'stu-a', enrolledAt: '2026-10-01', status: 'active' }
-    ]);
+  const flushCourseData = (records: object[] = [], enrolledIds = ['stu-a']): void => {
+    httpMock.expectOne(`${api}/courses/course-a/attendance`).flush(records);
+    httpMock.expectOne(`${api}/courses/course-a/students`).flush(enrolledIds.map(studentId => ({
+      id: `enr-${studentId}`, courseId: 'course-a', studentId, enrolledAt: '2026-10-01', status: 'active'
+    })));
   };
 
   describe('建立期班與排定課堂', () => {
@@ -1077,6 +1097,7 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
       await choose('測試學員甲', 'attended');
       httpMock.expectOne(attendanceUrl('stu-a')).flush({ ...record('stu-a', '測試學員甲', 'attended', 1), activePack: pack(2) });
       httpMock.expectOne(`${api}/students`).flush(roster(2));
+      flushCourseData([record('stu-a', '測試學員甲', 'attended', 1)]);
       await settle();
       expect(rowOf('測試學員甲').querySelector('.col-status')!.textContent).toContain('已簽名出席');
       expect(selectOf('測試學員甲').value).toBe('attended');
@@ -1094,6 +1115,7 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
         if (failsFirst) await reject(failing, 500);
         accepted.flush(record('stu-b', '測試學員乙', 'leave_advance', 0));
         httpMock.expectOne(`${api}/students`).flush(roster(3));
+        flushCourseData([record('stu-b', '測試學員乙', 'leave_advance', 0)], ['stu-a', 'stu-b']);
         await settle();
         if (!failsFirst) {
           expect(selectOf('測試學員甲').disabled).toBeTrue();
@@ -1173,6 +1195,7 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
       expect(alertSpy).not.toHaveBeenCalled();
       httpMock.expectOne(cancelUrl).flush({ success: true, message: '已取消', refundedCount: 1 });
       httpMock.expectOne(`${api}/students`).flush(roster(4));
+      flushCourseData();
       await settle();
       expect(alertSpy).toHaveBeenCalledTimes(1);
       expect(alertSpy.calls.mostRecent().args[0]).toContain('共退還學員 1 堂');
@@ -1219,6 +1242,261 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
       expect(removeOf('測試學員甲').disabled).toBeFalse();
       expect(alertSpy).not.toHaveBeenCalled();
       expect(pageErrors()).toEqual([]);
+    });
+  });
+
+  describe('已取消課堂', () => {
+    it('netProfitNote 顯示停課說明，不顯示距目標差額；營收與淨結餘為 0，成本仍為原定金額', async () => {
+      state.sessions.update(list => list.map(s => (s.id === 'session-a' ? { ...s, status: 'cancelled' as const } : s)));
+      await settle();
+      const text = query('.financial-guard-card').textContent!;
+      expect(text).toContain('本堂已停課，不計營收與結餘');
+      expect(text).not.toContain('距目標尚差');
+      expect(text).toContain('成本 $1000');
+      expect(state.currentSessionFinancials().effectiveRevenue).toBe(0);
+      expect(state.currentSessionFinancials().estimatedNetProfit).toBe(0);
+    });
+  });
+
+  describe('名冊為空之說明', () => {
+    const emptyText = (): string => query('.empty-roster-box').textContent!.replace(/\s+/g, ' ').trim();
+    const load = async (now: string, enrolledIds: string[], status: 'scheduled' | 'cancelled' = 'scheduled'): Promise<void> => {
+      setClock(now);
+      state.sessions.update(list => list.map(s => (s.id === 'session-a' ? { ...s, status } : s)));
+      component.handleSelectSession('session-a');
+      flushCourseData([], enrolledIds);
+      await settle();
+    };
+    const BEFORE_END = '2026-10-03T15:29:00+08:00';
+    const AFTER_END = '2026-10-03T15:30:00+08:00';
+
+    for (const status of ['scheduled', 'cancelled'] as const) {
+      it(`期班無人報名且課堂未結束（${status}）時引導加入期班`, async () => {
+        await load(BEFORE_END, [], status);
+        expect(emptyText()).toContain('目前本期班名冊尚無學員');
+        expect(emptyText()).not.toContain('補登本堂學員');
+        expect(query('.btn-enroll-inline')).not.toBeNull();
+      });
+    }
+
+    for (const enrolledIds of [['stu-a'], []]) {
+      it(`課堂已結束且期班有 ${enrolledIds.length} 位報名者時引導補登本堂學員`, async () => {
+        await load(AFTER_END, enrolledIds);
+        expect(emptyText()).toContain('本堂名冊尚無學員');
+        expect(emptyText()).toContain('「補登本堂學員」');
+        expect(query('.btn-enroll-inline')).toBeNull();
+        expect(query<HTMLButtonElement>('.btn-makeup-student').disabled).toBeFalse();
+      });
+    }
+
+    it('已取消且已結束之課堂不引導補登', async () => {
+      await load(AFTER_END, ['stu-a'], 'cancelled');
+      expect(emptyText()).toBe('本堂名冊尚無學員 本堂已停課，無法加入學員。');
+      expect(query('.btn-enroll-inline')).toBeNull();
+      expect(query<HTMLButtonElement>('.btn-makeup-student').disabled).toBeTrue();
+    });
+  });
+
+  describe('補登本堂學員', () => {
+    const openButton = '.btn-makeup-student';
+    const dialog = '.makeup-dialog';
+    const submit = '.makeup-dialog .btn-submit';
+    const url = (studentId: string): string => `${api}/sessions/session-a/attendance/${studentId}`;
+    const saved = (studentId: string, status: string, unitPrice: number | null) => ({
+      id: `att-${studentId}`, sessionId: 'session-a', studentId, studentName: '測試學員', status,
+      deductedCount: status === 'attended' ? 1 : 0, ticketPackId: unitPrice === null ? null : 'pack-a', unitPrice
+    });
+    const names = (): string[] =>
+      Array.from(host().querySelectorAll('.data-table .col-name')).map(el => el.textContent!.trim());
+    const removeButton = (): HTMLButtonElement => query<HTMLButtonElement>('.btn-remove-session');
+    const optionIds = (): string[] =>
+      Array.from(host().querySelectorAll<HTMLOptionElement>('#makeupStudent option')).map(o => o.value).filter(Boolean);
+    const open = async (): Promise<void> => {
+      press(openButton);
+      await settle();
+    };
+    const pick = async (studentId: string): Promise<void> => {
+      const select = query<HTMLSelectElement>('#makeupStudent');
+      select.value = studentId;
+      select.dispatchEvent(new Event('change'));
+      await settle();
+    };
+    const escape = (): void => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      fixture.detectChanges();
+    };
+    /** 下課後重新選取 session-a，名冊僅含 records */
+    const endSession = async (records: object[] = [], enrolledIds?: string[]): Promise<void> => {
+      setClock('2026-10-03T15:30:00+08:00');
+      component.handleSelectSession('session-a');
+      flushCourseData(records, enrolledIds);
+      await settle();
+    };
+
+    // 焦點移動需元件位於文件中
+    beforeEach(() => document.body.appendChild(host()));
+    afterEach(() => host().remove());
+
+    for (const user of [ADMIN_USER, TEACHER_USER]) {
+      it(`${user.role} 可見補登入口並開啟彈窗`, async () => {
+        if (user !== ADMIN_USER) {
+          TestBed.inject(AuthService).currentUser.set(user);
+          fixture.detectChanges();
+          flushLoad();
+        }
+        expect(query<HTMLButtonElement>(openButton).disabled).toBeFalse();
+        await open();
+        expect(query(dialog).textContent).toContain('2026-10-03 (週六) 14:00~15:30');
+      });
+    }
+
+    it('未結束課堂送出 registered 且不扣堂，僅加入該堂名冊', async () => {
+      await open();
+      expect(query('#makeupHint').textContent).toContain('簽到後才扣堂');
+      expect(optionIds()).toEqual(['stu-b']);
+      await pick('stu-b');
+      press(submit);
+      const req = httpMock.expectOne(url('stu-b'));
+      expect(req.request.method).toBe('PUT');
+      expect(req.request.body.status).toBe('registered');
+      expect(names()).toEqual(['測試學員甲']);
+
+      req.flush(saved('stu-b', 'registered', null));
+      httpMock.expectOne(`${api}/students`).flush(roster(3));
+      flushCourseData([saved('stu-b', 'registered', null)]);
+      await settle();
+      expect(query(dialog)).toBeNull();
+      expect(names()).toEqual(['測試學員乙', '測試學員甲']);
+      expect(state.getTotalRemainingCount('stu-a')).toBe(3);
+      expect(state.currentCourseEnrollments().map(e => e.studentId)).toEqual(['stu-a']);
+
+      component.handleSelectSession('session-b');
+      flushCourseData([saved('stu-b', 'registered', null)]);
+      await settle();
+      expect(names()).toEqual(['測試學員甲']);
+    });
+
+    it('已結束課堂可選已報名但不在名冊者，送出 attended 並計入營收', async () => {
+      await endSession();
+      expect(names()).toEqual([]);
+      await open();
+      expect(query('#makeupHint').textContent).toContain('將登記為已出席並扣 1 堂');
+      expect(optionIds()).toEqual(['stu-a', 'stu-b']);
+      await pick('stu-a');
+      press(submit);
+      const req = httpMock.expectOne(url('stu-a'));
+      expect(req.request.body.status).toBe('attended');
+      req.flush({ ...saved('stu-a', 'attended', 500), activePack: pack(2) });
+      httpMock.expectOne(`${api}/students`).flush(roster(2));
+      flushCourseData([saved('stu-a', 'attended', 500)]);
+      await settle();
+      expect(names()).toEqual(['測試學員甲']);
+      expect(state.currentSessionFinancials().effectiveRevenue).toBe(500);
+      expect(state.getTotalRemainingCount('stu-a')).toBe(2);
+      expect(removeButton().disabled).toBeFalse();
+    });
+
+    it('停留於頁面至下課後才開啟彈窗時，以開啟當下判斷為已結束', async () => {
+      setClock('2026-10-03T15:30:00+08:00');
+      await open();
+      await pick('stu-b');
+      press(submit);
+      const req = httpMock.expectOne(url('stu-b'));
+      expect(req.request.body.status).toBe('attended');
+      await reject(req, 400);
+    });
+
+    it('未報名期班者之「移出期班」停用', async () => {
+      await endSession([saved('stu-b', 'attended', 500)]);
+      expect(names()).toEqual(['測試學員乙']);
+      expect(removeButton().disabled).toBeTrue();
+    });
+
+    it('所選課堂已取消時停用入口', async () => {
+      state.sessions.update(list => list.map(s => ({ ...s, status: 'cancelled' as const })));
+      await settle();
+      expect(query<HTMLButtonElement>(openButton).disabled).toBeTrue();
+      component.openMakeupModal();
+      await settle();
+      expect(query(dialog)).toBeNull();
+    });
+
+    it('彈窗開啟期間課堂已變更時顯示說明且不送出', async () => {
+      await open();
+      await pick('stu-b');
+      // stu-b 已在 session-b 名冊，仍須優先說明課堂已變更
+      state.setSelectedSession('session-b');
+      flushCourseData([{ ...saved('stu-b', 'registered', null), sessionId: 'session-b' }]);
+      await settle();
+      press(submit);
+      expect(query(`${dialog} [role="alert"]`).textContent).toContain('課堂已變更，本次補登未送出');
+      httpMock.expectNone(url('stu-b'));
+      httpMock.expectNone(`${api}/sessions/session-b/attendance/stu-b`);
+      expect(document.activeElement).toBe(query('#makeupStudent'));
+    });
+
+    it('未選擇學員時顯示錯誤且不送出', async () => {
+      await open();
+      press(submit);
+      expect(query(`${dialog} [role="alert"]`).textContent).toContain('請選擇要補登的學員');
+    });
+
+    for (const status of [400, 500, 0]) {
+      it(`送出中不可重複送出或關閉；回應 ${status} 時顯示錯誤、名冊不變，焦點移回選單`, async () => {
+        await endSession();
+        await open();
+        await pick('stu-b');
+        press(submit);
+        const req = httpMock.expectOne(url('stu-b'));
+        expect(query<HTMLButtonElement>(submit).disabled).toBeTrue();
+        component.submitMakeup();
+        press('.modal-backdrop');
+        expect(query(dialog)).not.toBeNull();
+
+        if (status === 400) req.flush({ detail: '該學員已無剩餘堂數' }, { status, statusText: 'Error' });
+        else await reject(req, status);
+        await settle();
+        const message = query(`${dialog} [role="alert"]`).textContent!;
+        expect(message).toContain(status === 400 ? '該學員已無剩餘堂數' : status === 500 ? '測試錯誤' : '無法連線至伺服器');
+        expect(names()).toEqual([]);
+        expect(state.attendance()).toEqual([]);
+        expect(query<HTMLButtonElement>(submit).disabled).toBeFalse();
+        expect(document.activeElement).toBe(query('#makeupStudent'));
+        escape();
+        expect(query(dialog)).toBeNull();
+      });
+    }
+
+    it('彈窗標示為對話框與必填，開啟後焦點在選單，Escape 關閉', async () => {
+      await open();
+      const el = query(dialog);
+      expect(el.getAttribute('role')).toBe('dialog');
+      expect(el.getAttribute('aria-modal')).toBe('true');
+      expect(query(`#${el.getAttribute('aria-labelledby')}`).textContent).toContain('補登本堂學員');
+      const select = query<HTMLSelectElement>('#makeupStudent');
+      expect(select.required).toBeTrue();
+      expect(select.getAttribute('aria-required')).toBe('true');
+      expect(document.activeElement).toBe(select);
+      escape();
+      expect(query(dialog)).toBeNull();
+    });
+
+    it('所有學員皆在名冊時顯示提示，焦點仍在選單', async () => {
+      await endSession([saved('stu-a', 'attended', 500), saved('stu-b', 'attended', 500)]);
+      await open();
+      expect(optionIds()).toEqual([]);
+      expect(query('#makeupStudent').textContent).toContain('所有學員皆已在本堂名冊');
+      expect(document.activeElement).toBe(query('#makeupStudent'));
+    });
+
+    it('手機寬度下名冊標題列之兩個按鈕各佔整列且觸控高度至少 44px', () => {
+      expect(window.matchMedia('(max-width: 767px)').matches).toBeTrue();
+      const container = query('.table-header-buttons');
+      for (const selector of [openButton, '.btn-enroll-student']) {
+        const rect = query(selector).getBoundingClientRect();
+        expect(rect.width).withContext(selector).toBeCloseTo(container.getBoundingClientRect().width, 0);
+        expect(rect.height).withContext(selector).toBeGreaterThanOrEqual(44);
+      }
     });
   });
 

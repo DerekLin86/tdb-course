@@ -41,6 +41,14 @@ function createdSession(service: BalletStateService, save: Observable<SaveResult
   return service.currentSession()!;
 }
 
+/** 固定「現在」，以判斷課堂是否已結束；每次讀取遞增 1 毫秒，使以時間產生之編號不重複 */
+function setClock(iso: string): void {
+  let now = Date.parse(iso);
+  const tick = (): number => now++;
+  if (jasmine.isSpy(Date.now)) (Date.now as jasmine.Spy).and.callFake(tick);
+  else spyOn(Date, 'now').and.callFake(tick);
+}
+
 describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機無網路相容性)', () => {
   let service: BalletStateService;
 
@@ -125,6 +133,10 @@ describe('BalletStateService (防虧損與出缺勤業務邏輯測試 - 單機�
   });
 
   it('【防虧損防線三】：當出席人數低於最低開班門檻時，觸發損益警報', () => {
+    // 課堂結束前；無票卡時以課堂學費 600 預估
+    setClock('2026-09-19T12:00:00+08:00');
+    service.resetMockData();
+    service.ticketPacks.set([]);
     // 讓 7 位學員提前請假，只剩 3 人出席 (低於門檻 4 人)
     const studentsToLeave = ['stu-3', 'stu-4', 'stu-5', 'stu-6', 'stu-7', 'stu-8', 'stu-9'];
     for (const sid of studentsToLeave) {
@@ -897,6 +909,7 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
   it('setStudentAttendanceStatus() 應呼叫後端 API updateAttendanceStatus 並套用伺服器回應之紀錄', () => {
     service.refreshFromBackend();
     mockApi.updateAttendanceStatus.and.returnValue(of({ ...mockAttendance[0], status: 'absent', deductedCount: 1 }));
+    mockApi.getSessionAttendance.and.returnValue(of([{ ...mockAttendance[0], status: 'absent', deductedCount: 1 }]));
     const result = resultOf(service.setStudentAttendanceStatus('stu-remote-1', 'absent'));
     expect(result).toEqual({ success: true, message: '已更新【遠端學員1】的出勤狀態' });
     expect(service.attendance().find(a => a.studentId === 'stu-remote-1')?.status).toBe('absent');
@@ -916,6 +929,8 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
     };
     service.refreshFromBackend();
     mockApi.updateAttendanceStatus.and.returnValue(of(response));
+    const reloaded = new Subject<AttendanceRecord[]>();
+    mockApi.getSessionAttendance.and.returnValue(reloaded);
     expect(resultOf(service.setStudentAttendanceStatus('stu-remote-1', 'absent'))?.success).toBeTrue();
     const stored = service.attendance().find(a => a.id === 'att-remote-1');
     expect(stored?.status).toBe('absent');
@@ -1687,18 +1702,21 @@ describe('BalletStateService (後端 API 整合與非同步同步機制)', () =>
       expect(service.studentCreateError()).toContain('初始票卡尚未確認：票卡儲值失敗');
     });
 
-    it('deleteStudent() 應移除學員、票卡與出勤紀錄，但保留其期班名冊', () => {
+    it('deleteStudent() 應移除學員、票卡、期班名冊與待簽到紀錄，保留其他出勤', () => {
       service.courseEnrollments.set([
         { id: 'enr-course-1-stu-remote-1', courseId: 'course-1', studentId: 'stu-remote-1', enrolledAt: '2026-09-01', status: 'active' }
       ]);
-      service.attendance.set([{ ...mockAttendance[0] }]);
+      service.attendance.set([
+        { ...mockAttendance[0] },
+        { ...mockAttendance[0], id: 'att-remote-2', sessionId: 'session-remote-2', status: 'registered', deductedCount: 0 }
+      ]);
 
       service.deleteStudent('stu-remote-1');
 
       expect(service.students().some(s => s.id === 'stu-remote-1')).toBeFalse();
       expect(service.ticketPacks().some(p => p.studentId === 'stu-remote-1')).toBeFalse();
-      expect(service.attendance().some(a => a.studentId === 'stu-remote-1')).toBeFalse();
-      expect(service.courseEnrollments().some(e => e.studentId === 'stu-remote-1')).toBeTrue();
+      expect(service.attendance()).toEqual([mockAttendance[0]]);
+      expect(service.courseEnrollments().some(e => e.studentId === 'stu-remote-1')).toBeFalse();
     });
   });
   describe('須經伺服器確認之名冊儲存', () => {
@@ -1883,6 +1901,10 @@ describe('【多堂課課程關聯、全期財務損益與學員出勤進度】'
       minThreshold: 4,
       status: 'scheduled'
     };
+    // 課堂結束前；無票卡時以課堂學費 600 預估
+    setClock('2026-10-10T12:00:00+08:00');
+    service.resetMockData();
+    service.ticketPacks.set([]);
     const statuses: AttendanceRecord['status'][] = ['attended', 'attended', 'registered', 'registered', 'leave_late', 'absent', 'leave_advance'];
     service.sessions.set([session]);
     service.attendance.set(statuses.map((status, i) => ({
@@ -2261,6 +2283,9 @@ describe('【多堂課課程關聯、全期財務損益與學員出勤進度】'
 
   describe('期班多選與批次匯入學員 (Batch Enrollment & Batch Import)', () => {
     it('enrollStudentsBatchInCourse() 應批次更新 courseEnrollments 並為該期班所有課堂自動登錄 attendance (registered)', () => {
+      // 兩堂課皆尚未結束
+      setClock('2026-09-01T00:00:00+08:00');
+      service.sessions.update(list => list.map(s => ({ ...s, status: 'scheduled' })));
       const initialEnrCount = service.courseEnrollments().length;
       const initialAttCount = service.attendance().length;
       const courseSessions = service.sessions().filter(s => s.courseId === 'course-2');
@@ -2292,8 +2317,14 @@ describe('【多堂課課程關聯、全期財務損益與學員出勤進度】'
     });
 
     it('enrollStudentsBatchInCourse() 具備冪等性 (Idempotency)，重複加入不應產生重複名冊或出勤紀錄', () => {
-      // 第一次加入
+      // 兩堂課皆尚未結束
+      setClock('2026-09-01T00:00:00+08:00');
+      service.sessions.update(list => list.map(s => ({ ...s, status: 'scheduled' })));
+      const initialAttCount = service.attendance().length;
+
+      // 第一次加入：兩位學員登錄於兩堂課
       service.enrollStudentsBatchInCourse('course-2', ['stu-1', 'stu-2']);
+      expect(service.attendance().length).toBe(initialAttCount + 4);
       const enrCountAfterFirst = service.courseEnrollments().length;
       const attCountAfterFirst = service.attendance().length;
 
@@ -3479,6 +3510,9 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
   });
 
   describe('期班出勤載入與全期統計', () => {
+    // 所有課堂皆尚未結束
+    beforeEach(() => setClock('2026-10-01T00:00:00+08:00'));
+
     const STATUSES: AttendanceStatus[] = ['attended', 'absent', 'leave_late', 'leave_advance', 'registered'];
     const record = (sessionId: string, studentId: string, status: AttendanceStatus = 'attended'): AttendanceRecord => ({
       id: `att-${sessionId}-${studentId}`, sessionId, studentId, studentName: '測試學員乙', status,
@@ -3626,6 +3660,9 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
       request('GET', '/courses/course-a/students').flush(enrollments);
       request('GET', '/courses/course-a/attendance').flush(records);
     };
+    /** 取出進行中之期班出勤與名冊載入，供斷言其已被較新之載入取代 */
+    const pendingCourseData = () =>
+      ['/courses/course-a/students', '/courses/course-a/attendance'].map(path => request('GET', path));
     const packIds = (): string[] => service.ticketPacks().map(p => p.id);
     const remaining = (): number => service.getTotalRemainingCount('stu-roster');
     const fail = (req: ReturnType<typeof request>, status: number): void => {
@@ -3652,7 +3689,9 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
 
         expect(old.every(r => r.cancelled)).toBeTrue();
         expect(packIds()).toEqual(['pack-a', 'pack-new']);
+        const superseded = pendingCourseData();
         flushRoster([course('course-a')], rosterWith(packOf(3), packOf(5, 'pack-new')), allSessions);
+        expect(superseded.every(r => r.cancelled)).toBeTrue();
         flushCourseData();
         expect(packIds()).toEqual(['pack-a', 'pack-new']);
         expect(service.isSyncing()).toBeFalse();
@@ -3663,11 +3702,14 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
         service.deleteSession('session-b');
         request('DELETE', '/sessions/session-b').flush({ success: true, message: '已刪除', refundedCount: 0 });
         const old = request('GET', '/students');
+        const superseded = pendingCourseData();
         service.addTicketPack('stu-roster', '5_class', 5, 60, undefined, 'pack-new');
         request('POST', '/ticket-packs').flush(packOf(5, 'pack-new'));
 
         expect(old.cancelled).toBeTrue();
+        expect(superseded.every(r => r.cancelled)).toBeTrue();
         request('GET', '/students').flush(rosterWith(packOf(3), packOf(5, 'pack-new')));
+        flushCourseData();
         expect(packIds()).toEqual(['pack-a', 'pack-new']);
       });
 
@@ -3682,7 +3724,9 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
 
         expect(old.every(r => r.cancelled)).toBeTrue();
         expect(remaining()).toBe(2);
+        const superseded = pendingCourseData();
         flushRoster([course('course-a')], rosterWith(packOf(2)), allSessions);
+        expect(superseded.every(r => r.cancelled)).toBeTrue();
         flushCourseData([], [attended('session-a')]);
         expect(remaining()).toBe(2);
       });
@@ -3693,10 +3737,13 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
         service.deleteSession('session-c');
         request('DELETE', '/sessions/session-b').flush({ success: true, message: '已刪除', refundedCount: 1 });
         const first = request('GET', '/students');
+        const superseded = pendingCourseData();
         request('DELETE', '/sessions/session-c').flush({ success: true, message: '已刪除', refundedCount: 1 });
 
         expect(first.cancelled).toBeTrue();
+        expect(superseded.every(r => r.cancelled)).toBeTrue();
         request('GET', '/students').flush(rosterWith(packOf(5)));
+        flushCourseData();
         expect(remaining()).toBe(5);
       });
 
@@ -3733,12 +3780,15 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
       service.checkInWithSignature('stu-roster', 'data:image/png;base64,c3BlYw==');
       service.addTicketPack('stu-roster', '5_class', 5, 60, undefined, 'pack-new');
       request('POST', '/ticket-packs').flush(packOf(5, 'pack-new'));
+      const superseded = pendingCourseData();
       request('POST', '/sessions/session-a/check-in').flush({
         success: true, message: '簽到成功',
         record: { ...attended('session-a'), student: { ...rosterStudent, ticketPacks: [packOf(2)] } }
       });
 
       request('GET', '/students').flush(rosterWith(packOf(2), packOf(5, 'pack-new')));
+      expect(superseded.every(r => r.cancelled)).toBeTrue();
+      flushCourseData([], [attended('session-a')]);
       expect(packIds()).toEqual(['pack-a', 'pack-new']);
       expect(remaining()).toBe(7);
     });
@@ -3747,6 +3797,7 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
       flushCourseData();
       service.addTicketPack('stu-roster', '5_class', 5, 60, undefined, 'pack-new');
       request('POST', '/ticket-packs').flush(packOf(5, 'pack-new'));
+      flushCourseData();
       service.checkInWithSignature('stu-roster', 'data:image/png;base64,c3BlYw==');
       request('POST', '/sessions/session-a/check-in').flush({
         success: true, message: '簽到成功',
@@ -3754,6 +3805,7 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
       });
 
       httpMock.expectNone(`${apiUrl}/students`);
+      flushCourseData([], [attended('session-a')]);
       expect(packIds()).toEqual(['pack-a', 'pack-new']);
       expect(remaining()).toBe(6);
     });
@@ -3873,6 +3925,7 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
             expect(recordOf('session-a')?.status).toBe('leave_advance');
             expect(remaining()).toBe(4);
             request('GET', '/students').flush(rosterWith(packOf(4)));
+            flushCourseData(roster, [{ ...attended('session-a'), status: 'leave_advance', deductedCount: 0 }, records[1]]);
           }
         },
         {
@@ -3899,8 +3952,8 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
           accepted: () => {
             expect(service.students().map(s => s.id)).toEqual(['stu-second']);
             expect(service.ticketPacks()).toEqual([]);
-            expect(service.attendance()).toEqual([]);
-            expect(service.courseEnrollments()).toEqual(roster);
+            expect(service.attendance()).toEqual([records[0]]);
+            expect(service.courseEnrollments()).toEqual([]);
           }
         },
         {
@@ -3915,6 +3968,7 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
             // 退還後之餘額只來自伺服器
             expect(remaining()).toBe(3);
             request('GET', '/students').flush(rosterWith(packOf(4)));
+            flushCourseData(roster, [{ ...attended('session-a'), deductedCount: 0 }, records[1]]);
             expect(remaining()).toBe(4);
           }
         },
@@ -4037,6 +4091,7 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
         service.setStudentAttendanceStatus('stu-roster', 'attended');
         request('PUT', '/sessions/session-a/attendance/stu-roster').flush({ ...attended('session-a'), activePack: null });
         request('GET', '/students').flush(rosterWith({ ...packOf(0), status: 'depleted' }));
+        flushCourseData(roster, records);
         expect(remaining()).toBe(0);
         expect(service.ticketPacks()[0].status).toBe('depleted');
       });
@@ -4049,6 +4104,7 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
         request('PUT', '/sessions/session-a/attendance/stu-roster')
           .flush({ ...attended('session-a'), status: 'absent', activePack: packOf(2) });
         request('GET', '/students').flush(rosterWith(packOf(2)));
+        flushCourseData(roster, [{ ...attended('session-a'), status: 'absent' }, records[1]]);
 
         fail(failing, 500);
         expect(results.map(r => r.success)).toEqual([true, false]);
@@ -4063,10 +4119,13 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
         const attendance = request('PUT', '/sessions/session-a/attendance/stu-roster');
         request('POST', '/sessions/session-b/cancel-threshold').flush({ message: '課堂已取消', refundedCount: 1 });
         const stale = request('GET', '/students');
+        const superseded = pendingCourseData();
         attendance.flush({ ...attended('session-a'), status: 'leave_advance', deductedCount: 0, activePack: packOf(4) });
 
         expect(stale.cancelled).toBeTrue();
+        expect(superseded.every(r => r.cancelled)).toBeTrue();
         request('GET', '/students').flush(rosterWith(packOf(5)));
+        flushCourseData(roster, [{ ...attended('session-a'), status: 'leave_advance', deductedCount: 0 }, records[1]]);
         expect(remaining()).toBe(5);
         expect(service.sessions().find(s => s.id === 'session-b')?.status).toBe('cancelled');
       });
@@ -4260,6 +4319,354 @@ describe('BalletStateService (登入身分與名冊載入)', () => {
         expectNothingWritten();
       });
     }
+  });
+});
+
+describe('BalletStateService (課堂名冊與計費營收)', () => {
+  const BEFORE_END = '2026-10-03T15:29:00+08:00';
+  const AFTER_END = '2026-10-03T15:30:00+08:00';
+  const course: Course = {
+    id: 'course-a', title: '測試期班', description: '', totalSessions: 8, defaultVenueCost: 1000, defaultTeacherFee: 2500,
+    defaultFeePerStudent: 600, minThreshold: 4, status: 'active'
+  };
+  const sessionOf = (id: string, date: string, extra: Partial<ClassSession> = {}): ClassSession => ({
+    id, courseId: 'course-a', date, dayOfWeek: '週六', startTime: '14:00', endTime: '15:30', venueName: '測試教室',
+    venueCost: 1000, feePerStudent: 600, maxCapacity: 10, minThreshold: 4, status: 'scheduled', ...extra
+  });
+  const enrolled = (studentId: string): CourseEnrollment => ({
+    id: `enr-${studentId}`, courseId: 'course-a', studentId, enrolledAt: '2026-10-01', status: 'active'
+  });
+  const packOf = (studentId: string, extra: Partial<TicketPack> = {}): TicketPack => ({
+    id: `pack-${studentId}`, studentId, type: '5_class', totalCount: 3, remainingCount: 2, purchaseDate: '2026-09-01',
+    expiryDate: '2026-12-31', status: 'active', pricePaid: 1000, ...extra
+  });
+  const recordOf = (sessionId: string, studentId: string, extra: Partial<AttendanceRecord> = {}): AttendanceRecord => ({
+    id: `att-${sessionId}-${studentId}`, sessionId, studentId, studentName: '測試學員', status: 'registered', deductedCount: 0, ...extra
+  });
+  const attendedAt = (sessionId: string, studentId: string, unitPrice: number): AttendanceRecord =>
+    recordOf(sessionId, studentId, { status: 'attended', deductedCount: 1, unitPrice });
+  let service: BalletStateService;
+
+  afterEach(() => localStorage.clear());
+
+  describe('單機模式', () => {
+    const load = (now: string, sessions: ClassSession[]): void => {
+      setClock(now);
+      localStorage.clear();
+      TestBed.configureTestingModule({});
+      service = TestBed.inject(BalletStateService);
+      service.courses.set([course]);
+      service.sessions.set(sessions);
+      service.students.set(['stu-a', 'stu-b'].map(id => ({ id, name: `測試學員 ${id}`, registeredAt: '2026-10-01' })));
+      service.ticketPacks.set([packOf('stu-a'), packOf('stu-b')]);
+      service.courseEnrollments.set([enrolled('stu-a'), enrolled('stu-b')]);
+      service.attendance.set([]);
+      service.setSelectedSession(sessions[0].id);
+    };
+    const rosterIds = (): string[] => service.currentSessionAttendance().map(a => a.studentId);
+    const storedRecord = (studentId: string): AttendanceRecord | undefined =>
+      service.attendance().find(a => a.studentId === studentId);
+
+    it('各堂營收加總等於全期，含動態帶入名冊、不能整除之單價與已取消課堂', () => {
+      const sessions = [
+        sessionOf('session-ended', '2026-09-26'), sessionOf('session-today', '2026-10-03'),
+        sessionOf('session-cancelled', '2026-10-10', { status: 'cancelled' }), sessionOf('session-next', '2026-10-17')
+      ];
+      load(BEFORE_END, sessions);
+      service.attendance.set([
+        attendedAt('session-ended', 'stu-a', 1000 / 3), attendedAt('session-ended', 'stu-b', 1000 / 3),
+        recordOf('session-ended', 'stu-c'), recordOf('session-cancelled', 'stu-a', { status: 'attended' })
+      ]);
+
+      const perSession = sessions.map(s => {
+        service.setSelectedSession(s.id);
+        return service.currentSessionFinancials();
+      });
+      expect(perSession.map(f => f.effectiveRevenue)).toEqual([667, 667, 0, 667]);
+      expect(perSession.map(f => f.estimatedNetProfit)).toEqual([-333, -333, 0, -333]);
+      expect(perSession[2].totalCost).toBe(1000);
+      expect(service.currentCourseFinancials().totalRevenue).toBe(2001);
+      expect(service.currentCourseFinancials().accumulatedNetProfit).toBe(-999);
+    });
+
+    it('平均出席率以出勤紀錄計算，不含動態帶入之學員', () => {
+      load(BEFORE_END, [sessionOf('session-a', '2026-10-03')]);
+      service.attendance.set([attendedAt('session-a', 'stu-a', 500)]);
+      expect(rosterIds()).toEqual(['stu-a', 'stu-b']);
+      expect(service.currentCourseFinancials().averageAttendanceRate).toBe(100);
+    });
+
+    it('未結束課堂帶入期班學員；下課後再次選取時不再帶入，既有待簽到仍列於名冊但不計費', () => {
+      load(BEFORE_END, [sessionOf('session-a', '2026-10-03')]);
+      service.attendance.set([recordOf('session-a', 'stu-a')]);
+      expect(rosterIds()).toEqual(['stu-a', 'stu-b']);
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(667);
+
+      setClock(AFTER_END);
+      service.setSelectedSession('session-a');
+      expect(rosterIds()).toEqual(['stu-a']);
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(0);
+    });
+
+    it('學員清單中查無之期班學員仍列於名冊並計入預估', () => {
+      load(BEFORE_END, [sessionOf('session-a', '2026-10-03')]);
+      service.courseEnrollments.set([{ ...enrolled('stu-new'), student: { name: '測試新學員' } }]);
+      expect(service.currentSessionAttendance().map(a => a.student.name)).toEqual(['測試新學員']);
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(600);
+    });
+
+    it('報名期班時略過已結束課堂；新建立之過去課堂仍帶入名冊', () => {
+      load(BEFORE_END, [sessionOf('session-ended', '2026-09-26'), sessionOf('session-today', '2026-10-03')]);
+      service.courseEnrollments.set([]);
+      expect(resultOf(service.enrollStudentInCourse('course-a', 'stu-a'))?.success).toBeTrue();
+      expect(service.attendance().map(a => a.sessionId)).toEqual(['session-today']);
+
+      createdSession(service, service.createSession({
+        id: 'session-past', courseId: 'course-a', date: '2026-09-19', startTime: '14:00', endTime: '15:30', venueName: '測試教室'
+      }));
+      expect(service.attendance().map(a => a.sessionId)).toEqual(['session-today', 'session-past']);
+    });
+
+    it('儲存於下課後才接受時，以接受當下判斷課堂是否已結束', () => {
+      load(BEFORE_END, [sessionOf('session-a', '2026-10-03')]);
+      service.courseEnrollments.set([]);
+      setClock(AFTER_END);
+      service.enrollStudentInCourse('course-a', 'stu-a');
+      expect(service.courseEnrollments().length).toBe(1);
+      expect(service.attendance()).toEqual([]);
+    });
+
+    it('簽到與出勤變更記錄扣抵票卡與單價；扣堂不變時保留，退堂時清空', () => {
+      load(BEFORE_END, [sessionOf('session-a', '2026-10-03')]);
+      const deducted = jasmine.objectContaining({ deductedCount: 1, ticketPackId: 'pack-stu-a', unitPrice: 1000 / 3 });
+      const refunded = jasmine.objectContaining({ deductedCount: 0, ticketPackId: null, unitPrice: null });
+
+      service.checkInWithSignature('stu-a', 'data:image/png;base64,c3BlYw==');
+      expect(storedRecord('stu-a')).toEqual(deducted);
+      service.ticketPacks.update(list => [packOf('stu-a', { id: 'pack-newer', expiryDate: '2026-11-01', pricePaid: 0 }), ...list]);
+      service.setStudentAttendanceStatus('stu-a', 'absent');
+      expect(storedRecord('stu-a')).toEqual(deducted);
+      service.setStudentAttendanceStatus('stu-a', 'registered');
+      expect(storedRecord('stu-a')).toEqual(refunded);
+
+      service.setStudentAttendanceStatus('stu-b', 'attended');
+      expect(storedRecord('stu-b')?.ticketPackId).toBe('pack-stu-b');
+      service.cancelSessionDueToThreshold('session-a');
+      expect(storedRecord('stu-b')).toEqual(refunded);
+    });
+
+    it('取消已結束課堂之逾期請假後，該列改為待簽到、退還堂數且不計費', () => {
+      load(AFTER_END, [sessionOf('session-a', '2026-10-03')]);
+      service.requestLeave('stu-a', undefined, false);
+      expect(storedRecord('stu-a')).toEqual(jasmine.objectContaining({ ticketPackId: 'pack-stu-a', unitPrice: 1000 / 3 }));
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(333);
+      expect(service.getTotalRemainingCount('stu-a')).toBe(1);
+
+      service.cancelLeave('stu-a');
+      expect(service.currentSessionAttendance()).toEqual([jasmine.objectContaining({
+        studentId: 'stu-a', status: 'registered', deductedCount: 0, ticketPackId: null, unitPrice: null
+      })]);
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(0);
+      expect(service.getTotalRemainingCount('stu-a')).toBe(2);
+    });
+
+    it('刪除學員後已結束課堂之營收不變，未結束課堂不再列入該學員', () => {
+      load(BEFORE_END, [sessionOf('session-ended', '2026-09-26'), sessionOf('session-today', '2026-10-03')]);
+      service.attendance.set([attendedAt('session-ended', 'stu-a', 500), recordOf('session-today', 'stu-a')]);
+      service.deleteStudent('stu-a');
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(500);
+      expect(rosterIds()).toEqual(['stu-a']);
+      service.setSelectedSession('session-today');
+      expect(rosterIds()).toEqual(['stu-b']);
+    });
+  });
+
+  describe('單堂營收與淨結餘', () => {
+    interface BillingScenario {
+      name: string;
+      now?: string;
+      session?: Partial<ClassSession>;
+      records: AttendanceRecord[];
+      packs?: TicketPack[];
+      enrollments?: CourseEnrollment[];
+      revenue: number;
+      netProfit: number;
+    }
+
+    const NEXT_DAY = '2026-10-04T12:00:00+08:00';
+    const charged = (studentId: string, status: AttendanceStatus, unitPrice: number | null): AttendanceRecord =>
+      recordOf('session-a', studentId, { status, deductedCount: 1, ticketPackId: `pack-${studentId}`, unitPrice });
+    const usablePack = (studentId: string, pricePaid: number | undefined, extra: Partial<TicketPack> = {}): TicketPack =>
+      packOf(studentId, { type: '10_class', totalCount: 10, remainingCount: 5, pricePaid, ...extra });
+    const pending = { records: [recordOf('session-a', 'stu-5')], packs: [usablePack('stu-5', 4000)] };
+    // 已刪除學員之待簽到由伺服器過濾，不在回應中；已刪除學員 stu-8 之出席仍計費
+    const mixed = {
+      records: [
+        charged('stu-1', 'attended', 5000 / 10),
+        charged('stu-2', 'leave_late', 3000 / 5),
+        charged('stu-3', 'absent', null),
+        recordOf('session-a', 'stu-4', { status: 'leave_advance' }),
+        recordOf('session-a', 'stu-5'),
+        charged('stu-8', 'attended', 2500 / 5)
+      ],
+      packs: [
+        usablePack('stu-3', undefined),
+        usablePack('stu-5', 4000),
+        usablePack('stu-6', undefined, { id: 'pack-first', expiryDate: '2026-11-30' }),
+        usablePack('stu-6', 5000, { id: 'pack-second' })
+      ],
+      enrollments: [enrolled('stu-6')]
+    };
+    const uneven = [4999 / 6, 5000 / 10, 2990 / 6].map((price, i) => charged(`stu-${i + 1}`, 'attended', price));
+
+    const scenarios: BillingScenario[] = [
+      { name: 'mixed roster, before end', ...mixed, revenue: 3200, netProfit: 2000 },
+      { name: 'mixed roster, after end', now: AFTER_END, ...mixed, revenue: 2200, netProfit: 1000 },
+      ...[[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].map(order => ({
+        name: `uneven prices, every order (${order.join('-')})`, records: order.map(i => uneven[i]), revenue: 1832, netProfit: 632
+      })),
+      { name: 'free pack', now: AFTER_END, records: [charged('stu-1', 'attended', 0)], revenue: 0, netProfit: -1200 },
+      { name: 'cancelled class', session: { status: 'cancelled' }, records: [charged('stu-1', 'attended', 5000 / 10)],
+        revenue: 0, netProfit: 0 },
+      { name: 'class without a course', session: { courseId: undefined }, records: [charged('stu-1', 'attended', 5000 / 10)],
+        enrollments: [enrolled('stu-2')], revenue: 500, netProfit: -700 },
+      { name: 'end time with seconds', now: NEXT_DAY, session: { endTime: '15:30:00' }, ...pending, revenue: 400, netProfit: -800 },
+      { name: 'impossible date', now: NEXT_DAY, session: { date: '2026-02-30' }, ...pending, revenue: 400, netProfit: -800 }
+    ];
+
+    for (const scenario of scenarios) {
+      it(scenario.name, () => {
+        setClock(scenario.now ?? BEFORE_END);
+        localStorage.clear();
+        TestBed.configureTestingModule({});
+        service = TestBed.inject(BalletStateService);
+        const session = sessionOf('session-a', '2026-10-03', { otherCost: 200, teacherFee: 2500, ...scenario.session });
+        service.courses.set([course]);
+        service.sessions.set([session]);
+        service.students.set(['stu-1', 'stu-2', 'stu-3', 'stu-4', 'stu-5', 'stu-6'].map(id => (
+          { id, name: `測試學員 ${id}`, registeredAt: '2026-10-01' }
+        )));
+        service.ticketPacks.set(scenario.packs ?? []);
+        service.courseEnrollments.set(scenario.enrollments ?? []);
+        service.attendance.set(scenario.records);
+        service.selectedSessionId.set('session-a');
+
+        const financials = service.currentSessionFinancials();
+        expect(financials.effectiveRevenue).toBe(scenario.revenue);
+        expect(financials.estimatedNetProfit).toBe(scenario.netProfit);
+        // 未歸屬期班之課堂不計入期班統計
+        const inCourse = !!session.courseId;
+        expect(service.currentCourseFinancials().totalRevenue).toBe(inCourse ? scenario.revenue : 0);
+        expect(service.currentCourseFinancials().accumulatedNetProfit).toBe(inCourse ? scenario.netProfit : 0);
+      });
+    }
+  });
+
+  describe('接受儲存後重新載入出勤與報名', () => {
+    const apiUrl = 'http://localhost:8010/api/v1';
+    let httpMock: HttpTestingController;
+    const request = (method: string, path: string) => httpMock.expectOne({ method, url: `${apiUrl}${path}` });
+    const courseData = () => ['/courses/course-a/attendance', '/courses/course-a/students'].map(path => request('GET', path));
+    const flushCourseData = (records: AttendanceRecord[]): void => {
+      const [attendance, enrollments] = courseData();
+      attendance.flush(records);
+      enrollments.flush([enrolled('stu-a')]);
+    };
+    const students = (remainingCount = 2): StudentWithActivePack[] => [
+      { id: 'stu-a', name: '測試學員甲', registeredAt: '2026-10-01', ticketPacks: [packOf('stu-a', { remainingCount })] }
+    ];
+
+    beforeEach(() => {
+      localStorage.clear();
+      setClock(AFTER_END);
+      TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+      httpMock = TestBed.inject(HttpTestingController);
+      TestBed.inject(AuthService).currentUser.set({ id: 'usr-staff', displayName: '測試老師', role: 'teacher', isLinked: true });
+      service = TestBed.inject(BalletStateService);
+      TestBed.flushEffects();
+      request('GET', '/courses').flush([course]);
+      request('GET', '/students').flush(students());
+      request('GET', '/sessions').flush([sessionOf('session-a', '2026-10-03'), sessionOf('session-b', '2026-10-10')]);
+      flushCourseData([attendedAt('session-a', 'stu-a', 600)]);
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(600);
+    });
+
+    afterEach(() => httpMock.verify());
+
+    const saves: { name: string; save: () => void; method: string; path: string; response: object | null; reloadsStudents: boolean }[] = [
+      { name: '出勤變更', save: () => service.setStudentAttendanceStatus('stu-a', 'absent'), method: 'PUT',
+        path: '/sessions/session-a/attendance/stu-a', response: { ...attendedAt('session-a', 'stu-a', 600), status: 'absent' }, reloadsStudents: true },
+      { name: '取消課堂', save: () => service.cancelSessionDueToThreshold('session-b'), method: 'POST',
+        path: '/sessions/session-b/cancel-threshold', response: { message: '課堂已取消', refundedCount: 1 }, reloadsStudents: true },
+      { name: '刪除課堂', save: () => service.deleteSession('session-b'), method: 'DELETE',
+        path: '/sessions/session-b', response: { success: true, message: '已刪除' }, reloadsStudents: true },
+      { name: '票卡購買', save: () => service.addTicketPack('stu-a', '5_class', 5, 60, undefined, 'pack-new'), method: 'POST',
+        path: '/ticket-packs', response: packOf('stu-a', { id: 'pack-new' }), reloadsStudents: false },
+      { name: '票卡展延', save: () => service.extendPackExpiry('pack-stu-a', 30), method: 'PATCH',
+        path: '/ticket-packs/pack-stu-a/extend', response: packOf('stu-a'), reloadsStudents: false },
+      { name: '票卡微調', save: () => { service.adjustTicketPackCount('pack-stu-a', -1); }, method: 'PATCH',
+        path: '/ticket-packs/pack-stu-a/adjust', response: packOf('stu-a', { remainingCount: 1 }), reloadsStudents: false }
+    ];
+    for (const item of saves) {
+      it(`${item.name}經接受後採用伺服器重新計算之單價`, () => {
+        item.save();
+        const req = request(item.method, item.path);
+        httpMock.expectNone(`${apiUrl}/courses/course-a/attendance`);
+        req.flush(item.response);
+        if (item.reloadsStudents) request('GET', '/students').flush(students());
+        flushCourseData([attendedAt('session-a', 'stu-a', 0)]);
+        expect(service.currentSessionFinancials().effectiveRevenue).toBe(0);
+      });
+    }
+
+    it('票卡展延與微調遭拒絕時不重新載入', () => {
+      service.extendPackExpiry('pack-stu-a', 30);
+      request('PATCH', '/ticket-packs/pack-stu-a/extend').flush({ detail: '測試錯誤' }, { status: 500, statusText: 'Error' });
+      service.adjustTicketPackCount('pack-stu-a', -1);
+      request('PATCH', '/ticket-packs/pack-stu-a/adjust').flush({ detail: '測試錯誤' }, { status: 500, statusText: 'Error' });
+      httpMock.expectNone(`${apiUrl}/courses/course-a/attendance`);
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(600);
+    });
+
+    it('刪除期班後載入改為選取之期班', () => {
+      service.courses.update(list => [...list, { ...course, id: 'course-b' }]);
+      service.sessions.update(list => [...list, sessionOf('session-c', '2026-10-10', { courseId: 'course-b' })]);
+      service.deleteCourse('course-a');
+      request('DELETE', '/courses/course-a').flush({ success: true, message: '已刪除' });
+      request('GET', '/students').flush(students());
+      for (const path of ['/courses/course-b/attendance', '/courses/course-b/students']) {
+        const active = httpMock.match(`${apiUrl}${path}`).filter(r => !r.cancelled);
+        expect(active.length).withContext(path).toBe(1);
+        active[0].flush([]);
+      }
+    });
+
+    it('切換課堂之載入未完成前接受簽到時，出勤與報名皆重新送出', () => {
+      service.setSelectedSession('session-b');
+      const old = courseData();
+      service.checkInWithSignature('stu-a', 'data:image/png;base64,c3BlYw==');
+      const attended = attendedAt('session-b', 'stu-a', 1000 / 3);
+      request('POST', '/sessions/session-b/check-in').flush({ success: true, message: '簽到成功', record: { ...attended, student: students(1)[0] } });
+
+      expect(old.every(r => r.cancelled)).toBeTrue();
+      flushCourseData([attendedAt('session-a', 'stu-a', 600), attended]);
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(333);
+      expect(service.currentCourseFinancials().totalRevenue).toBe(933);
+      expect(service.currentCourseEnrollments().length).toBe(1);
+    });
+
+    it('刪除學員經接受後營收不變；遭拒絕時名冊與報名不變', () => {
+      service.deleteStudent('stu-a');
+      request('DELETE', '/students/stu-a').flush({ detail: '測試錯誤' }, { status: 500, statusText: 'Error' });
+      expect(service.courseEnrollments().length).toBe(1);
+      expect(service.students().length).toBe(1);
+
+      service.deleteStudent('stu-a');
+      request('DELETE', '/students/stu-a').flush({ success: true, message: '已刪除' });
+      expect(service.courseEnrollments()).toEqual([]);
+      expect(service.students()).toEqual([]);
+      expect(service.currentSessionFinancials().effectiveRevenue).toBe(600);
+    });
   });
 });
 

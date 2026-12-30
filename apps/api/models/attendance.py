@@ -4,6 +4,9 @@ AttendanceRecord ORM model.
 from datetime import datetime
 from database import Base, Column, String, Integer, Text, DateTime, ForeignKey, UniqueConstraint, relationship
 
+# Statuses that take a ticket and are billed whether or not the class has ended.
+CHARGED_STATUSES = ("attended", "leave_late", "absent")
+
 
 class AttendanceRecord(Base):
     __tablename__ = "attendance_records"
@@ -18,6 +21,8 @@ class AttendanceRecord(Base):
     signature_data_url = Column(Text(), nullable=True)
     signed_at = Column(String(), nullable=True)           # HH:mm:ss, e.g. '13:55:20'
     deducted_count = Column(Integer(), nullable=False, default=0)
+    # Pack the ticket was taken from. NULL when nothing is deducted, or when it was not recorded.
+    ticket_pack_id = Column(String(), nullable=True)
     leave_requested_at = Column(String(), nullable=True)  # ISO string
     leave_reason = Column(String(), nullable=True)
     remark = Column(Text(), nullable=True)

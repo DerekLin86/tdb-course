@@ -122,7 +122,7 @@
           <div class="kpi-value">
             <strong class="text-revenue">${{ courseFinancials().totalRevenue }}</strong>
           </div>
-          <span class="kpi-note">折合學員票卡扣課堂數收入</span>
+          <span class="kpi-note">依學員票卡實付單價計算</span>
         </div>
 
         <div class="kpi-box">
@@ -266,7 +266,7 @@
             <div class="kpi-value">
               <strong class="text-revenue">${{ financials().effectiveRevenue }}</strong>
             </div>
-            <span class="kpi-note">成本 ${{ financials().totalCost }}（場租 + 雜支），師資由結餘支付</span>
+            <span class="kpi-note">依票卡實付單價計算；成本 ${{ financials().totalCost }}（場租 + 雜支），師資由結餘支付</span>
           </div>
 
           <div class="kpi-box">
@@ -369,14 +369,25 @@
         <h2 class="table-card-title">課堂出席與簽名存根</h2>
         <span class="table-tip">點擊學員簽名縮圖可放大調閱存根，防範出勤爭議</span>
       </div>
-      <button
-        type="button"
-        class="btn-enroll-student"
-        (click)="openEnrollModal()"
-        title="加入學員至當前期班名冊，本期班所有課堂將同步包含此學員"
-      >
-        <span class="btn-icon">+</span> 加入學員至本期班
-      </button>
+      <div class="table-header-buttons">
+        <button
+          type="button"
+          class="btn-makeup-student"
+          [disabled]="session()?.status === 'cancelled'"
+          (click)="openMakeupModal()"
+          title="將不在本堂名冊的學員補登至所選課堂，不影響期班名冊與其他課堂"
+        >
+          補登本堂學員
+        </button>
+        <button
+          type="button"
+          class="btn-enroll-student"
+          (click)="openEnrollModal()"
+          title="加入學員至當前期班名冊，本期班尚未結束的課堂將同步包含此學員"
+        >
+          <span class="btn-icon">+</span> 加入學員至本期班
+        </button>
+      </div>
     </div>
 
     <div class="table-responsive">
@@ -397,11 +408,22 @@
             <tr>
               <td colspan="7" class="empty-roster-cell">
                 <div class="empty-roster-box">
-                  <p class="empty-roster-title">目前本期班名冊尚無學員</p>
-                  <p class="empty-roster-desc">請點擊上方按鈕將學員加入本期班名冊，加入後本期班所有課堂將自動同步登錄。</p>
-                  <button type="button" class="btn-enroll-inline" (click)="openEnrollModal()">
-                    + 立即加入學員至期班
-                  </button>
+                  @if (emptyRosterHint() === 'enroll') {
+                    <p class="empty-roster-title">目前本期班名冊尚無學員</p>
+                    <p class="empty-roster-desc">請點擊上方按鈕將學員加入本期班名冊，加入後將自動登錄於本期班尚未結束的課堂。</p>
+                    <button type="button" class="btn-enroll-inline" (click)="openEnrollModal()">
+                      + 立即加入學員至期班
+                    </button>
+                  } @else {
+                    <p class="empty-roster-title">本堂名冊尚無學員</p>
+                    <p class="empty-roster-desc">
+                      @if (emptyRosterHint() === 'cancelled') {
+                        本堂已停課，無法加入學員。
+                      } @else {
+                        若有學員實際到課，請點擊上方「補登本堂學員」將其加入本堂名冊。
+                      }
+                    </p>
+                  }
                 </div>
               </td>
             </tr>
@@ -986,7 +1008,7 @@
           }
 
           <p class="modal-desc">
-            當前期班：<strong>{{ currentCourse()?.title || '當前期班' }}</strong>（加入後將自動登錄於本期班所有課堂名冊）
+            當前期班：<strong>{{ currentCourse()?.title || '當前期班' }}</strong>（加入後將自動登錄於本期班尚未結束的課堂名冊）
           </p>
 
           <!-- Tab 1: 選擇現有學員 (批次多選) -->
@@ -1138,6 +1160,64 @@
             </button>
           }
         </div>
+      </div>
+    </div>
+  }
+
+  <!-- 補登本堂學員彈窗 -->
+  @if (makeupDraft(); as draft) {
+    <div class="modal-backdrop" (click)="closeMakeupModal()">
+      <div
+        class="session-form-card makeup-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="makeupTitle"
+        (click)="$event.stopPropagation()"
+        (keydown.escape)="closeMakeupModal()"
+      >
+        <header class="form-card-header">
+          <div>
+            <h3 id="makeupTitle">補登本堂學員</h3>
+            <p>{{ draft.session.date }} ({{ draft.session.dayOfWeek }}) {{ draft.session.startTime }}~{{ draft.session.endTime }}</p>
+          </div>
+          <button type="button" class="close-btn" aria-label="關閉" [disabled]="savePending()" (click)="closeMakeupModal()">✕</button>
+        </header>
+
+        <fieldset class="form-card-body" [disabled]="savePending()">
+          @if (makeupError(); as msg) {
+            <div class="form-error-alert" role="alert">{{ msg }}</div>
+          }
+          <div class="form-section">
+            <div class="form-group">
+              <label for="makeupStudent" class="form-label">學員 <span class="required">*</span></label>
+              <select
+                #makeupStudentSelect
+                id="makeupStudent"
+                class="form-input"
+                required
+                aria-required="true"
+                aria-describedby="makeupHint"
+                [ngModel]="makeupStudentId()"
+                (ngModelChange)="makeupStudentId.set($event)"
+              >
+                <option value="">{{ makeupCandidates().length === 0 ? '所有學員皆已在本堂名冊' : '請選擇學員' }}</option>
+                @for (s of makeupCandidates(); track s.id) {
+                  <option [value]="s.id">{{ s.name }}{{ s.phone ? ' ' + s.phone : '' }}（剩餘 {{ s.totalRemainingCount ?? 0 }} 堂）</option>
+                }
+              </select>
+            </div>
+            <p id="makeupHint" class="form-tip">
+              {{ draft.ended ? '本堂課已結束，將登記為已出席並扣 1 堂。' : '本堂課尚未結束，將加入本堂名冊，簽到後才扣堂。' }}不會加入期班名冊，也不影響其他課堂。
+            </p>
+          </div>
+        </fieldset>
+
+        <footer class="form-card-footer">
+          <button type="button" class="btn-cancel" [disabled]="savePending()" (click)="closeMakeupModal()">取消</button>
+          <button type="button" class="btn-submit" [disabled]="savePending()" (click)="submitMakeup()">
+            {{ savePending() ? '補登中…' : '確認補登' }}
+          </button>
+        </footer>
       </div>
     </div>
   }

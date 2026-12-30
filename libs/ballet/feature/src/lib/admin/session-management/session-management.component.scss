@@ -908,6 +908,35 @@
     color: #7b8b9c;
   }
 
+  .table-header-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+  }
+
+  .btn-makeup-student {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-xs) var(--space-md);
+    border: 1px solid var(--primary);
+    border-radius: var(--radius-md);
+    background: var(--card-bg);
+    color: var(--primary);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s ease;
+
+    &:hover:not(:disabled) {
+      background: var(--primary-light);
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+
   .btn-enroll-student {
     @extend %btn-berry-base;
     gap: 0.35rem;
@@ -930,10 +959,15 @@
       gap: 0.75rem;
     }
 
+    .table-header-buttons {
+      width: 100%;
+    }
+
+    .btn-makeup-student,
     .btn-enroll-student {
       width: 100%;
       justify-content: center;
-      min-height: 44px;
+      min-height: var(--touch-target-min, 44px);
     }
   }
 }

@@ -59,7 +59,8 @@ triple-d-ballet-class/
 │   │   │   ├── src/
 │   │   │   │   ├── lib/
 │   │   │   │   │   ├── types/       # 全域資料合約 (Student, Attendance, Signature, User, Api)
-│   │   │   │   │   └── services/    # BalletStateService, BalletApiService, AuthService
+│   │   │   │   │   ├── services/    # BalletStateService, BalletApiService, AuthService
+│   │   │   │   │   └── utils/       # 純函式工具（課堂計費、時段換算等）
 │   │   │   │   └── index.ts         # 唯一對外導出進入點 (@libs/ballet/data-access)
 │   │   │   └── project.json
 │   │   └── feature/                 # [type:feature, scope:ballet]
@@ -118,7 +119,7 @@ triple-d-ballet-class/
    - 資料模型一律集中於 `libs/ballet/data-access/src/types/` 定義介面，禁止於元件內宣告臨時 any 或重複型別。
 5. **防虧損核心業務規則**：
    - **24 小時截止線**：距開課時間 $\ge 24$ 小時請假，出勤狀態為 `leave_advance`，扣抵堂數為 0；不足 24 小時請假，狀態為 `leave_late`，強制扣抵 1 堂以攤提固定場租。
-   - **損益平衡門檻**：每堂課固定場租為 \$1,000，每人每堂學費 \$600；師資為學費扣除場租後的結餘（目標師資收入 \$2,500，場租打平 2 人、達標 6 人），最低開班人數門檻為 4 人。當實到人數 $< 4$ 時，系統自動觸發虧損警報，支援老師一鍵順延停課並退還扣堂。
+   - **損益平衡門檻**：每堂課固定場租為 \$1,000，每人每堂學費 \$600；師資為學費扣除場租後的結餘（目標師資收入 \$2,500，場租打平 2 人、達標 6 人），最低開班人數門檻為 4 人。當實到人數 $< 4$ 時，系統自動觸發虧損警報，支援老師一鍵順延停課並退還扣堂。打平與達標人數以課堂學費估算；營收依學員扣抵票卡之實付單價（`price_paid / total_count`）計算，查無單價時採課堂學費。已結束課堂（UTC+8 下課時間已到或狀態為 `completed`）只計已出席、逾期請假與缺席；未結束課堂另計待簽到為預估。已取消課堂之營收與淨結餘為 0。每堂合計後四捨五入，全期為各堂之和。
    - **手寫簽名存根**：學員於 iPad 簽到時必須手繪簽名，生成 Base64 PNG 永久綁定該課堂出勤紀錄，供老師後台調閱防範堂數爭議。
 
 ### 資料庫環境分流與產品化防護機制 (Database Environment & Safety Guardrails)
@@ -173,6 +174,7 @@ npm run validate:pr
 | **狀態流與業務核心服務** | [`libs/ballet/data-access/src/lib/services/ballet-state.service.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-state.service.ts) |
 | **前端認證狀態服務 (AuthService)** | [`libs/ballet/data-access/src/lib/services/auth.service.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/auth.service.ts) |
 | **前端 HTTP API Client** | [`libs/ballet/data-access/src/lib/services/ballet-api.service.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-api.service.ts) |
+| **課堂計費與營收（前端）** | [`libs/ballet/data-access/src/lib/utils/session-billing.util.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/utils/session-billing.util.ts) |
 | **資料存取層狀態單元測試** | [`libs/ballet/data-access/src/lib/services/ballet-state.service.spec.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-state.service.spec.ts) |
 | **資料存取層 API 單元測試** | [`libs/ballet/data-access/src/lib/services/ballet-api.service.spec.ts`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/ballet/data-access/src/lib/services/ballet-api.service.spec.ts) |
 | **手寫簽名板 UI 元件** | [`libs/shared/ui/src/lib/components/signature-pad/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/libs/shared/ui/src/lib/components/signature-pad/) |
@@ -204,6 +206,7 @@ npm run validate:pr
 | **密碼雜湊服務 (PBKDF2-SHA256，標準函式庫)** | [`apps/api/services/password_service.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/password_service.py) |
 | **師資檔案業務服務 (清單、/me 惰性建立、教師姓名鎖定更新)** | [`apps/api/services/teacher_profile_service.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/teacher_profile_service.py) |
 | **後端業務邏輯服務** | [`apps/api/services/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/) |
+| **課堂計費與營收（後端）** | [`apps/api/services/financial_service.py`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/services/financial_service.py) |
 | **後端 Pytest 整合測試** | [`apps/api/tests/`](file:///Users/derek.lin/GIT_POOL/triple-d-ballet-class/apps/api/tests/) |
 
 ### 5.1 API 存取權限 (API Access Rules)
@@ -221,7 +224,8 @@ npm run validate:pr
 
 - 學員查詢他人或不存在的 id 一律回相同的 `403`；學員讀取本人資料時，回應中的 `notes`（教師備註）為 `null`。
 - `GET /students/{student_id}/attendance` 回傳該學員的上課歷程，依課堂日期與開始時間由新到舊排序，略過課堂已不存在的紀錄，不含簽名、備註與費用，並帶 `Cache-Control: no-store`。
-- `GET /courses/{course_id}/attendance` 一次回傳該期班所有課堂（含已取消）的出勤紀錄，依課堂日期、開始時間、學員 id 排序，不含巢狀的學員與票卡資料；課程不存在回 `404`。
+- `GET /courses/{course_id}/attendance` 一次回傳該期班所有課堂（含已取消）的出勤紀錄，略過學員已不存在之待簽到，依課堂日期、開始時間、學員 id 排序；不含巢狀的學員與票卡資料，但附扣抵票卡 `ticketPackId` 與每堂單價 `unitPrice`（未扣堂為 `null`）；課程不存在回 `404`。
+- 報名期班僅將學員加入尚未結束之課堂；已結束課堂由老師或管理員以「補登本堂學員」個別加入。刪除學員時移除其報名與待簽到，保留已計費與提前請假之紀錄及票卡。
 - 期班批次匯入 (`POST /courses/{course_id}/students/batch-import`) 僅在呼叫者為管理員時建立初始票卡；建立失敗的票卡列於回應的 `failedPacks`，學員與報名仍會保留。批次報名 (`.../students/batch`) 將查無的學員 id 列於 `skippedStudentIds`。
 - `POST /ticket-packs` 可用相同票卡 `id` 安全重試：同學員、同類型、同總堂數時回傳既有票卡且不變更餘額，否則回 `409`。
 - `get_current_user_optional` 回傳的 `User` 已自 session 分離；要修改使用者的端點須重新查詢。
@@ -303,7 +307,7 @@ Triple Dream Ballet 專案針對教室 iPad 現場與學員/老師手機端實�
 1. **冪等回填保證 (`backfill_course_enrollments`)**：
    - 於 `apps/api/database.py` 中實現冪等回填函式，僅供遷移時手動呼叫；`init_db()` 不會執行，避免已移出名冊但保有歷史出勤的學員於重啟後被重新註冊。
    - 透過 `INSERT INTO course_enrollments ... SELECT ... FROM attendance_records a JOIN class_sessions s ... WHERE NOT EXISTS (...)` 語法，將既有出勤紀錄之學員自動補齊為期班註冊。
-   - 票卡對帳 `reconcile_student_ticket_packs` 同樣不在啟動時執行，僅由管理員以 `POST /api/v1/system/reconcile-tickets` 手動觸發；執行時會依出勤紀錄重算剩餘堂數，覆寫手動調整的結果。
+   - 票卡對帳 `reconcile_student_ticket_packs` 同樣不在啟動時執行，僅由管理員以 `POST /api/v1/system/reconcile-tickets` 手動觸發；執行時會依出勤紀錄重算剩餘堂數，覆寫手動調整的結果，並清空未扣堂紀錄之 `ticket_pack_id`。未記錄扣抵票卡之舊紀錄，其推算單價可能隨之改變。
 2. **生產環境零停機、零資料遺失**：
    - 不修改亦不刪除任何既有 `attendance_records` 資料行。
    - 所有歷史手寫簽名 Base64 圖檔、請假申請理由、扣堂紀錄與時間戳記 100% 完整保留。

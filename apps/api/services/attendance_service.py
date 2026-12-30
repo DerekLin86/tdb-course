@@ -2,11 +2,12 @@
 Attendance, Mode A Base64 check-in, 24-hour leave policy, and threshold cancellation refunds.
 """
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from database import Session, select
 from models.session import ClassSession
 from models.student import Student, TicketPack
-from models.attendance import AttendanceRecord
+from models.attendance import CHARGED_STATUSES, AttendanceRecord
+from services.session_service import roster_records
 from services.ticket_service import TicketService
 
 
@@ -16,16 +17,19 @@ class AttendanceService:
     @staticmethod
     def _settle_deduction(
         db: Session, student_id: str, record: Optional[AttendanceRecord], new_deducted: int
-    ) -> Optional[TicketPack]:
+    ) -> Tuple[Optional[TicketPack], Optional[str]]:
         """Charges or refunds only the difference between new_deducted and what the class already
-        cost the student. Does not commit or update the record. Returns the pack that changed.
+        cost the student. Does not commit or update the record. Returns the pack that changed and
+        the ticket_pack_id the record should hold: the charged pack after a charge, None after a
+        refund, and the current value when nothing changes.
         """
         delta = new_deducted - (record.deducted_count if record else 0)
         if delta > 0:
-            return TicketService.deduct_ticket(db, student_id, count=delta, commit=False)
+            pack = TicketService.deduct_ticket(db, student_id, count=delta, commit=False)
+            return pack, pack.id
         if delta < 0:
-            return TicketService.refund_ticket(db, student_id, count=-delta, commit=False)
-        return None
+            return TicketService.refund_ticket(db, student_id, count=-delta, commit=False), None
+        return None, record.ticket_pack_id if record else None
 
     @staticmethod
     def check_in(
@@ -67,7 +71,7 @@ class AttendanceService:
                 }
 
             # 2. Ticket deduction (throws ValueError if a ticket is due and none is left)
-            pack = AttendanceService._settle_deduction(db, student_id, record, 1)
+            pack, ticket_pack_id = AttendanceService._settle_deduction(db, student_id, record, 1)
 
             # 3. Create or update attendance record
             now_time = datetime.now().strftime("%H:%M:%S")
@@ -76,6 +80,7 @@ class AttendanceService:
                 record.signature_data_url = signature_data_url
                 record.signed_at = now_time
                 record.deducted_count = 1
+                record.ticket_pack_id = ticket_pack_id
                 record.remark = "教室 iPad 現場手寫簽到"
             else:
                 record_id = f"att-{session_id}-{student_id}"
@@ -88,6 +93,7 @@ class AttendanceService:
                     signature_data_url=signature_data_url,
                     signed_at=now_time,
                     deducted_count=1,
+                    ticket_pack_id=ticket_pack_id,
                     remark="教室 iPad 現場手寫簽到",
                 )
                 db.add(record)
@@ -139,7 +145,8 @@ class AttendanceService:
     @staticmethod
     def get_course_attendance(db: Session, course_id: str) -> List[AttendanceRecord]:
         """Every attendance record of a course's sessions, cancelled ones included, ordered by
-        session date, start time and student id. Two queries, whatever the number of sessions.
+        session date, start time and student id. A 'registered' record whose student no longer
+        exists is left out. The number of queries does not depend on the number of sessions.
         """
         sessions = {
             session.id: session
@@ -147,7 +154,7 @@ class AttendanceService:
         }
         stmt = select(AttendanceRecord).where(AttendanceRecord.session_id.in_(list(sessions)))
         return sorted(
-            db.scalars(stmt).all(),
+            roster_records(db, db.scalars(stmt).all()),
             key=lambda record: (
                 sessions[record.session_id].date,
                 sessions[record.session_id].start_time,
@@ -155,6 +162,12 @@ class AttendanceService:
                 record.id,
             ),
         )
+
+    @staticmethod
+    def get_session_attendance(db: Session, session_id: str) -> List[AttendanceRecord]:
+        """A class's attendance records, without 'registered' ones whose student no longer exists."""
+        stmt = select(AttendanceRecord).where(AttendanceRecord.session_id == session_id)
+        return roster_records(db, db.scalars(stmt).all())
 
     @staticmethod
     def request_leave(
@@ -226,11 +239,14 @@ class AttendanceService:
                 remark = f"開課前 {round(hours_left, 1)} 小時請假（未達24小時前），依規則扣抵 1 堂場租"
                 msg = f"距開課僅剩 {round(hours_left, 1)} 小時（不足24小時），已為您完成請假，並依規定扣抵 1 堂場租。"
 
-            AttendanceService._settle_deduction(db, student_id, record, deducted_count)
+            _, ticket_pack_id = AttendanceService._settle_deduction(
+                db, student_id, record, deducted_count
+            )
 
             if record:
                 record.status = status
                 record.deducted_count = deducted_count
+                record.ticket_pack_id = ticket_pack_id
                 record.leave_requested_at = now_iso
                 record.leave_reason = leave_reason
                 record.remark = remark
@@ -243,6 +259,7 @@ class AttendanceService:
                     student_name=student.name,
                     status=status,
                     deducted_count=deducted_count,
+                    ticket_pack_id=ticket_pack_id,
                     leave_requested_at=now_iso,
                     leave_reason=leave_reason,
                     remark=remark,
@@ -278,6 +295,7 @@ class AttendanceService:
 
             record.status = "registered"
             record.deducted_count = 0
+            record.ticket_pack_id = None
             record.leave_requested_at = None
             record.leave_reason = None
             record.remark = "取消請假，恢復預約出席"
@@ -316,6 +334,7 @@ class AttendanceService:
                 TicketService.refund_ticket(db, r.student_id, count=r.deducted_count, commit=False)
                 total_refunded += r.deducted_count
                 r.deducted_count = 0
+                r.ticket_pack_id = None
                 r.remark = (r.remark or "") + " [課堂取消，已全數退還堂數]"
 
             db.commit()
@@ -374,13 +393,16 @@ class AttendanceService:
             )
             record = db.scalars(stmt).first()
 
-            new_deducted = 1 if status in ["attended", "leave_late", "absent"] else 0
-            AttendanceService._settle_deduction(db, student_id, record, new_deducted)
+            new_deducted = 1 if status in CHARGED_STATUSES else 0
+            _, ticket_pack_id = AttendanceService._settle_deduction(
+                db, student_id, record, new_deducted
+            )
 
             now_time = datetime.now().strftime("%H:%M:%S")
             if record:
                 record.status = status
                 record.deducted_count = new_deducted
+                record.ticket_pack_id = ticket_pack_id
                 record.remark = remark or "老師後台手動變更"
                 if status == "attended" and not record.signed_at:
                     record.signed_at = now_time
@@ -393,6 +415,7 @@ class AttendanceService:
                     student_name=student.name,
                     status=status,
                     deducted_count=new_deducted,
+                    ticket_pack_id=ticket_pack_id,
                     remark=remark or "老師後台手動變更",
                     signed_at=now_time if status == "attended" else None,
                 )

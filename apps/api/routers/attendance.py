@@ -20,6 +20,7 @@ from schemas.attendance import (
 )
 from services.attendance_service import AttendanceService
 from services.auth_service import require_teacher_or_admin
+from services.financial_service import FinancialService
 from services.ticket_service import TicketService
 
 router = APIRouter(
@@ -29,8 +30,12 @@ router = APIRouter(
 )
 
 
-def _enrich_attendance_response(db: Session, record: AttendanceRecord) -> AttendanceRecordResponse:
-    """Enriches an attendance record with student profile, active pack and all of the student's packs."""
+def _enrich_attendance_response(
+    db: Session, record: AttendanceRecord, unit_price: Optional[float]
+) -> AttendanceRecordResponse:
+    """Enriches an attendance record with its unit price, student profile, active pack and all of
+    the student's packs.
+    """
     student = db.get(Student, record.student_id)
     student_resp: Optional[StudentResponse] = None
     pack_resp: Optional[TicketPackResponse] = None
@@ -66,6 +71,8 @@ def _enrich_attendance_response(db: Session, record: AttendanceRecord) -> Attend
         "signature_data_url": record.signature_data_url,
         "signed_at": record.signed_at,
         "deducted_count": record.deducted_count,
+        "ticket_pack_id": record.ticket_pack_id,
+        "unit_price": unit_price,
         "leave_requested_at": record.leave_requested_at,
         "leave_reason": record.leave_reason,
         "remark": record.remark,
@@ -75,6 +82,12 @@ def _enrich_attendance_response(db: Session, record: AttendanceRecord) -> Attend
     return AttendanceRecordResponse.model_validate(r_dict)
 
 
+def _priced_attendance_response(db: Session, record: AttendanceRecord) -> AttendanceRecordResponse:
+    """The enriched response of a single record."""
+    unit_price = FinancialService.resolve_unit_prices(db, [record])[record.id]
+    return _enrich_attendance_response(db, record, unit_price)
+
+
 @router.get("/{session_id}/attendance", response_model=List[AttendanceRecordResponse])
 def get_session_attendance(session_id: str, db: Session = Depends(get_db)):
     """Fetch attendance roster for a specific session with enriched student and pack data."""
@@ -82,8 +95,11 @@ def get_session_attendance(session_id: str, db: Session = Depends(get_db)):
     if not session:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該課堂")
 
-    records = db.query(AttendanceRecord).filter(AttendanceRecord.session_id == session_id).all()
-    return [_enrich_attendance_response(db, r) for r in records]
+    # One lock for both reads, so that every price matches the record it is returned with.
+    with db.engine._lock:
+        records = AttendanceService.get_session_attendance(db, session_id)
+        unit_prices = FinancialService.resolve_unit_prices(db, records)
+    return [_enrich_attendance_response(db, r, unit_prices[r.id]) for r in records]
 
 
 @router.post("/{session_id}/check-in", response_model=CheckInResponse)
@@ -101,7 +117,7 @@ def check_in_with_signature(session_id: str, payload: CheckInRequest, db: Sessio
         return CheckInResponse(
             success=res["success"],
             message=res["message"],
-            record=_enrich_attendance_response(db, res["record"]),
+            record=_priced_attendance_response(db, res["record"]),
         )
     except ValueError as ve:
         err_msg = str(ve)
@@ -128,7 +144,7 @@ def request_leave(session_id: str, payload: LeaveRequest, db: Session = Depends(
             message=res["message"],
             is_advance=res["is_advance"],
             deducted_count=res["deducted_count"],
-            record=_enrich_attendance_response(db, res["record"]),
+            record=_priced_attendance_response(db, res["record"]),
         )
     except ValueError as ve:
         err_msg = str(ve)
@@ -166,7 +182,7 @@ def update_attendance_status(
             status=payload.status,
             remark=payload.remark,
         )
-        return _enrich_attendance_response(db, record)
+        return _priced_attendance_response(db, record)
     except ValueError as ve:
         err_msg = str(ve)
         status_code = status.HTTP_404_NOT_FOUND if "查無" in err_msg else status.HTTP_400_BAD_REQUEST

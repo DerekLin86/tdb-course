@@ -12,7 +12,7 @@ from models.student import Student
 
 RECORD_KEYS = {
     "id", "sessionId", "studentId", "studentName", "status", "signatureDataUrl", "signedAt",
-    "deductedCount", "leaveRequestedAt", "leaveReason", "remark",
+    "deductedCount", "leaveRequestedAt", "leaveReason", "remark", "ticketPackId", "unitPrice",
 }
 STATUSES = ("attended", "absent", "leave_late", "leave_advance", "registered")
 SIGNATURE = "data:image/png;base64,AAAA"

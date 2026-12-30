@@ -88,6 +88,8 @@ export interface AttendanceRecord {
   signatureDataUrl?: string; // 手寫簽名 Base64 圖檔
   signedAt?: string;          // 簽到時間 HH:mm:ss
   deductedCount: number;      // 0 或 1
+  ticketPackId?: string | null; // 扣抵之票卡 ID；未扣堂或未記錄時為 null
+  unitPrice?: number | null;  // 扣抵票卡之每堂單價，0 為免費票卡；未扣堂時為 null
   leaveRequestedAt?: string;  // 請假提出時間
   leaveReason?: string;
   remark?: string;
@@ -113,7 +115,14 @@ export interface StudentOwnAttendanceItem {
   courseId: string | null;
 }
 
-// 單堂課財務與損益防護指標
+/** 單堂計費所需之票卡、目前時間（epoch 毫秒）與課堂未設定學費時採用之期班學費 */
+export interface SessionBillingContext {
+  packs: readonly TicketPack[];
+  now: number;
+  courseFee?: number;
+}
+
+// 單堂課財務與損益防護指標；已取消課堂之營收與淨結餘為 0，成本欄位仍為原定金額
 export interface SessionFinancialStats {
   totalCapacity: number;
   expectedAttendees: number;   // registered + attended
@@ -123,12 +132,12 @@ export interface SessionFinancialStats {
   absentCount: number;
   minThreshold: number;
   isAtRisk: boolean;           // 人數小於最低門檻或損益平衡點
-  effectiveRevenue: number;    // (attended + lateLeave + absent + registered) * feePerStudent
+  effectiveRevenue: number;    // 依票卡單價計費之合計；registered 僅於課堂結束前計入預估
   venueCost: number;           // 場租成本
   teacherFee: number;          // 目標師資收入 (不列入成本)
   otherCost: number;           // 其他雜支成本
   totalCost: number;           // venueCost + otherCost
-  estimatedNetProfit: number;  // effectiveRevenue - totalCost (即師資收入)
+  estimatedNetProfit: number;  // effectiveRevenue - totalCost (即師資收入)；已取消課堂為 0
   breakEvenAttendees: number;  // 場租打平人數 Math.ceil(totalCost / feePerStudent)
   targetAttendees: number;     // 達標人數 Math.ceil((totalCost + teacherFee) / feePerStudent)
 }
@@ -144,7 +153,7 @@ export interface CourseFinancialStats {
   totalTeacherFee: number;       // 全期目標師資收入 (不列入成本)
   totalOtherCost: number;
   totalCost: number;             // totalVenueCost + totalOtherCost
-  totalRevenue: number;
+  totalRevenue: number;          // 各堂 effectiveRevenue 之和
   accumulatedNetProfit: number;  // totalRevenue - totalCost
   averageAttendanceRate: number; // 全期平均出席率 (百分比 0 ~ 100)
 }

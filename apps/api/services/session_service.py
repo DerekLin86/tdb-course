@@ -1,10 +1,10 @@
 """apps/api/services/session_service.py
 Class-session helpers shared by the sessions router and the schedule-poll import:
-roster population, chronological re-indexing, and weekday naming.
+roster population and filtering, chronological re-indexing, weekday naming, and class end times.
 """
 import re
-from datetime import datetime
-from typing import List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Iterable, List, Optional, Set
 
 from database import Session
 from models.attendance import AttendanceRecord
@@ -13,6 +13,52 @@ from models.session import ClassSession
 from models.student import Student
 
 _WEEKDAYS_ZH = ("週一", "週二", "週三", "週四", "週五", "週六", "週日")
+_DATE_AND_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")
+# A fixed offset: class times are Taipei wall-clock times, whatever the host's time zone data.
+_TAIPEI = timezone(timedelta(hours=8))
+
+
+def taipei_now() -> datetime:
+    """The current time in UTC+8, independent of the host's time zone."""
+    return datetime.now(_TAIPEI)
+
+
+def has_session_ended(session: ClassSession, now: datetime) -> bool:
+    """True when the class is completed or its end time in UTC+8 is at or before now, which must
+    be timezone-aware. Only a zero-padded YYYY-MM-DD date and HH:MM time that really exist count;
+    with anything else the class has not ended.
+    """
+    if session.status == "completed":
+        return True
+    end_text = f"{session.date} {session.end_time}"
+    if not _DATE_AND_TIME.fullmatch(end_text):
+        return False
+    try:
+        end = datetime.strptime(end_text, "%Y-%m-%d %H:%M")
+    except ValueError:
+        return False
+    return end.replace(tzinfo=_TAIPEI) <= now
+
+
+def existing_student_ids(db: Session, student_ids: Iterable[str]) -> Set[str]:
+    """The given ids that belong to a stored student. One query; loads no row into the session."""
+    ids = list(set(student_ids))
+    if not ids:
+        return set()
+    placeholders = ", ".join("?" for _ in ids)
+    with db.engine._lock:
+        rows = db.engine.get_connection().execute(
+            f"SELECT id FROM students WHERE id IN ({placeholders})", ids
+        ).fetchall()
+    return {row["id"] for row in rows}
+
+
+def roster_records(db: Session, records: List[AttendanceRecord]) -> List[AttendanceRecord]:
+    """The records that belong on a roster, in the given order. A 'registered' record needs a
+    student who still exists; every other status is history and stays.
+    """
+    known = existing_student_ids(db, (r.student_id for r in records if r.status == "registered"))
+    return [r for r in records if r.status != "registered" or r.student_id in known]
 
 
 def compute_day_of_week_zh(date_str: str) -> str:

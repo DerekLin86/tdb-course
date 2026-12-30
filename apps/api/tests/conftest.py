@@ -4,8 +4,9 @@ Pytest fixtures: in-memory SQLite database, FastAPI TestClient, and domain test 
 import os
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Generator
+from typing import Callable, Generator
 import pytest
 from fastapi.testclient import TestClient
 
@@ -26,6 +27,7 @@ from models.session import ClassSession
 from models.attendance import AttendanceRecord
 from models.course import Course
 from models.user import User
+from services import session_service
 from services.auth_service import AuthService
 
 TEST_DATABASE_URL = "sqlite:///:memory:"
@@ -45,6 +47,16 @@ def _clear_admin_bootstrap_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.delenv("ADMIN_USERNAME", raising=False)
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+
+
+@pytest.fixture
+def set_taipei_time(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+    """Sets the clock that decides whether a class has ended, given as 'YYYY-MM-DD HH:MM' in UTC+8."""
+    def _set(moment: str) -> None:
+        fixed = datetime.strptime(moment, "%Y-%m-%d %H:%M").replace(tzinfo=timezone(timedelta(hours=8)))
+        monkeypatch.setattr(session_service, "taipei_now", lambda: fixed)
+
+    return _set
 
 
 @pytest.fixture(scope="function")

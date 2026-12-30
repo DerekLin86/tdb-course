@@ -29,8 +29,10 @@ from schemas.course_enrollment import (
     FailedPackItem,
 )
 from schemas.student import StudentResponse, TicketPackResponse
+from services import session_service
 from services.attendance_service import AttendanceService
 from services.auth_service import require_teacher_or_admin
+from services.financial_service import FinancialService
 from services.ticket_service import TicketService
 
 router = APIRouter(
@@ -155,9 +157,14 @@ def _build_enrollment_response(
 def _sync_course_sessions_attendance(
     db: Session, course_id: str, student: Student, now_iso: str
 ) -> None:
-    """Synchronize course sessions with a student, creating registered attendance records if missing."""
+    """Create the student's missing registered attendance records for the course's sessions that
+    have not ended. Ended sessions keep their roster.
+    """
+    now = session_service.taipei_now()
     sessions = db.query(ClassSession).filter(ClassSession.course_id == course_id).all()
     for s in sessions:
+        if session_service.has_session_ended(s, now):
+            continue
         existing_att = (
             db.query(AttendanceRecord)
             .filter(
@@ -233,19 +240,27 @@ def _enroll_single_student(
 
 @router.get("/{course_id}/attendance", response_model=List[CourseAttendanceRecordResponse])
 def get_course_attendance(course_id: str, db: Session = Depends(get_db)):
-    """Get every attendance record of the course's sessions in one response."""
+    """Get every attendance record of the course's sessions, with its unit price, in one response."""
     if not db.get(Course, course_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"查無此課程 (Course ID: {course_id})",
         )
-    records = AttendanceService.get_course_attendance(db, course_id)
-    return [CourseAttendanceRecordResponse.model_validate(record) for record in records]
+    # One lock for both reads, so that every price matches the record it is returned with.
+    with db.engine._lock:
+        records = AttendanceService.get_course_attendance(db, course_id)
+        unit_prices = FinancialService.resolve_unit_prices(db, records)
+    responses = []
+    for record in records:
+        response = CourseAttendanceRecordResponse.model_validate(record)
+        response.unit_price = unit_prices[record.id]
+        responses.append(response)
+    return responses
 
 
 @router.get("/{course_id}/students", response_model=List[CourseEnrollmentResponse])
 def get_course_students(course_id: str, db: Session = Depends(get_db)):
-    """Get all enrolled students for a specific course."""
+    """Get all enrolled students of a course, leaving out enrollments whose student no longer exists."""
     course = db.get(Course, course_id)
     if not course:
         raise HTTPException(
@@ -264,7 +279,8 @@ def get_course_students(course_id: str, db: Session = Depends(get_db)):
     result = []
     for enr in enrollments:
         student = db.get(Student, enr.student_id)
-        result.append(_build_enrollment_response(db, enr, student))
+        if student:
+            result.append(_build_enrollment_response(db, enr, student))
     return result
 
 
@@ -278,7 +294,7 @@ def enroll_student_in_course(
     payload: CourseEnrollmentCreate,
     db: Session = Depends(get_db),
 ):
-    """Enroll a student into a course and synchronize existing course sessions' attendance rosters."""
+    """Enroll a student into a course and add them to the rosters of its sessions that have not ended."""
     with db.write_lock():
         course = db.get_fresh(Course, course_id)
         if not course:

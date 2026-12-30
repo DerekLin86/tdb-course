@@ -911,7 +911,7 @@ def reconcile_student_ticket_packs(engine: Engine) -> Dict[str, Any]:
         conn = engine.get_connection()
         cur = conn.cursor()
         try:
-            # 1. Align attendance_records.deducted_count
+            # 1. Align attendance_records.deducted_count; an uncharged record names no pack
             cur.execute("""
                 UPDATE attendance_records
                 SET deducted_count = 1
@@ -923,7 +923,7 @@ def reconcile_student_ticket_packs(engine: Engine) -> Dict[str, Any]:
             """)
             cur.execute("""
                 UPDATE attendance_records
-                SET deducted_count = 0
+                SET deducted_count = 0, ticket_pack_id = NULL
                 WHERE status IN ('registered', 'leave_advance')
                    OR EXISTS (
                       SELECT 1 FROM class_sessions s

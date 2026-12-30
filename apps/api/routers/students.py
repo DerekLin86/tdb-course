@@ -8,6 +8,8 @@ from typing import List
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from database import Session, get_db
+from models.attendance import AttendanceRecord
+from models.course_enrollment import CourseEnrollment
 from models.student import Student, TicketPack
 from models.user import User
 from schemas.attendance import StudentAttendanceHistoryResponse
@@ -272,14 +274,24 @@ def update_student(student_id: str, payload: StudentUpdate, db: Session = Depend
     dependencies=[Depends(require_teacher_or_admin)],
 )
 def delete_student(student_id: str, db: Session = Depends(get_db)):
-    """Delete a student and cascade-remove associated tickets and attendance records."""
+    """Delete a student with all of their enrollments and 'registered' attendance records.
+    Charged classes, advance leaves and ticket packs are kept, so past revenue does not change.
+    """
     with db.write_lock():
         student = db.get_fresh(Student, student_id)
         if not student:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="查無該學員")
 
         student_name = student.name
-        db.delete(student)
+        enrollments = db.query(CourseEnrollment).filter(
+            CourseEnrollment.student_id == student_id
+        ).all()
+        reservations = db.query(AttendanceRecord).filter(
+            AttendanceRecord.student_id == student_id,
+            AttendanceRecord.status == "registered",
+        ).all()
+        for row in [*enrollments, *reservations, student]:
+            db.delete(row)
         db.commit()
     return {"message": f"學員 {student_name} 已成功刪除", "success": True}
 
