@@ -162,12 +162,15 @@
         <select
           id="sessionSelect"
           class="session-select"
-          [ngModel]="session()?.id"
+          [ngModel]="session()?.id ?? ''"
           (ngModelChange)="handleSelectSession($event)"
         >
           @if (courseSessions().length === 0) {
-            <option value="" disabled selected>本期班尚無排定課堂，請點擊「排定新課堂」</option>
+            <option value="" disabled selected>{{ authService.isAdmin() ? '本期班尚無排定課堂，請點擊「排定新課堂」' : '本期班尚無排定課堂' }}</option>
           } @else {
+            @if (!session()) {
+              <option value="" disabled selected>請選擇課堂</option>
+            }
             @for (s of courseSessions(); track s.id) {
               <option [value]="s.id">
                 {{ s.sessionIndex ? '第 ' + s.sessionIndex + ' 堂 · ' : '' }}{{ s.date }} ({{ s.dayOfWeek }}) {{ s.startTime }}~{{ s.endTime }}{{ s.status === 'cancelled' ? ' 【已順延】' : '' }}
@@ -207,7 +210,7 @@
             <span class="tag-active">課堂進行中</span>
           }
         } @else {
-          <span class="tag-inactive">尚無課堂</span>
+          <span class="tag-inactive">{{ courseSessions().length === 0 ? '尚無課堂' : '未選擇課堂' }}</span>
         }
       </div>
     </div>
@@ -312,7 +315,9 @@
           <div>
             <span class="section-badge">TEACHER OVERVIEW · 課堂出勤概況</span>
             <h2 class="guard-title">{{ session()?.title || courseFinancials().courseTitle }}</h2>
-            <p class="guard-sub">{{ session()?.date }} {{ session()?.startTime }} ~ {{ session()?.endTime }} ｜ 地點：{{ session()?.venueName }}</p>
+            @if (session(); as curr) {
+              <p class="guard-sub">{{ curr.date }} {{ curr.startTime }} ~ {{ curr.endTime }} ｜ 地點：{{ curr.venueName }}</p>
+            }
           </div>
         </div>
         <div class="course-rate-badge">
@@ -322,32 +327,34 @@
       </div>
 
       <div class="kpi-grid">
-        <div class="kpi-box">
-          <span class="kpi-label">應出席學員人數</span>
-          <div class="kpi-value">
-            <strong>{{ financials().expectedAttendees }}</strong>
-            <span class="kpi-sub">/ {{ financials().totalCapacity }} 人滿班</span>
+        @if (session()) {
+          <div class="kpi-box">
+            <span class="kpi-label">應出席學員人數</span>
+            <div class="kpi-value">
+              <strong>{{ financials().expectedAttendees }}</strong>
+              <span class="kpi-sub">/ {{ financials().totalCapacity }} 人滿班</span>
+            </div>
+            <span class="kpi-note">開班最低人數門檻：{{ financials().minThreshold }} 人</span>
           </div>
-          <span class="kpi-note">開班最低人數門檻：{{ financials().minThreshold }} 人</span>
-        </div>
 
-        <div class="kpi-box">
-          <span class="kpi-label">已簽到出席</span>
-          <div class="kpi-value">
-            <strong class="text-revenue">{{ financials().actualAttendedCount }}</strong>
-            <span class="kpi-sub">人</span>
+          <div class="kpi-box">
+            <span class="kpi-label">已簽到出席</span>
+            <div class="kpi-value">
+              <strong class="text-revenue">{{ financials().actualAttendedCount }}</strong>
+              <span class="kpi-sub">人</span>
+            </div>
+            <span class="kpi-note">完成簽名存根學員</span>
           </div>
-          <span class="kpi-note">完成簽名存根學員</span>
-        </div>
 
-        <div class="kpi-box">
-          <span class="kpi-label">請假學員統計</span>
-          <div class="kpi-value">
-            <strong>{{ financials().advanceLeaveCount + financials().lateLeaveCount }}</strong>
-            <span class="kpi-sub">人</span>
+          <div class="kpi-box">
+            <span class="kpi-label">請假學員統計</span>
+            <div class="kpi-value">
+              <strong>{{ financials().advanceLeaveCount + financials().lateLeaveCount }}</strong>
+              <span class="kpi-sub">人</span>
+            </div>
+            <span class="kpi-note">提前請假 {{ financials().advanceLeaveCount }} ｜ 逾期請假 {{ financials().lateLeaveCount }}</span>
           </div>
-          <span class="kpi-note">提前請假 {{ financials().advanceLeaveCount }} ｜ 逾期請假 {{ financials().lateLeaveCount }}</span>
-        </div>
+        }
 
         <div class="kpi-box">
           <span class="kpi-label">課堂開班進度</span>
@@ -535,16 +542,31 @@
 } @else {
     <div class="empty-sessions-card">
       <div class="empty-sessions-content">
-        <h3 class="empty-sessions-title">本期班尚未排定任何課堂</h3>
-        <p class="empty-sessions-desc">目前此期班尚無已排程或進行中之課堂，請點擊上方「排定新課堂」開始安排。</p>
-        @if (authService.isAdmin()) {
-          <button
-            type="button"
-            class="btn-create-session"
-            (click)="openCreateSessionModal()"
-          >
-            <span class="btn-icon">＋</span> 立即排定新課堂
-          </button>
+        @if (courseSessions().length === 0) {
+          <h3 class="empty-sessions-title">本期班尚未排定任何課堂</h3>
+          <p class="empty-sessions-desc">目前此期班尚無已排程或進行中之課堂{{ authService.isAdmin() ? '，請點擊上方「排定新課堂」開始安排。' : '。' }}</p>
+          @if (authService.isAdmin()) {
+            <button
+              type="button"
+              class="btn-create-session"
+              (click)="openCreateSessionModal()"
+            >
+              <span class="btn-icon">＋</span> 立即排定新課堂
+            </button>
+          }
+          @if (currentCourse()) {
+            <button
+              type="button"
+              class="btn-enroll-student"
+              (click)="openEnrollModal()"
+              title="加入學員至當前期班名冊，之後排定的課堂將自動包含此學員"
+            >
+              <span class="btn-icon">+</span> 加入學員至本期班
+            </button>
+          }
+        } @else {
+          <h3 class="empty-sessions-title">請選擇課堂</h3>
+          <p class="empty-sessions-desc">請從上方「課堂堂數」選單選擇要查看的課堂。</p>
         }
       </div>
     </div>

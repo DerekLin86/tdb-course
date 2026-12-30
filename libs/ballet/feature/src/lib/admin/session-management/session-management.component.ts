@@ -84,7 +84,7 @@ export class SessionManagementComponent {
   });
   readonly attendanceList = this.state.currentSessionAttendance;
   /**
-   * 名冊為空時之說明：課堂未結束且所屬期班無人報名時引導加入期班；加入期班以所選期班為對象，故僅限兩者相同時。
+   * 名冊為空時之說明：課堂未結束且所屬期班無人報名時引導加入期班；未歸屬期班之課堂沒有期班可加入，故不適用。
    * 其餘未結束課堂（含未歸屬期班者）引導加入本堂，已結束者引導補登實際到課者；已取消課堂不可補登
    */
   readonly emptyRosterHint = computed<'enroll' | 'upcoming' | 'makeup' | 'cancelled'>(() => {
@@ -594,9 +594,10 @@ export class SessionManagementComponent {
   handleCancelSession(): void {
     const s = this.session();
     if (!s || this.cancelPending()) return;
+    const name = this.courses().find(c => c.id === s.courseId)?.title || s.title || '未命名課堂';
     if (
       confirm(
-        `確定要順延此課堂嗎？\n\n系統將自動取消本週課堂，並全數退還學員已扣除之堂數，保障教室場租不虧本。`
+        `確定要順延【${name}】${s.date}（${s.dayOfWeek}）${s.startTime}~${s.endTime} 的課堂嗎？\n\n系統將自動取消本週課堂，並全數退還學員已扣除之堂數，保障教室場租不虧本。`
       )
     ) {
       this.runAction(`cancel:${s.id}`, s.title || s.date, this.state.cancelSessionDueToThreshold(s.id));

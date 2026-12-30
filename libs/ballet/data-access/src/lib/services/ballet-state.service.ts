@@ -383,10 +383,18 @@ export class BalletStateService {
     });
   });
 
-  // 5. 當前課堂 Computed
-  readonly currentSession = computed(() => {
+  /**
+   * 5. 當前課堂 Computed：所選課堂屬於其他期班時為 undefined，避免顯示或操作非所選期班之課堂；
+   * 未歸屬期班之課堂可直接選取。所選課堂不存在時，僅在第一堂屬於所選期班時以其代替；沒有任何期班時不限制。
+   */
+  readonly currentSession = computed<ClassSession | undefined>(() => {
     const id = this.selectedSessionId();
-    return this.sessions().find(s => s.id === id) || this.sessions()[0];
+    const course = this.currentCourse();
+    const sessions = this.sessions();
+    const selected = sessions.find(s => s.id === id);
+    const session = selected ?? sessions[0];
+    if (!course || session?.courseId === course.id) return session;
+    return selected && !selected.courseId ? selected : undefined;
   });
 
   /** 當前課堂是否已結束，與課堂名冊採用相同之目前時間 */
@@ -738,7 +746,11 @@ export class BalletStateService {
       this.attendance.update(list => list.filter(a => sessionIds.has(a.sessionId)));
 
       if (!sessions.find(s => s.id === this.selectedSessionId())) {
-        this.selectedSessionId.set(sessions[0]?.id ?? '');
+        // 第一堂屬於其他期班時仍保留其編號，切換至該期班即沿用；未歸屬期班者不代替沒有課堂之期班
+        const first = sessions[0];
+        const course = this.currentCourse();
+        const isCourseEmpty = !!course && !sessions.some(s => s.courseId === course.id);
+        this.selectedSessionId.set(first && (first.courseId || !isCourseEmpty) ? first.id : '');
       }
 
       this.loadCourseData(false);
@@ -1927,6 +1939,7 @@ export class BalletStateService {
         ? courses.map(c => (c.id === created.id ? created : c))
         : [...courses, created]);
       this.selectedCourseId.set(created.id);
+      this.deselectUnassignedSession();
       return { success: true, message: `已成功建立期班課程【${created.title}】！` };
     }, CREATE_UNKNOWN_MESSAGE);
   }
@@ -1948,7 +1961,15 @@ export class BalletStateService {
       } else {
         this.loadCourseData();
       }
+    } else {
+      this.deselectUnassignedSession();
     }
+  }
+
+  /** 取消選取未歸屬期班之課堂，使其不顯示於沒有課堂之期班；其他期班之課堂保留選取，切回時沿用 */
+  private deselectUnassignedSession(): void {
+    const selected = this.sessions().find(s => s.id === this.selectedSessionId());
+    if (selected && !selected.courseId) this.selectedSessionId.set('');
   }
 
   // 刪除指定期班課程；伺服器接受後移除本地資料並重新載入退還後之票卡餘額

@@ -1381,19 +1381,20 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
       expect(pageErrors()).toEqual(['【測試學員甲】移出本堂失敗：測試錯誤']);
     });
 
-    it('所選期班無課堂而畫面仍為另一期班之課堂時，「移出期班」以該課堂所屬期班為對象', () => {
+    it('所選期班無課堂時顯示空白卡片，不可自另一期班之課堂移出學員', async () => {
       state.courses.update(list => [...list, { ...list[0], id: 'course-b', title: '另一期班' }]);
       component.handleSelectCourse('course-b');
-      fixture.detectChanges();
+      await settle();
       expect(component.currentCourse()?.id).toBe('course-b');
-      expect(component.session()?.id).toBe('session-a');
+      expect(component.session()).toBeUndefined();
+      expect(query('.empty-sessions-card').textContent).toContain('本期班尚未排定任何課堂');
+      expect(sessionButton()).toBeNull();
+      expect(courseButton()).toBeNull();
 
-      courseButton().click();
-      expect(confirmSpy.calls.mostRecent().args[0]).toContain('自期班【測試期班】名冊中移出');
-      const req = httpMock.expectOne(courseUrl);
-      expect(req.request.method).toBe('DELETE');
-      req.flush({ success: true, message: '已移出' });
-      expect(alertSpy).toHaveBeenCalledOnceWith('已將【測試學員甲】自期班【測試期班】名冊中移出');
+      component.handleRemoveFromSession('stu-a', '測試學員甲');
+      component.handleRemoveFromCourse('stu-a', '測試學員甲');
+      expect(confirmSpy).not.toHaveBeenCalled();
+      httpMock.verify();
     });
 
     const operations = [
@@ -1602,14 +1603,17 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
     });
 
     for (const enrolledIds of [['stu-a'], []]) {
-      it(`所選期班與課堂所屬期班不同時（後者 ${enrolledIds.length} 位報名者），不引導加入期班`, async () => {
+      it(`切換至沒有課堂之期班時（原期班有 ${enrolledIds.length} 位報名者）顯示空白卡片，不顯示名冊說明`, async () => {
         await load(BEFORE_END, enrolledIds);
         state.courses.update(list => [...list, { ...list[0], id: 'course-b', title: '另一期班' }]);
         component.handleSelectCourse('course-b');
         await settle();
         expect(component.currentCourse()?.id).toBe('course-b');
-        expect(emptyText()).toBe('本堂名冊尚無學員 如需加入學員，請點擊上方「補登本堂學員」。');
-        expect(query('.btn-enroll-inline')).toBeNull();
+        expect(query('.empty-sessions-card').textContent).toContain('本期班尚未排定任何課堂');
+        expect(query('.empty-roster-box')).toBeNull();
+        expect(query('.btn-remove-attendance')).toBeNull();
+        expect(query('.btn-remove-session')).toBeNull();
+        httpMock.verify();
       });
     }
 
@@ -1646,6 +1650,244 @@ describe('SessionManagementComponent (儲存須經伺服器確認)', () => {
       expect(query('.btn-enroll-inline')).toBeNull();
       expect(query<HTMLButtonElement>('.btn-makeup-student').disabled).toBeTrue();
     });
+  });
+
+  describe('沒有目前課堂', () => {
+    const courseA = course('course-a', '測試期班');
+    const courseB = course('course-b', '測試空期班');
+    const inA = [session('session-a', '2026-10-03'), session('session-b', '2026-10-10')];
+    const inB = { ...session('session-c', '2026-10-02'), courseId: 'course-b' };
+    const single = { ...session('session-single', '2026-10-01'), courseId: undefined, title: '測試單堂課' };
+    let confirmSpy: jasmine.Spy;
+
+    /** 回應進行中之學員、期班名冊與出勤載入；每堂課之名冊皆有測試學員甲 */
+    const flushGets = (): void => {
+      const loads = httpMock.match(req => req.method === 'GET' && /\/(students|attendance)$/.test(req.url));
+      for (const load of loads.filter(req => !req.cancelled)) {
+        const [, scope, id] = /\/(courses|sessions)\/([^/]+)\/attendance$/.exec(load.request.url) ?? [];
+        if (scope === 'sessions') load.flush([registered(id, 'stu-a', '測試學員甲')]);
+        else if (scope) {
+          load.flush(state.sessions().filter(s => s.courseId === id).map(s => registered(s.id, 'stu-a', '測試學員甲')));
+        } else load.flush(load.request.url === `${api}/students` ? roster(3) : []);
+      }
+    };
+    const reload = async (courses: object[], sessions: object[]): Promise<void> => {
+      state.refreshFromBackend();
+      httpMock.expectOne(`${api}/courses`).flush(courses);
+      httpMock.expectOne(`${api}/students`).flush(roster(3));
+      httpMock.expectOne(`${api}/sessions`).flush(sessions);
+      flushGets();
+      await settle();
+    };
+    const signInAs = async (user: User): Promise<void> => {
+      if (user === ADMIN_USER) return;
+      TestBed.inject(AuthService).currentUser.set(user);
+      fixture.detectChanges();
+      flushLoad();
+      await settle();
+    };
+    const selectCourse = async (id: string): Promise<void> => {
+      component.handleSelectCourse(id);
+      flushGets();
+      await settle();
+    };
+    const card = (): string => query('.empty-sessions-card')?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    const sessionSelect = (): HTMLSelectElement => query<HTMLSelectElement>('#sessionSelect');
+    const selectedOption = (): string => sessionSelect().selectedOptions[0]?.textContent?.trim() ?? '';
+    const kpiLabels = (): string[] =>
+      Array.from(host().querySelectorAll('.scope-session .kpi-label')).map(el => el.textContent!.trim());
+
+    const expectInoperable = (): void => {
+      for (const selector of ['.btn-defer-session', '.data-table', '.btn-makeup-student', '.financial-guard-card']) {
+        expect(query(selector)).withContext(selector).toBeNull();
+      }
+      expect(query<HTMLButtonElement>('.btn-delete-session')?.disabled ?? true).toBeTrue();
+      component.handleCancelSession();
+      component.changeAttendance('stu-a', 'attended');
+      component.handleRemoveFromSession('stu-a', '測試學員甲');
+      component.handleRemoveFromCourse('stu-a', '測試學員甲');
+      component.openMakeupModal();
+      component.openDeleteSessionModal();
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(component.makeupDraft()).toBeNull();
+      expect(component.showDeleteSessionModal()).toBeFalse();
+      httpMock.verify();
+    };
+    const expectEmptyCourse = (): void => {
+      expect(card()).toContain('本期班尚未排定任何課堂');
+      expect(query('.session-status-tag').textContent).toContain('尚無課堂');
+      expect(sessionSelect().value).toBe('');
+      expect(selectedOption()).toContain('本期班尚無排定課堂');
+      expectInoperable();
+    };
+
+    beforeEach(() => {
+      spyOn(window, 'alert');
+      confirmSpy = spyOn(window, 'confirm').and.returnValue(true);
+    });
+
+    const scenarios = [
+      { name: '切換至沒有課堂之期班', courses: () => [courseA, courseB], enter: async () => {
+        await reload([courseA, courseB], inA);
+        await selectCourse('course-b');
+      } },
+      { name: '建立期班', courses: () => state.courses(), enter: async () => {
+        component.openCreateCourseModal();
+        component.newCourseTitle.set('測試新期班');
+        component.submitCreateCourse();
+        const req = httpMock.expectOne({ method: 'POST', url: `${api}/courses` });
+        req.flush(req.request.body);
+        await settle();
+      } },
+      { name: '刪除期班之最後一堂', courses: () => [courseA, courseB], enter: async () => {
+        await reload([courseA, courseB], [inB, ...inA]);
+        await selectCourse('course-b');
+        component.openDeleteSessionModal();
+        component.confirmDeleteSession();
+        httpMock.expectOne({ method: 'DELETE', url: `${api}/sessions/session-c` }).flush({ success: true, message: '已刪除' });
+        flushGets();
+        await settle();
+      } }
+    ];
+    for (const user of [ADMIN_USER, TEACHER_USER]) {
+      for (const scenario of scenarios) {
+        it(`${user.role}：${scenario.name}後顯示空白卡片且不可操作其他期班之課堂，重新載入後亦同`, async () => {
+          await signInAs(user);
+          await scenario.enter();
+          expectEmptyCourse();
+
+          await reload(scenario.courses(), inA);
+          expectEmptyCourse();
+        });
+      }
+
+      it(`${user.role}：期班有課堂但尚未選取時請使用者選擇，選取後恢復名冊`, async () => {
+        await signInAs(user);
+        await reload([courseA, courseB], [inB, session('session-d', '2026-10-17')]);
+        expect(query('.empty-sessions-title').textContent).toBe('請選擇課堂');
+        expect(query('.empty-sessions-desc').textContent).toBe('請從上方「課堂堂數」選單選擇要查看的課堂。');
+        expect(query('.empty-sessions-card button')).toBeNull();
+        expect(query('.session-status-tag').textContent).toContain('未選擇課堂');
+        expect(sessionSelect().value).toBe('');
+        expect(selectedOption()).toBe('請選擇課堂');
+        expect(sessionSelect().selectedOptions[0].disabled).toBeTrue();
+        expectInoperable();
+
+        sessionSelect().value = 'session-d';
+        sessionSelect().dispatchEvent(new Event('change'));
+        flushGets();
+        await settle();
+        expect(query('.empty-sessions-card')).toBeNull();
+        expect(query('.data-table .col-name').textContent).toContain('測試學員甲');
+        expect(sessionSelect().value).toBe('session-d');
+        expect(Array.from(sessionSelect().options).map(o => o.value)).toEqual(['session-d']);
+      });
+
+      it(`${user.role}：可自空白卡片將學員加入所選期班`, async () => {
+        await signInAs(user);
+        await reload([courseA, courseB], inA);
+        await selectCourse('course-b');
+        const button = query<HTMLButtonElement>('.empty-sessions-card .btn-enroll-student');
+        expect(button.textContent).toContain('加入學員至本期班');
+        expect(getComputedStyle(button).backgroundColor).toBe('rgb(142, 91, 105)');
+        expect(query('.empty-sessions-card .btn-create-session') !== null).toBe(user === ADMIN_USER);
+
+        press('.empty-sessions-card .btn-enroll-student');
+        expect(query('.modal-enroll').textContent).toContain('測試空期班');
+        component.toggleStudentSelection('stu-b');
+        press('.modal-enroll .btn-primary');
+        const req = httpMock.expectOne({ method: 'POST', url: `${api}/courses/course-b/students/batch` });
+        expect(req.request.body.studentIds).toEqual(['stu-b']);
+        req.flush({
+          courseId: 'course-b', enrolledCount: 1, existingCount: 0, skippedStudentIds: [],
+          enrollments: [{ id: 'enr-b', courseId: 'course-b', studentId: 'stu-b', enrolledAt: '2026-10-01', status: 'active' }]
+        });
+        await settle();
+        expect(query('.modal-enroll')).toBeNull();
+        expect(state.currentCourseEnrollments().map(e => e.studentId)).toEqual(['stu-b']);
+      });
+    }
+
+    it('沒有任何期班時空白卡片不提供加入學員', async () => {
+      await reload([], []);
+      expect(card()).toContain('本期班尚未排定任何課堂');
+      expect(query('.empty-sessions-card .btn-enroll-student')).toBeNull();
+    });
+
+    for (const user of [ADMIN_USER, TEACHER_USER]) {
+      const isAdmin = user === ADMIN_USER;
+
+      it(`${user.role}：空白期班之課堂選單與卡片文字依角色顯示，只有管理員頁面出現「排定新課堂」`, async () => {
+        await signInAs(user);
+        await reload([courseA, courseB], inA);
+        await selectCourse('course-b');
+        expect(selectedOption()).toBe(isAdmin ? '本期班尚無排定課堂，請點擊「排定新課堂」' : '本期班尚無排定課堂');
+        expect(sessionSelect().selectedOptions[0].disabled).toBeTrue();
+        expect(query('.empty-sessions-desc').textContent).toBe(
+          isAdmin ? '目前此期班尚無已排程或進行中之課堂，請點擊上方「排定新課堂」開始安排。' : '目前此期班尚無已排程或進行中之課堂。'
+        );
+        const pageText = host().textContent ?? '';
+        if (isAdmin) expect(pageText).toContain('排定新課堂');
+        else expect(pageText).not.toContain('排定新課堂');
+      });
+
+      it(`${user.role}：手機寬度下空白卡片之按鈕最小高度為 44px`, async () => {
+        expect(window.matchMedia('(max-width: 767px)').matches).toBeTrue();
+        await signInAs(user);
+        await reload([courseA, courseB], inA);
+        await selectCourse('course-b');
+        const buttons = Array.from(host().querySelectorAll<HTMLButtonElement>('.empty-sessions-card button'));
+        expect(buttons.length).toBe(isAdmin ? 2 : 1);
+        for (const button of buttons) {
+          expect(getComputedStyle(button).minHeight).withContext(button.textContent!.trim()).toBe('44px');
+        }
+      });
+    }
+
+    it('教師視圖於沒有目前課堂時僅保留期班層級之數字，選取課堂後顯示日期地點與課堂數字', async () => {
+      await signInAs(TEACHER_USER);
+      expect(query('.scope-session .guard-sub').textContent).toContain('2026-10-03 14:00 ~ 15:30 ｜ 地點：測試教室');
+      expect(kpiLabels()).toEqual(['應出席學員人數', '已簽到出席', '請假學員統計', '課堂開班進度']);
+
+      await reload([courseA, courseB], inA);
+      await selectCourse('course-b');
+      expect(query('.scope-session .guard-title').textContent).toContain('測試空期班');
+      expect(query('.scope-session .guard-sub')).toBeNull();
+      expect(kpiLabels()).toEqual(['課堂開班進度']);
+      expect(query('.scope-session .course-rate-badge')).not.toBeNull();
+    });
+
+    it('首次載入時第一堂未歸屬期班而目前期班有課堂，照常顯示並可變更出勤', async () => {
+      await reload([courseA], [single, session('session-d', '2026-10-17')]);
+      expect(query('.data-table .col-name').textContent).toContain('測試學員甲');
+      component.changeAttendance('stu-a', 'leave_advance');
+      httpMock.expectOne({ method: 'PUT', url: `${api}/sessions/session-single/attendance/stu-a` })
+        .flush({ ...registered('session-single', 'stu-a', '測試學員甲'), status: 'leave_advance' });
+      flushGets();
+      await settle();
+      expect(pageErrors()).toEqual([]);
+    });
+
+    for (const [name, target, expected] of [
+      ['期班課堂列出期班名稱', session('session-d', '2026-10-17'), '【測試期班】'],
+      ['未歸屬期班者列出課堂名稱', { ...single, date: '2026-10-17' }, '【測試單堂課】'],
+      ['未歸屬期班且無名稱者列為未命名課堂', { ...single, title: undefined, date: '2026-10-17' }, '【未命名課堂】']
+    ] as const) {
+      it(`停課確認文字：${name}，並含日期、星期、時間與退還說明；按取消不送出請求`, async () => {
+        await reload([courseA], [target]);
+        component.handleSelectSession(target.id);
+        flushGets();
+        await settle();
+        confirmSpy.and.returnValue(false);
+        press('.btn-defer-session');
+        const text = confirmSpy.calls.mostRecent().args[0] as string;
+        for (const part of [expected, '2026-10-17', '週六', '14:00~15:30', '取消', '全數退還學員已扣除之堂數']) {
+          expect(text).toContain(part);
+        }
+        expect(text).not.toContain('undefined');
+        httpMock.verify();
+      });
+    }
   });
 
   describe('補登本堂學員', () => {

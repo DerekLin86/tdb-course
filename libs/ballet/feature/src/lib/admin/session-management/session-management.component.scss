@@ -1308,7 +1308,8 @@
     margin: 0 0 0.75rem;
   }
 
-  .btn-create-session {
+  .btn-create-session,
+  .btn-enroll-student {
     @extend %btn-berry-base;
     gap: 0.4rem;
     padding: 0.6rem 1.4rem;
@@ -1318,6 +1319,10 @@
     .btn-icon {
       font-size: 1.1rem;
       line-height: 1;
+    }
+
+    @include iphone {
+      min-height: var(--touch-target-min, 44px);
     }
   }
 }
