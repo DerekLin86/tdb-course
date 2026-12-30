@@ -21,26 +21,13 @@
   flex-direction: column;
   gap: 0.35rem;
 
-  .badge-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.25rem 0.65rem;
-    border-radius: var(--radius-pill, 9999px);
-    background: var(--primary-light, #f7eef1);
-    color: var(--primary, #8e5b69);
-    font-size: 0.75rem;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    width: fit-content;
-  }
-
   .page-heading {
     margin: 0;
     font-size: 1.75rem;
-    font-weight: 800;
+    font-weight: 600;
+    font-family: var(--font-display);
     color: var(--text-title, #263342);
-    letter-spacing: -0.02em;
+    letter-spacing: 0.01em;
   }
 
   .page-subtitle {
@@ -294,6 +281,8 @@
 
 .hero-profile-card {
   background: var(--card-bg, #ffffff);
+  background-image: var(--bg-knit-card);
+  background-size: var(--bg-knit-size);
   border-radius: var(--card-radius, 28px);
   padding: 2.25rem 2.5rem;
   box-shadow: var(--card-shadow, 0 20px 50px -10px rgba(45, 62, 80, 0.08));
@@ -352,7 +341,9 @@
       }
 
       .teacher-en-name {
-        font-size: 1.1rem;
+        font-size: 1.25rem;
+        font-style: italic;
+        font-family: var(--font-display);
         font-weight: 500;
         color: var(--text-muted, #8796a5);
         letter-spacing: 0.02em;
@@ -452,6 +443,8 @@
 
 .section-card {
   background: var(--card-bg, #ffffff);
+  background-image: var(--bg-knit-card);
+  background-size: var(--bg-knit-size);
   border-radius: var(--card-radius, 28px);
   padding: 2rem 2.25rem;
   box-shadow: var(--card-shadow, 0 20px 50px -10px rgba(45, 62, 80, 0.08));

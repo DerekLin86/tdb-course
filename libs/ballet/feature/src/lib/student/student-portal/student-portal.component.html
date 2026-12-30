@@ -1,19 +1,20 @@
 <main class="student-portal-page">
   <div class="page-container">
     <!-- 頂部頁面標題 -->
-    <header class="portal-header">
+    <header class="portal-header tdb-arc tdb-reveal">
       <div class="header-welcome">
-        <span class="section-badge">MEMBER AREA · 會員專區</span>
+        <span class="section-badge tdb-eyebrow">MEMBER AREA · 會員專區</span>
         <h1 class="welcome-title">
           您好，{{ student()?.name || currentUser()?.displayName || '芭蕾學員' }}
         </h1>
         <p class="welcome-sub">{{ portalSubtitle() }}</p>
+        <span class="tdb-divider" aria-hidden="true"></span>
       </div>
     </header>
 
     @if (currentUser()) {
       <!-- 頂部：個人帳號卡片 (Personal Account Card) -->
-      <section class="account-overview-card">
+      <section class="account-overview-card tdb-reveal tdb-reveal--late">
         <div class="account-card-main">
           <div class="user-avatar-group">
             @if (currentUser()?.avatarUrl) {

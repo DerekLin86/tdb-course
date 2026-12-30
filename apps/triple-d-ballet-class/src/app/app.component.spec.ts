@@ -31,6 +31,52 @@ describe('AppComponent', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.brand-title')?.textContent).toContain('Triple-D 芭蕾舞蹈教室');
   });
+
+  it('淡入動畫 .tdb-reveal 的 animation 只設定在 prefers-reduced-motion: no-preference 媒體查詢內', () => {
+    const isMotionBlock = (rule: CSSRule): rule is CSSMediaRule =>
+      rule instanceof CSSMediaRule && rule.conditionText.includes('prefers-reduced-motion: no-preference');
+    const topLevelRules = Array.from(document.styleSheets).flatMap(sheet => {
+      try {
+        return Array.from(sheet.cssRules);
+      } catch {
+        return [];
+      }
+    });
+    const rulesOutsideMotionBlock = (rules: CSSRule[]): CSSRule[] =>
+      rules.flatMap(rule => {
+        if (isMotionBlock(rule)) {
+          return [];
+        }
+        return rule instanceof CSSGroupingRule ? rulesOutsideMotionBlock(Array.from(rule.cssRules)) : [rule];
+      });
+    const revealAnimations = (rules: CSSRule[]): string[] =>
+      rules
+        .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule && rule.selectorText.includes('tdb-reveal'))
+        .filter(rule => rule.style.animationName !== '')
+        .map(rule => `${rule.selectorText}: ${rule.style.animationName}`);
+    const motionRules = topLevelRules.filter(isMotionBlock).flatMap(rule => Array.from(rule.cssRules));
+
+    expect(revealAnimations(motionRules)).toContain('.tdb-reveal: tdb-reveal');
+    expect(revealAnimations(rulesOutsideMotionBlock(topLevelRules))).toEqual([]);
+  });
+
+  it('.tdb-arc 弧線畫在宿主後方，不攔截宿主內的點擊', () => {
+    const host = document.createElement('div');
+    host.className = 'tdb-arc';
+    host.innerHTML = '<button type="button" style="display: block; width: 240px; height: 80px">x</button>';
+    document.body.prepend(host);
+    try {
+      const button = host.querySelector('button')!;
+      const box = button.getBoundingClientRect();
+
+      expect(getComputedStyle(host, '::before').backgroundImage).toContain('data:image/svg+xml');
+      expect(getComputedStyle(host, '::before').height).toBe(`${host.getBoundingClientRect().height}px`);
+      expect(getComputedStyle(host, '::before').pointerEvents).toBe('none');
+      expect(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)).toBe(button);
+    } finally {
+      host.remove();
+    }
+  });
 });
 
 describe('AppComponent 精簡外框 (route data shell: minimal)', () => {

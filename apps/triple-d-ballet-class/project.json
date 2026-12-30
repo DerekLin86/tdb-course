@@ -22,7 +22,12 @@
             "input": "apps/triple-d-ballet-class/public"
           }
         ],
-        "styles": ["apps/triple-d-ballet-class/src/styles.scss"],
+        "styles": [
+          "node_modules/@fontsource/cormorant-garamond/latin-600.css",
+          "node_modules/@fontsource/cormorant-garamond/latin-700.css",
+          "node_modules/@fontsource/cormorant-garamond/latin-500-italic.css",
+          "apps/triple-d-ballet-class/src/styles.scss"
+        ],
         "scripts": [],
         "stylePreprocessorOptions": {
           "includePaths": ["libs/shared/ui/src/lib/styles"]

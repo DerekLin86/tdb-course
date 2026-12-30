@@ -106,6 +106,14 @@ describe('PublicPollComponent', () => {
     expect(line?.querySelector('.remaining-count')?.textContent?.trim()).toBe('7');
   });
 
+  it('載入成功的標頭以眉標開頭', () => {
+    const el = create();
+
+    expect(el.querySelector('.public-poll-header')?.firstElementChild?.classList.contains('tdb-eyebrow')).toBeTrue();
+    expect(el.querySelector('.public-poll-header .tdb-eyebrow')?.textContent).toContain('TRIPLE DREAM BALLET');
+    expect(el.querySelector('.public-poll-header')?.classList.contains('tdb-arc')).toBeTrue();
+  });
+
   it('剩餘堂數為 0 時該行仍顯示 0 堂', () => {
     api.getPublicSchedulePoll.and.returnValue(of(publicPoll({ totalRemainingCount: 0 })));
     const el = create();
@@ -189,6 +197,7 @@ describe('PublicPollComponent', () => {
     expect(el.querySelector('.link-invalid-card')?.textContent).toContain('找不到此意願調查連結，可能連結無效或調查已刪除');
     expect(el.querySelector('.slot-selection-panel')).toBeNull();
     expect(el.querySelector('.public-poll-header')).toBeNull();
+    expect(el.querySelector('.tdb-eyebrow')).toBeNull();
     expect(el.querySelector('.remaining-classes')).toBeNull();
     expect(el.querySelector('.reload-btn')).toBeNull();
   });

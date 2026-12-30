@@ -57,6 +57,12 @@ describe('TeacherProfileComponent (師資介紹與教學理念單元測試)', ()
       expect(component).toBeTruthy();
     });
 
+    it('頁首以眉標顯示導師專區標示', () => {
+      const nativeEl: HTMLElement = fixture.nativeElement;
+      expect(nativeEl.querySelector('.header-title-block .tdb-eyebrow')?.textContent).toContain('TEACHER PROFILE');
+      expect(nativeEl.querySelector('.page-header-row')?.classList.contains('tdb-arc')).toBeTrue();
+    });
+
     it('應正確載入預設師資姓名與英文名稱', () => {
       const profile = component.teacher();
       expect(profile.name).toBe('林映璇');
