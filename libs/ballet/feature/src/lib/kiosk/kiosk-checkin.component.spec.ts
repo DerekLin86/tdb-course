@@ -51,7 +51,8 @@ describe('KioskCheckinComponent', () => {
     try {
       component.activeStudentForSigning.set({
         student: { id: 'stu-1', name: '陳秀琴', phone: '0912-345-678', registeredAt: '2025-01-10' },
-        remainingCount: 7
+        remainingCount: 7,
+        sessionId: 'session-upcoming'
       });
       fixture.detectChanges();
       const host = fixture.nativeElement as HTMLElement;
